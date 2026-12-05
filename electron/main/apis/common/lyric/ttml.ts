@@ -21,7 +21,11 @@ import {
 import type { Track } from "@shared/types/player";
 import { getTTMLSearchText, normalize, pickBestCandidate, type LyricCandidate } from "./utils";
 
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 12000;
+/** 网络抖动时的重试次数，AMLL 官方 API 偶发 TLS 断连 */
+const FETCH_RETRIES = 2;
+/** 重试前的退避基数（毫秒） */
+const RETRY_BACKOFF_MS = 600;
 
 /** AMLL */
 const OFFICIAL_API = "https://api.amll.dev/v1/lyrics";
@@ -29,6 +33,31 @@ const OFFICIAL_API = "https://api.amll.dev/v1/lyrics";
 const SEARCH_PAGE_SIZE = "50";
 
 const USER_AGENT = `SPlayer-Next-PE/${appVersion} (https://github.com/macOS-Terminal/SPlayer-Next-PE)`;
+
+/**
+ * 带重试的 fetch
+ *
+ * api.amll.dev 在并发或跨境网络下偶发 `fetch failed` / TLS 断连，
+ * 单次请求失败就放弃会让本就收录不全的曲目更难命中，这里做一次短退避重试。
+ * @param url - 目标地址
+ * @param init - fetch 选项
+ * @returns 响应
+ */
+const fetchWithRetry = async (url: string, init: RequestInit): Promise<Response> => {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= FETCH_RETRIES; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      lastError = err;
+      // 5xx / 429 交给调用方判状态码，这里只处理网络层失败
+      if (attempt < FETCH_RETRIES) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError;
+};
 
 /** 搜索接口单条结果中用到的部分 */
 interface AmllSong {
@@ -70,7 +99,7 @@ const doFetch = async (platform: TtmlPlatform, id: string): Promise<string | nul
 
   const { url, official } = buildUrl(platform, id);
   try {
-    const res = await fetch(url, {
+    const res = await fetchWithRetry(url, {
       headers: { "User-Agent": USER_AGENT },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -142,7 +171,7 @@ export const prefetchTTML = (platform: TtmlPlatform, ids: readonly string[]): vo
  * @returns 响应中的 data
  */
 const requestOfficial = async <T>(path: string): Promise<T> => {
-  const res = await fetch(`${OFFICIAL_API}/${path}`, {
+  const res = await fetchWithRetry(`${OFFICIAL_API}/${path}`, {
     headers: { "User-Agent": USER_AGENT },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });

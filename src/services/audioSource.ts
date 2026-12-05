@@ -427,15 +427,16 @@ const resolveOnlineUrl = async (
   } = await resolveOfficialOnlineUrl(track, songLevel, options);
   if (officialResolved) {
     // 提升音质：服务端声明了高阶档位、实际给流却降档时，再向音源插件要一次更高档。
-    // 杜比全景声不走这条——该档优先由宿主账号提供，避免用解密出来的立体声冒充全景声。
     if (
       officialResolved.ok &&
       !officialResolved.isTrial &&
       settings.player.autoUpgradeQuality &&
-      songLevel !== "dolby" &&
       isQualityShortfall(track, songLevel)
     ) {
-      const upgraded = await resolveByPlugin(track, songLevel, options.skipPluginIds ?? []);
+      // 插件不可能交付真杜比全景声（JOC 需要 E-AC-3 码流），偏好档位是 dolby 时把它当
+      // 「尽可能高」处理：向下取到 hi-res 再去问插件，否则插件只会白跑一趟返回立体声。
+      const upgradeTarget: QualityLevel = songLevel === "dolby" ? "hi-res" : songLevel;
+      const upgraded = await resolveByPlugin(track, upgradeTarget, options.skipPluginIds ?? []);
       if (upgraded.ok && !upgraded.isTrial) return upgraded;
     }
     return officialResolved;
