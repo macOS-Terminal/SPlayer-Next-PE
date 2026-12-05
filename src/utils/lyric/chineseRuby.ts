@@ -5,6 +5,9 @@
  * `<span tts:ruby="container">` 携带；而 AMLL TTML DB 的条目普遍只有日文
  * `x-roman` 音译，没有中文拼音。这里在宿主侧补齐：对含汉字的歌词行按字生成
  * 拼音 ruby，走与 TTML 原生 ruby 相同的渲染链路。
+ *
+ * 语言门控是硬条件：只给 `line.language === "zh-CN"` 的行注音，
+ * 否则日文歌里的汉字（世界 / 東京）会被误注成拼音。
  */
 
 import type { LyricLine, LyricSpan } from "lyric-kit";
@@ -16,18 +19,19 @@ const HAN_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
 /**
  * 判断歌词是否值得生成拼音
  * @param lines - 已解析的歌词行
- * @returns 含汉字且尚无 ruby 时为 true
+ * @returns 存在中文行且尚无 ruby 时为 true
  */
 const needsPinyin = (lines: readonly LyricLine[]): boolean => {
-  let hasHan = false;
   for (const line of lines) {
+    // 只认中文行：日文/韩文/拉丁行一律跳过
+    if (line.language !== "zh-CN") continue;
     for (const word of line.words) {
       // 已有原生 ruby（TTML 自带注音）时不重复生成
       if (word.ruby?.length) return false;
-      if (HAN_RE.test(word.word)) hasHan = true;
+      if (HAN_RE.test(word.word)) return true;
     }
   }
-  return hasHan;
+  return false;
 };
 
 /**
@@ -63,15 +67,18 @@ const buildRuby = (word: LyricLine["words"][number]): LyricSpan[] | undefined =>
 };
 
 /**
- * 为歌词行补充中文拼音注音（原地修改）
- * @param lines - 已解析的歌词行
- * @param enabled - 用户是否开启词内注音；关闭时不生成
+ * 为中文歌词行补充拼音注音（原地修改）
+ *
+ * 必须在 `applyLyricLanguages` 之后调用，语言门控依赖 `line.language`。
+ * @param lines - 已解析并完成语言标注的歌词行
+ * @param enabled - 用户是否开启「中文拼音注音」；默认关闭
  * @returns 是否实际写入过 ruby
  */
-export const applyChineseRuby = (lines: LyricLine[], enabled = true): boolean => {
+export const applyChineseRuby = (lines: LyricLine[], enabled = false): boolean => {
   if (!enabled || !needsPinyin(lines)) return false;
   let applied = false;
   for (const line of lines) {
+    if (line.language !== "zh-CN") continue;
     for (const word of line.words) {
       if (word.ruby?.length) continue;
       const ruby = buildRuby(word);

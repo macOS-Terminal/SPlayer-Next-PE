@@ -179,6 +179,8 @@ export interface LyricSettings {
   showRomanization: boolean;
   /** 是否显示逐词音译 */
   showWordRomanization: boolean;
+  /** 是否为中文歌词生成拼音注音（默认关闭） */
+  chineseRuby: boolean;
   /** 是否启用歌词缩放效果 */
   enableScale: boolean;
   /** 是否始终将背景行置于主行下方 */

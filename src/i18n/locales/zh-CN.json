@@ -2615,6 +2615,10 @@
       "label": "Matugen 颜色文件",
       "description": "留空使用默认路径；优先读取 seed / source_color，兼容 DMS 与纯色值文件",
       "placeholder": "~/.cache/matugen/splayer-next.json"
+    },
+    "chineseRuby": {
+      "label": "中文拼音注音",
+      "description": "为中文歌词在汉字上方显示带声调的拼音注音，默认关闭"
     }
   },
   "collection": {

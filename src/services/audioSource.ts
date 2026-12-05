@@ -336,10 +336,31 @@ const resolveOfficialOnlineUrl = async (
   if (track.source === "netease" && !options.skipOfficialOnline) {
     const user = useUserStore();
     try {
-      const resolved = await resolveNeteaseUrl(track, songLevel, {
+      let resolved = await resolveNeteaseUrl(track, songLevel, {
         authenticated: user.isLoggedIn,
         validate: () => user.fetchStatus(),
       });
+      // 网易云部分曲目没有杜比母带时，`level=dolby + encodeType=mp4` 会被服务端直接降级到标准/极高（如 lq）而跳过无损；
+      // 若此时请求无损/Hi-Res 可获得更高真实音质，自动改用无损流，避免“选杜比反而退化成低音质”
+      if (resolved.available && !resolved.isTrial && songLevel === "dolby") {
+        const dolbyLevel = normalizeCloudLevel(resolved.level);
+        if (dolbyLevel && dolbyLevel !== "dolby") {
+          const fallback = await resolveNeteaseUrl(track, "hi-res", {
+            authenticated: user.isLoggedIn,
+            validate: () => user.fetchStatus(),
+          }).catch(() => null);
+          const fallbackLevel = fallback?.available
+            ? normalizeCloudLevel(fallback.level)
+            : undefined;
+          if (
+            fallback?.available &&
+            !fallback.isTrial &&
+            rankOf(fallbackLevel) > rankOf(dolbyLevel)
+          ) {
+            resolved = fallback;
+          }
+        }
+      }
       if (!resolved.available) {
         officialErrorCode = resolved.errorCode;
       } else if (!resolved.isTrial) {
@@ -437,23 +458,23 @@ const resolveOnlineUrl = async (
     // 提升音质不再有宿主开关，是否抬档完全由音源插件自己的「提升音质」选项决定。
     // 这里只在官方实际给流低于所选档位时把同一档位再问插件一次，由插件抬高并回报实测档位。
     //
-    // 杜比全景声：官方真下发 E-AC-3 / JOC 时 actual 就是 dolby，不会走进来，
-    // 插件也永远不可能交付真杜比（需要 ffmpeg 认到 eac3 才启用 JOC 渲染）。
-    // 因此该档位只可能因官方降档而兜底，且必须校验插件结果确实更高，
-    // 否则会用立体声顶掉官方的 5.1 全景声流。
-    if (
-      officialResolved.ok &&
-      !officialResolved.isTrial &&
-      isQualityShortfall(track, songLevel)
-    ) {
+    // 杜比全景声特殊处理：插件永远无法交付真杜比（JOC 需要宿主账号下发的 E-AC-3 码流），
+    // 所以该档位只有在官方连无损都没给到时才值得问插件。
+    // 否则「偏好杜比 + 官方已给 hi-res/无损」会白跑一趟插件（实测每次白等 2~6 秒），
+    // 这正是《夜曲》等曲目「拉取很慢」的主因，且插件结果必然更低、一定会被丢弃。
+    if (officialResolved.ok && !officialResolved.isTrial && isQualityShortfall(track, songLevel)) {
       const before = track.quality?.level;
-      const upgradeTarget: QualityLevel = songLevel === "dolby" ? "hi-res" : songLevel;
-      const upgraded = await resolveByPlugin(track, upgradeTarget, options.skipPluginIds ?? []);
-      if (upgraded.ok && !upgraded.isTrial) {
-        const after = track.quality?.level;
-        // 只有确实抬上去了才替换；否则保留官方结果，别把 5.1 换成更差的立体声
-        if (rankOf(after) > rankOf(before)) return upgraded;
-        if (before) track.quality = { ...track.quality!, level: before };
+      const dolbyHopeless =
+        songLevel === "dolby" && rankOf(before) >= QUALITY_RANK.lossless;
+      if (!dolbyHopeless) {
+        const upgradeTarget: QualityLevel = songLevel === "dolby" ? "hi-res" : songLevel;
+        const upgraded = await resolveByPlugin(track, upgradeTarget, options.skipPluginIds ?? []);
+        if (upgraded.ok && !upgraded.isTrial) {
+          const after = track.quality?.level;
+          // 只有确实抬上去了才替换；否则保留官方结果，别把 5.1 换成更差的立体声
+          if (rankOf(after) > rankOf(before)) return upgraded;
+          if (before) track.quality = { ...track.quality!, level: before };
+        }
       }
     }
     return officialResolved;

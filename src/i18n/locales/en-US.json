@@ -2615,6 +2615,10 @@
       "label": "Matugen color file",
       "description": "Leave blank for the default path. Prefers seed / source_color and supports DMS or single hex files",
       "placeholder": "~/.cache/matugen/splayer-next.json"
+    },
+    "chineseRuby": {
+      "label": "Chinese Pinyin Ruby",
+      "description": "Show tone-marked pinyin above Chinese characters in lyrics. Off by default"
     }
   },
   "collection": {

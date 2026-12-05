@@ -183,4 +183,77 @@ describe("音源插件瞬态重试", () => {
     expect(result).toBeNull();
     expect(mocks.resolveUrl).toHaveBeenCalledTimes(1);
   });
+
+  it("网易云选择杜比全景声但服务端降级返回 standard 时自动改取 hi-res/lossless 避免退化为 LQ", async () => {
+    mocks.settings.player.songLevel = "dolby";
+    const track: Track = {
+      id: "17271094",
+      title: "Free Loop",
+      source: "netease",
+      artists: [{ name: "Daniel Powter" }],
+      duration: 228000,
+    };
+    mocks.netease
+      .mockResolvedValueOnce({
+        available: true,
+        url: "https://music/lq.mp4",
+        level: "standard",
+        isTrial: false,
+      })
+      .mockResolvedValueOnce({
+        available: true,
+        url: "https://music/lossless.flac",
+        level: "lossless",
+        isTrial: false,
+      });
+
+    const result = await resolveTrackSource(track, { silent: true });
+    expect(result).toEqual({
+      source: "https://music/lossless.flac",
+      refreshAt: undefined,
+      fromCache: false,
+      provider: "official",
+    });
+    expect(track.quality?.level).toBe("lossless");
+    expect(mocks.netease).toHaveBeenCalledTimes(2);
+    expect(mocks.netease).toHaveBeenNthCalledWith(1, track, "dolby", expect.any(Object));
+    expect(mocks.netease).toHaveBeenNthCalledWith(2, track, "hi-res", expect.any(Object));
+  });
+
+  it("偏好杜比且官方已给无损时不再白跑插件（避免每首歌多等数秒）", async () => {
+    mocks.settings.player.songLevel = "dolby";
+    mocks.pluginList = [
+      {
+        manifest: { id: "unlock" },
+        enabled: true,
+        status: { state: "ready", sources: { wy: { actions: ["musicUrl"] } } },
+      },
+    ];
+    const track: Track = {
+      id: "185904",
+      title: "夜曲",
+      source: "netease",
+      artists: [{ name: "周杰伦" }],
+      duration: 227000,
+    };
+    // 服务端没有杜比母带，降级给 lossless
+    mocks.netease
+      .mockResolvedValueOnce({
+        available: true,
+        url: "https://music/lq.mp4",
+        level: "standard",
+        isTrial: false,
+      })
+      .mockResolvedValueOnce({
+        available: true,
+        url: "https://music/lossless.flac",
+        level: "lossless",
+        isTrial: false,
+      });
+
+    const result = await resolveTrackSource(track, { silent: true });
+    expect(result?.source).toBe("https://music/lossless.flac");
+    // 关键断言：插件永远给不出真杜比，此时不应再调用它
+    expect(mocks.resolveUrl).not.toHaveBeenCalled();
+  });
 });

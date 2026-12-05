@@ -282,6 +282,12 @@ const lyricCategory: SettingCategory = {
           binding: { store: "settings", path: "lyric.showWordRomanization" },
           defaultValue: true,
         },
+        {
+          key: "chineseRuby",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.chineseRuby" },
+          defaultValue: false,
+        },
       ],
     },
     {

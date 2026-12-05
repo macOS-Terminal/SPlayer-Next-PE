@@ -230,6 +230,7 @@ export const useSettingsStore = defineStore(
       showRuby: true,
       showRomanization: true,
       showWordRomanization: true,
+      chineseRuby: false,
       enableScale: true,
       bgAlwaysBelow: false,
       enableBalancedWrap: true,
