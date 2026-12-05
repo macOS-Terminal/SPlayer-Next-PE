@@ -121,6 +121,9 @@ const applyResolvedStreamLevel = (track: Track, level: AudioQuality["level"]): v
  */
 const adoptPluginQuality = (track: Track, quality: QualityLevel | undefined): void => {
   if (!quality) return;
+  // 杜比全景声必须是真的 E-AC-3 / JOC 码流，插件交付的解密流是立体声或 5.1 PCM 封装，
+  // 谎报 dolby 会让渲染器以为该启用 JOC，实际解码器却拿不到 eac3，因此一律拒绝。
+  if (quality === "dolby") return;
   const current = track.quality?.level;
   if (current && QUALITY_RANK[quality] <= QUALITY_RANK[current]) return;
   applyResolvedStreamLevel(track, quality);
