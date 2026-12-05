@@ -153,12 +153,6 @@ const playerCategory: SettingCategory = {
           defaultValue: false,
         },
         {
-          key: "autoUpgradeQuality",
-          type: "switch",
-          binding: { store: "settings", path: "player.autoUpgradeQuality" },
-          defaultValue: false,
-        },
-        {
           key: "preloadNextTrack",
           type: "switch",
           binding: { store: "settings", path: "player.preloadNextTrack" },

@@ -23,6 +23,8 @@ import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
 import { isEAC3Codec, isLosslessCodec } from "@/utils/quality";
 import { applySpatialLyricOffset, extractTTMLSpatialOffset } from "@/utils/lyric/spatialOffset";
+import { applyChineseRuby } from "@/utils/lyric/chineseRuby";
+import { applyWordRomanization } from "@/utils/lyric/wordRomanization";
 
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
@@ -276,6 +278,12 @@ export const useMediaStore = defineStore("media", () => {
           }));
           hasWordTiming = true;
         }
+        // Apple Music 的中文歌词会带拼音注音，AMLL DB 的条目普遍没有；
+        // 这里在逐字时间戳就绪后补齐，走与 TTML 原生 ruby 相同的渲染链路。
+        // 只在「显示词内注音」开启且未启用「拒绝胎教模式」时生成。
+        applyChineseRuby(nextLines, settings.lyric.showRuby && !settings.preset.noPinyin);
+        // AMLL 只给行级 x-roman，逐词音译需要宿主按字形权重切分后才可用
+        applyWordRomanization(nextLines);
         applyLyricLanguages(nextLines);
         authors = result.metadata.authors?.length
           ? result.metadata.authors

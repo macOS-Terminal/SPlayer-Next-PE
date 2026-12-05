@@ -299,8 +299,6 @@ export interface PlayerSettings {
   allowTrialPlay: boolean;
   /** 优先使用已启用的音源插件获取播放链接 */
   preferPluginSource: boolean;
-  /** 提升音质：官方实际档位低于偏好档位时，再向音源插件要一次更高档 */
-  autoUpgradeQuality: boolean;
   /** 时间显示格式 */
   timeFormat: TimeFormat;
   /** 显示进度条悬浮信息 */

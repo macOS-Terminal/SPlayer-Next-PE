@@ -130,6 +130,14 @@ const adoptPluginQuality = (track: Track, quality: QualityLevel | undefined): vo
 };
 
 /**
+ * 读取档位排名，未知档位按最低处理
+ * @param level - 档位
+ * @returns 排名数值
+ */
+const rankOf = (level: AudioQuality["level"] | undefined): number =>
+  level ? (QUALITY_RANK[level as QualityLevel] ?? -1) : -1;
+
+/**
  * 官方实际档位是否低于偏好档位
  * @param track - 已由官方接口解析出的曲目
  * @param songLevel - 用户偏好的档位
@@ -426,18 +434,27 @@ const resolveOnlineUrl = async (
     officialErrorCode,
   } = await resolveOfficialOnlineUrl(track, songLevel, options);
   if (officialResolved) {
-    // 提升音质：服务端声明了高阶档位、实际给流却降档时，再向音源插件要一次更高档。
+    // 提升音质不再有宿主开关，是否抬档完全由音源插件自己的「提升音质」选项决定。
+    // 这里只在官方实际给流低于所选档位时把同一档位再问插件一次，由插件抬高并回报实测档位。
+    //
+    // 杜比全景声：官方真下发 E-AC-3 / JOC 时 actual 就是 dolby，不会走进来，
+    // 插件也永远不可能交付真杜比（需要 ffmpeg 认到 eac3 才启用 JOC 渲染）。
+    // 因此该档位只可能因官方降档而兜底，且必须校验插件结果确实更高，
+    // 否则会用立体声顶掉官方的 5.1 全景声流。
     if (
       officialResolved.ok &&
       !officialResolved.isTrial &&
-      settings.player.autoUpgradeQuality &&
       isQualityShortfall(track, songLevel)
     ) {
-      // 插件不可能交付真杜比全景声（JOC 需要 E-AC-3 码流），偏好档位是 dolby 时把它当
-      // 「尽可能高」处理：向下取到 hi-res 再去问插件，否则插件只会白跑一趟返回立体声。
+      const before = track.quality?.level;
       const upgradeTarget: QualityLevel = songLevel === "dolby" ? "hi-res" : songLevel;
       const upgraded = await resolveByPlugin(track, upgradeTarget, options.skipPluginIds ?? []);
-      if (upgraded.ok && !upgraded.isTrial) return upgraded;
+      if (upgraded.ok && !upgraded.isTrial) {
+        const after = track.quality?.level;
+        // 只有确实抬上去了才替换；否则保留官方结果，别把 5.1 换成更差的立体声
+        if (rankOf(after) > rankOf(before)) return upgraded;
+        if (before) track.quality = { ...track.quality!, level: before };
+      }
     }
     return officialResolved;
   }

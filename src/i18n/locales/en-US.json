@@ -1133,10 +1133,6 @@
       "label": "Prefer Plugin Audio Source",
       "description": "Prioritize getting playback URLs from enabled source plugins, falling back to official online sources if failed"
     },
-    "autoUpgradeQuality": {
-      "label": "Boost Quality",
-      "description": "When the platform returns a lower quality than selected, fetch a higher quality from audio source plugins"
-    },
     "preloadNextTrack": {
       "label": "Preload next track",
       "description": "Cache and decode the next track in advance, which may increase network usage"

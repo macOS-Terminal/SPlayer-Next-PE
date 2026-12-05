@@ -70,7 +70,8 @@
     "ws": "^8.22.1",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {
     "@applemusic-like-lyrics/core": "file:vendor/applemusic-like-lyrics",

@@ -71,21 +71,27 @@ const inflight = new Map<string, Promise<string | null>>();
 
 /**
  * 拼装请求地址
+ *
+ * 配置了镜像时只把镜像当作首选，未命中仍要回退官方 API：
+ * 社区镜像的目录覆盖率远低于官方库（实测 ncm-lyrics 里没有的条目官方常常能取到），
+ * 只走镜像会让大量本可命中的曲目变成 404。
  * @param platform - 平台
  * @param id - 平台歌曲 ID
- * @returns 请求地址与是否为官方 API
+ * @returns 按优先级排列的请求地址
  */
-const buildUrl = (platform: TtmlPlatform, id: string): { url: string; official: boolean } => {
-  const mirror = store.get("lyric.amllDbServer");
-  if (mirror) {
-    const path = platform === "netease" ? "ncm-lyrics" : "qq-lyrics";
-    return {
-      url: mirror.replace("%p", path).replace("%s", encodeURIComponent(id)),
-      official: false,
-    };
-  }
+const buildUrls = (
+  platform: TtmlPlatform,
+  id: string,
+): Array<{ url: string; official: boolean }> => {
   const query = platform === "netease" ? "ncmMusicId" : "qqMusicId";
-  return { url: `${OFFICIAL_API}/get?${query}=${encodeURIComponent(id)}`, official: true };
+  const officialUrl = `${OFFICIAL_API}/get?${query}=${encodeURIComponent(id)}`;
+  const mirror = store.get("lyric.amllDbServer");
+  if (!mirror) return [{ url: officialUrl, official: true }];
+  const path = platform === "netease" ? "ncm-lyrics" : "qq-lyrics";
+  return [
+    { url: mirror.replace("%p", path).replace("%s", encodeURIComponent(id)), official: false },
+    { url: officialUrl, official: true },
+  ];
 };
 
 /** 真正发起一次抓取，处理缓存读写、URL 拼装、错误分类 */
@@ -97,35 +103,33 @@ const doFetch = async (platform: TtmlPlatform, id: string): Promise<string | nul
   if (cached?.fresh) return cached.content;
   const stale = cached?.content ?? null;
 
-  const { url, official } = buildUrl(platform, id);
-  try {
-    const res = await fetchWithRetry(url, {
-      headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (res.status === 200) {
-      const content = official
-        ? ((await res.json()) as { data?: { lyrics?: string } }).data?.lyrics
-        : await res.text();
-      // 接口偶尔会返回 200 但 body 为空，按负缓存处理
-      if (!content?.trim()) {
-        setCachedTTML(platform, id, null);
-        return null;
+  for (const { url, official } of buildUrls(platform, id)) {
+    try {
+      const res = await fetchWithRetry(url, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (res.status === 200) {
+        const content = official
+          ? ((await res.json()) as { data?: { lyrics?: string } }).data?.lyrics
+          : await res.text();
+        // 接口偶尔会返回 200 但 body 为空，换下一个来源
+        if (!content?.trim()) continue;
+        setCachedTTML(platform, id, content);
+        return content;
       }
-      setCachedTTML(platform, id, content);
-      return content;
+      if (res.status !== 404) {
+        // 429 / 5xx 不写缓存，下次重试
+        coreLog.warn(`[ttml] ${platform}:${id} HTTP ${res.status}`);
+        return stale;
+      }
+      // 404：该来源没有这条，继续试下一个
+    } catch (err) {
+      coreLog.warn(`[ttml] ${platform}:${id} fetch failed:`, err);
     }
-    if (res.status === 404) {
-      setCachedTTML(platform, id, null);
-      return null;
-    }
-    // 其它状态码（429 / 5xx 等）不写缓存，下次重试
-    coreLog.warn(`[ttml] ${platform}:${id} HTTP ${res.status}`);
-    return stale;
-  } catch (err) {
-    coreLog.warn(`[ttml] ${platform}:${id} fetch failed:`, err);
-    return stale;
   }
+  setCachedTTML(platform, id, null);
+  return stale;
 };
 
 /** 单 id 抓取 + inflight 去重，仅内部使用 */

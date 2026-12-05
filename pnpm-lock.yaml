@@ -199,6 +199,9 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.16
+      pinyin-pro:
+        specifier: ^3.29.5
+        version: 3.29.5
       undici:
         specifier: ^8.12.3
         version: 8.12.3
@@ -4396,6 +4399,9 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  pinyin-pro@3.29.5:
+    resolution: {integrity: sha512-Fk5YoRmtdHqJWqAuzYVG/NzvzeCbaG+ZEwbY6Nbps3QAIrvQQEtcm49frcyCM8i2b5najnzPDtYqrHRYTTiuwQ==}
 
   pkce-challenge@5.0.0:
     resolution: {integrity: sha512-ueGLflrrnvwB3xuo/uGob5pd5FN7l0MsLf0Z87o/UQmRtwjvfylfc9MurIxRAWywCYTgrvpXBcqjV4OfCYGCIQ==}
@@ -9680,6 +9686,8 @@ snapshots:
       vue: 3.5.44(typescript@6.0.3)
     optionalDependencies:
       typescript: 6.0.3
+
+  pinyin-pro@3.29.5: {}
 
   pkce-challenge@5.0.0: {}
 

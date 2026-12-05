@@ -177,7 +177,6 @@ export const useSettingsStore = defineStore(
       songLevel: "hq",
       allowTrialPlay: false,
       preferPluginSource: false,
-      autoUpgradeQuality: false,
       timeFormat: "current-total",
       showProgressTooltip: true,
       showProgressLyric: false,
