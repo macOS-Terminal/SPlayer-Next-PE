@@ -32,7 +32,10 @@ vi.mock("@/services/fftCapture", () => ({
 }));
 vi.mock("@applemusic-like-lyrics/core", () => ({
   BackgroundRender: { new: () => mocks.renderer },
+  BaseRenderer: class {},
+  createPaletteFromImage: vi.fn(() => ({ palette: [], paletteIsDark: true })),
   MeshGradientRenderer: class {},
+  TitaniumRenderer: class {},
   IsolationRenderer: class {},
   PixiRenderer: class {},
 }));
@@ -59,5 +62,16 @@ describe("背景渲染资源生命周期", () => {
       wrapper.unmount();
     }
     expect(mocks.release).toHaveBeenCalledTimes(2);
+  });
+
+  it("支持实例化 Mesh 与流沙(Titanium) 渲染引擎并正常卸载", async () => {
+    for (const renderEngine of ["mesh", "titanium"] as const) {
+      const wrapper = mount(BackgroundRender, { props: { playing: false, renderEngine } });
+      await nextTick();
+      expect(mocks.renderer.setFPS).toHaveBeenCalled();
+      wrapper.unmount();
+      expect(mocks.renderer.dispose).toHaveBeenCalled();
+      vi.clearAllMocks();
+    }
   });
 });

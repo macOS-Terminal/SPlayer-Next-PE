@@ -81,8 +81,6 @@ let preloadPin: { id: string; filename: string } | null = null;
 /** 初始化与首次查询、下载共用同一屏障，避免孤儿清理删除新下载。 */
 let initialization: Promise<void> | null = null;
 let quitListenerRegistered = false;
-/** 旧版 AM 缓存可能长度完整但未解密，只有修复版文件带此标记。 */
-const APPLE_MUSIC_CACHE_PREFIX = "am-v2-";
 
 /** sizeLimit 字节数；0/负数视为不限制 */
 const sizeLimitBytes = (): number => {
@@ -94,16 +92,15 @@ const sizeLimitBytes = (): number => {
 const isCacheEnabled = (): boolean => store.get("cache.songCache.enabled") === true;
 
 /**
- * 每次下载派生独立文件名，AM 协议标记隔离旧版未解密缓存。
+ * 每次下载派生独立文件名
  * @param cacheKey - 缓存键
- * @param source - 音源平台
+ * @param _source - 音源平台
  * @returns 本次下载专属的文件名
  */
-const filenameFor = (cacheKey: string, source: TrackSource): string => {
+const filenameFor = (cacheKey: string, _source: TrackSource): string => {
   const hash = crypto.createHash("sha1").update(cacheKey).digest("hex").slice(0, 16);
-  const prefix = source === "applemusic" ? APPLE_MUSIC_CACHE_PREFIX : "";
   // 每次发布有独立路径，迟到的失效请求不能删除同 key 的新文件。
-  return `${prefix}${hash}-${crypto.randomUUID()}.bin`;
+  return `${hash}-${crypto.randomUUID()}.bin`;
 };
 
 /** 获取文件的绝对路径
@@ -190,13 +187,6 @@ const cleanupOrphans = async (): Promise<void> => {
   }
 
   const known = new Set(listAllFilenames());
-  for (const filename of known) {
-    const row = findByFilename(filename);
-    if (row?.source === "applemusic" && !filename.startsWith(APPLE_MUSIC_CACHE_PREFIX)) {
-      deleteByKey(row.cacheKey);
-      known.delete(filename);
-    }
-  }
   for (const name of entries) {
     if (name.endsWith(".part")) continue;
     if (!known.has(name)) {
@@ -398,10 +388,6 @@ export const lookup = async (cacheKey: string): Promise<string | null> => {
   await ensureInitialized();
   const row = findByKey(cacheKey);
   if (!row) return null;
-  if (row.source === "applemusic" && !row.filename.startsWith(APPLE_MUSIC_CACHE_PREFIX)) {
-    await invalidate(absPath(row.filename));
-    return null;
-  }
   const full = absPath(row.filename);
   if (!fs.existsSync(full)) {
     deleteByKey(cacheKey);

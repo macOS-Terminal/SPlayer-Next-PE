@@ -1,17 +1,21 @@
 <div align="center">
 
-<img alt="SPlayer-Next logo" width="120" height="120" src="public/icons/favicon.png" />
+<img alt="SPlayer-Next: Professional Edition logo" width="120" height="120" src="public/icons/logo.svg" />
 
-<h2>SPlayer-Next</h2>
+<h2>SPlayer-Next: Professional Edition</h2>
 
 <p>🎵 Cross-platform desktop music player with rich lyric support and wide audio format compatibility.</p>
 
-<p>Successor to <a href="https://github.com/SPlayer-Dev/SPlayer">SPlayer</a>.</p>
+<blockquote>
+<p><strong>Fork Notice:</strong> This repository is a secondary development (Professional Edition) based on <a href="https://github.com/SPlayer-Dev/SPlayer-Next"><strong>SPlayer-Dev/SPlayer-Next</strong></a>.</p>
+</blockquote>
 
-[![Stars](https://img.shields.io/github/stars/SPlayer-Dev/SPlayer-Next?style=flat)](https://github.com/SPlayer-Dev/SPlayer-Next/stargazers)
-[![Release](https://img.shields.io/github/v/release/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/releases)
-[![License](https://img.shields.io/github/license/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/blob/main/LICENSE)
-[![Issues](https://img.shields.io/github/issues/SPlayer-Dev/SPlayer-Next)](https://github.com/SPlayer-Dev/SPlayer-Next/issues)
+<p>Core PE additions &amp; changes: Apple Music &amp; Classic optimized fluid backgrounds, Apple Music Now Playing / Playing Next + AutoMix UI &amp; cover transitions, genuine SwiftUI Liquid Glass portrait/settings UI, improved real-time Karaoke vocal isolation, landscape &amp; portrait motion/immersive covers, AM lyric blend mode &amp; AMLL performance tuning and digital album multi-cover switching.</p>
+
+[![Stars](https://img.shields.io/github/stars/macOS-Terminal/SPlayer-Next-PE?style=flat)](https://github.com/macOS-Terminal/SPlayer-Next-PE/stargazers)
+[![Release](https://img.shields.io/github/v/release/macOS-Terminal/SPlayer-Next-PE)](https://github.com/macOS-Terminal/SPlayer-Next-PE/releases)
+[![License](https://img.shields.io/github/license/macOS-Terminal/SPlayer-Next-PE)](https://github.com/macOS-Terminal/SPlayer-Next-PE/blob/main/LICENSE)
+[![Issues](https://img.shields.io/github/issues/macOS-Terminal/SPlayer-Next-PE)](https://github.com/macOS-Terminal/SPlayer-Next-PE/issues)
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -19,12 +23,24 @@
 
 ---
 
+## Signature Features
+
+- 🎼 **Apple Music-style Lyrics & Immersive Covers** — AM-inspired lyrics with landscape & portrait immersive dynamic covers and Apple Music Modern/Classic backgrounds
+- 🎨 **Matugen Color Support** — Adaptive Material/Matugen dynamic theming matching your desktop palette
+- 🎤 **Real-Time Karaoke Mode** — Stereo coherence & spectral smoothing isolates vocals cleanly while preserving rich backing accompaniment
+- 🔤 **Smart Romanization / Translation / Ruby Toggles** — Context-aware switches synced globally across tracks
+- 🔊 **Dolby Atmos Decoding Support** — Multi-channel spatial object playback powered by the native audio engine
+- ⚡ **High-Performance AMLL + AutoMix** — Idle-sleeping lyric scheduler & quantized blur paired with smart-mix audio/cover transitions
+- 📱 **Portrait Layout & Touch Gestures** — Collapsible drawer, iPhone/iPad-inspired Liquid Glass portrait/split UI, and swipe/pull gestures
+- 🫧 **Liquid Glass** — Switch cleanly between native SPlayer-Next UI and neutral optical Liquid Glass with Clear↔Tinted transparency slider
+- 💿 **Digital Album Cover Switching** — Right-click directly to swap between Main / Cover A / Cover B artwork without ownership limits
+
 ## Features
 
 - 🎵 **Broad format support** — MP3, FLAC, WAV, AAC, OGG, APE, and more, decoded via FFmpeg
 - 📝 **Rich lyrics** — LRC / QRC / YRC / TTML, word-by-word highlighting and translations, with desktop, dynamic-island, and taskbar lyric windows
 - 🌐 **Streaming servers** — Subsonic / Navidrome / Jellyfin / Emby (multi-server, auto-connect)
-- 🖥️ **Cross-platform** — Windows / macOS / Linux
+- 🖥️ **Cross-platform** — Windows / macOS / Linux / Android (phone & tablet portrait/landscape WebView/JSBridge adaptation; see [Android Guide](./docs/en/android.md))
 - 🎚️ **Audio spectrum** — real-time FFT visualization
 - 🏷️ **Metadata editing** — edit local track tags and cover art
 - ⬇️ **Downloads** — built-in download manager
@@ -84,10 +100,13 @@ pnpm format           # Prettier
 pnpm build:native     # Build the Rust native modules only (add `--dev` for debug)
 ```
 
-## Acknowledgements
+## Special Thanks & Acknowledgements
 
-Special thanks to the open-source projects that make SPlayer-Next possible:
+Special thanks to the upstream and open-source projects that make SPlayer-Next: Professional Edition possible:
 
+- [SPlayer-Dev/SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) — **Upstream source project** (base architecture, core player & ecosystem)
+- [kid141252010/SPlayer-Next](https://github.com/kid141252010/SPlayer-Next) — **Dolby Atmos decoding support** (JOC spatial object rendering & `am-ttml-fetch` reference)
+- [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) & [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) — Apple Music & Classic WebGL2 background reference
 - [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) — Apple Music-style lyrics display component library
 - [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) — NetEase Cloud Music API (backup + enhanced)
 

@@ -1,126 +1,135 @@
-// @vitest-environment node
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Track } from "@shared/types/player";
-import { matchLocalTTML } from "./localLyricRepo";
 
 const state = vi.hoisted(() => ({
-  directory: "",
-  level: "strict",
-  cachedId: null as { platformId: string } | null,
+  dirs: [] as string[],
+  enabled: true,
+  matchLevel: "standard" as "strict" | "standard" | "loose",
+  getMatchedId: vi.fn(),
 }));
+
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return { ...fs, readdir: vi.fn(fs.readdir) };
+});
 vi.mock("@main/store", () => ({
   store: {
     get: (key: string) => {
-      if (key === "localLyric.repoDir") return state.directory;
-      if (key === "localLyric.matchLevel") return state.level;
-      return true;
+      if (key === "localLyric.repoDirs") return state.dirs;
+      if (key === "localLyric.enableLocalLyricOverride") return state.enabled;
+      if (key === "localLyric.matchLevel") return state.matchLevel;
+      return undefined;
     },
   },
 }));
-vi.mock("@main/utils/logger", () => ({ coreLog: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock("@main/database/lyricMatchCache", () => ({
-  buildFingerprint: () => "track-fingerprint",
-  getMatchedId: () => state.cachedId,
+  buildFingerprint: () => "track",
+  getMatchedId: state.getMatchedId,
 }));
 
-const track: Track = {
-  id: "551526530",
-  source: "applemusic",
-  title: "他还是不懂",
-  artists: [{ name: "S.H.E" }],
-  album: { name: "奇幻旅程" },
-  duration: 254000,
-  isrc: "TWD950406103",
-};
+import { matchLocalLyric, pruneLocalLyricRepos } from "./localLyricRepo";
 
-const addLyric = async (
-  filename: string,
-  album: string | undefined,
-  ids: Record<string, string> = {},
-): Promise<string> => {
-  const meta: Record<string, string> = {
-    musicName: track.title,
-    artists: "S.H.E",
-    ...ids,
-  };
-  if (album !== undefined) meta.album = album;
-  const tags = Object.entries(meta)
-    .map(([key, value]) => `<amll:meta key="${key}" value="${value}"/>`)
-    .join("");
-  const content = `<tt><head><metadata>${tags}</metadata></head><body>${filename}</body></tt>`;
-  await writeFile(join(state.directory, `${filename}.ttml`), content);
-  return content;
+const song: Track = {
+  id: "123",
+  source: "netease",
+  title: "夜曲",
+  artists: [{ name: "周杰伦" }],
+  duration: 0,
 };
+let root: string;
 
 beforeEach(async () => {
-  state.directory = await mkdtemp(join(tmpdir(), "splayer-lyric-match-"));
-  state.level = "strict";
-  state.cachedId = null;
+  root = await mkdtemp(join(tmpdir(), "splayer-lyrics-"));
+  state.dirs = [root];
+  state.enabled = true;
+  state.matchLevel = "standard";
+  state.getMatchedId.mockReset();
 });
+
 afterEach(async () => {
-  await rm(state.directory, { recursive: true, force: true });
+  state.dirs = [];
+  pruneLocalLyricRepos();
+  await rm(root, { recursive: true, force: true });
 });
 
-describe("本地 TTML 严格匹配专辑版本", () => {
-  it("相同 ISRC 的原专辑与精选集按当前专辑选择，不取扫描首项", async () => {
-    await addLyric("a-forever", "Forever 新歌+精选", { isrc: track.isrc! });
-    const expected = await addLyric("b-journey", "奇幻旅程", { isrc: track.isrc! });
-    expect(await matchLocalTTML(track)).toBe(expected);
-  });
+it("同 ID 按格式偏好和目录顺序选择，空文件继续回退", async () => {
+  const first = join(root, "A");
+  const second = join(root, "B");
+  for (const dir of [first, second]) await mkdir(dir);
+  await writeFile(join(first, "123.lrc"), "第一目录");
+  await writeFile(join(second, "收藏.123.lrc"), "第二目录");
+  await writeFile(join(second, "123.ttml"), '<tt><amll:meta key="ncmMusicId" value="123"/></tt>');
+  await writeFile(join(first, "123.ass"), " ");
+  state.dirs = [first, second];
+  expect(await matchLocalLyric(song)).toContain("<tt>");
+  vi.mocked(readdir).mockClear();
+  expect(await matchLocalLyric(song, ["ass", "lrc", "ttml"])).toBe("第一目录");
+  state.dirs.reverse();
+  expect(await matchLocalLyric(song, ["lrc"])).toBe("第二目录");
+  expect(readdir).not.toHaveBeenCalled();
+});
 
-  it("真实平台 ID 优先于其他发行版本共享的 ISRC", async () => {
-    await addLyric("a-forever", "Forever 新歌+精选", { isrc: track.isrc! });
-    const expected = await addLyric("b-journey", "奇幻旅程", { appleMusicId: track.id });
-    expect(await matchLocalTTML({ ...track, album: undefined })).toBe(expected);
-  });
+it("TTML 解码标题并保留多个平台 ID，文件名不能把它分配给其他平台", async () => {
+  const text =
+    "<tt><head><amll:meta key='musicName' value='A &amp; B&#x21;'/>" +
+    "<amll:meta key='ncmMusicId' value='77'/><amll:meta key='ncmMusicId' value='78'/></head></tt>";
+  await writeFile(join(root, "77.ttml"), text);
+  expect(await matchLocalLyric({ ...song, title: "A & B!" })).toBe(text);
+  for (const id of ["77", "78"]) expect(await matchLocalLyric({ ...song, id })).toBe(text);
+  expect(await matchLocalLyric({ ...song, source: "qqmusic", extId: "77" })).toBeNull();
+  expect(await matchLocalLyric({ ...song, source: "kugou", extId: "77" })).toBeNull();
+});
 
-  it("只有另一张专辑的同 ISRC 歌词时不覆盖当前歌曲", async () => {
-    await addLyric("forever", "Forever 新歌+精选", { isrc: track.isrc! });
-    expect(await matchLocalTTML(track)).toBeNull();
-  });
+it("QQ 的数字 songId 可匹配文件名，songmid 可匹配 TTML 或缓存记录", async () => {
+  const qq = { ...song, source: "qqmusic", id: "abcMID" } as const;
+  await writeFile(join(root, "abcMID.lys"), "仅文件名");
+  await writeFile(join(root, "收藏.987.srt"), "数字 ID");
+  expect(await matchLocalLyric(qq)).toBeNull();
+  expect(await matchLocalLyric({ ...qq, extId: "987" })).toBe("数字 ID");
+  state.getMatchedId.mockImplementation((_key, platform) =>
+    platform === "qqmusic" ? { platformId: "987", extra: { mid: qq.id } } : null,
+  );
+  expect(await matchLocalLyric({ ...song, source: "local" })).toBe("数字 ID");
+  const meta = '<tt><amll:meta key="qqMusicId" value="abcMID"/></tt>';
+  await writeFile(join(root, "收藏.ttml"), meta);
+  await vi.waitFor(async () => expect(await matchLocalLyric(qq)).toBe(meta));
+});
 
-  it("专辑名称仅互相包含时不能通过严格匹配", async () => {
-    await addLyric("live", "奇幻旅程 Live");
-    expect(await matchLocalTTML({ ...track, isrc: undefined })).toBeNull();
+it("按歌手区分同名歌词，子目录中的新增、原地修改与删除会更新索引", async () => {
+  const sub = join(root, "收藏");
+  await mkdir(sub);
+  expect(await matchLocalLyric(song)).toBeNull();
+  const file = join(sub, "自校.lrc");
+  await writeFile(file, "[ti:夜曲]\n[ar:周杰伦]");
+  await writeFile(join(sub, "翻唱.lys"), "[ti:夜曲]\n[ar:其他歌手]");
+  await vi.waitFor(async () => expect(await matchLocalLyric(song)).toContain("周杰伦"));
+  await writeFile(file, "[ti:新歌]\n[ar:周杰伦]");
+  await vi.waitFor(async () => {
+    expect(await matchLocalLyric({ ...song, title: "新歌" })).toContain("新歌");
+    expect(await matchLocalLyric(song)).toContain("其他歌手");
   });
+  await rm(file);
+  await vi.waitFor(async () =>
+    expect(await matchLocalLyric({ ...song, title: "新歌" })).toBeNull(),
+  );
+});
 
-  it("候选缺少有效专辑时不能按歌名冒充严格命中", async () => {
-    await addLyric("unknown-album", undefined);
-    expect(await matchLocalTTML({ ...track, isrc: undefined })).toBeNull();
-  });
-
-  it("当前歌曲缺少专辑且没有真实平台 ID 时不能确认发行版本", async () => {
-    await addLyric("journey", "奇幻旅程", { isrc: track.isrc! });
-    expect(await matchLocalTTML({ ...track, album: undefined })).toBeNull();
-  });
-
-  it("在线模糊搜索缓存不能绕过已经失败的严格专辑检查", async () => {
-    await addLyric("forever", "Forever 新歌+精选", { ncmMusicId: "375347" });
-    state.cachedId = { platformId: "375347" };
-    expect(await matchLocalTTML({ ...track, isrc: undefined })).toBeNull();
-  });
-
-  it("同名多候选仍可按完整元信息命中，忽略空白与常用分隔符", async () => {
-    await addLyric("a-forever", "Forever 新歌+精选");
-    const expected = await addLyric("b-journey", "奇幻旅程");
-    expect(
-      await matchLocalTTML({
-        ...track,
-        isrc: undefined,
-        album: { name: " 奇幻 旅程 " },
-      }),
-    ).toBe(expected);
-  });
-
-  it.each(["standard", "loose"])("%s 模式保留模糊平台 ID 缓存回查", async (level) => {
-    state.level = level;
-    const expected = await addLyric("cached", "精选集", { ncmMusicId: "375347" });
-    state.cachedId = { platformId: "375347" };
-    expect(await matchLocalTTML({ ...track, title: "不同语言标题", isrc: undefined })).toBe(
-      expected,
-    );
-  });
+it("关闭时跳过扫描，并发匹配复用扫描，切换目录后旧请求不覆盖新结果", async () => {
+  state.enabled = false;
+  expect(await matchLocalLyric(song)).toBeNull();
+  expect(readdir).not.toHaveBeenCalled();
+  state.enabled = true;
+  await writeFile(join(root, "123.lrc"), "旧目录");
+  const other = join(root, "新目录");
+  await mkdir(other);
+  const pending = [matchLocalLyric(song), matchLocalLyric(song)];
+  state.dirs = [other];
+  pruneLocalLyricRepos();
+  expect(await matchLocalLyric(song)).toBeNull();
+  expect(await Promise.all(pending)).toEqual(["旧目录", "旧目录"]);
+  expect(await matchLocalLyric(song)).toBeNull();
+  expect(vi.mocked(readdir).mock.calls.filter(([dir]) => dir === root)).toHaveLength(1);
 });

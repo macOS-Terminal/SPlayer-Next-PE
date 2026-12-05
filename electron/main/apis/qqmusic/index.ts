@@ -32,6 +32,7 @@ const NON_CACHEABLE: ReadonlySet<string> = new Set([
   "user_detail",
   "song_url",
   "comment",
+  "dynamic_cover",
   "login_qr_key",
   "login_qr_check",
 ]);

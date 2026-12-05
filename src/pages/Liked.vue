@@ -7,6 +7,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 import IconLucideListChecks from "~icons/lucide/list-checks";
@@ -16,6 +17,7 @@ const { t } = useI18n();
 const library = useLibraryStore();
 const user = useUserStore();
 const status = useStatusStore();
+const { isPortrait } = usePortraitMode();
 
 /** 当前 tab */
 const tab = computed({
@@ -126,44 +128,54 @@ const handleMoreMenu = (key: string): void => {
           </span>
         </div>
       </div>
-      <div class="flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <SButton
-            type="primary"
-            variant="secondary"
-            round
-            :disabled="currentTracks.length === 0"
-            @click="handlePlayAll"
-          >
-            <template #icon>
-              <IconLucidePlay />
-            </template>
-            {{ t("common.playAll") }}
-          </SButton>
-          <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
-            <template #trigger>
-              <SButton variant="secondary" circle>
-                <template #icon>
-                  <IconLucideEllipsis />
-                </template>
-              </SButton>
-            </template>
-          </SDropdownMenu>
+      <div
+        :class="isPortrait ? 'flex flex-col gap-2.5' : 'flex items-center justify-between gap-4'"
+      >
+        <div class="flex items-center justify-between gap-3" :class="isPortrait ? 'w-full' : ''">
+          <div class="flex items-center gap-3">
+            <SButton
+              type="primary"
+              variant="secondary"
+              :round="!isPortrait"
+              :circle="isPortrait"
+              :disabled="currentTracks.length === 0"
+              :aria-label="t('common.playAll')"
+              :title="t('common.playAll')"
+              @click="handlePlayAll"
+            >
+              <template #icon>
+                <IconLucidePlay />
+              </template>
+              <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
+            </SButton>
+            <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
+              <template #trigger>
+                <SButton variant="secondary" circle>
+                  <template #icon>
+                    <IconLucideEllipsis />
+                  </template>
+                </SButton>
+              </template>
+            </SDropdownMenu>
+          </div>
+          <div v-if="isPortrait" class="shrink-0">
+            <STabs v-model="tab" :tabs="tabs" type="segment" round />
+          </div>
         </div>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3" :class="isPortrait ? 'w-full' : ''">
           <SInput
             v-model="searchQuery"
             :placeholder="t('common.search')"
             clearable
             round
-            class="w-40 focus-within:w-56"
+            :class="isPortrait ? 'w-full' : 'w-40 focus-within:w-56'"
             data-search-input
           >
             <template #prefix>
               <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
             </template>
           </SInput>
-          <div class="w-48">
+          <div v-if="!isPortrait" class="shrink-0">
             <STabs v-model="tab" :tabs="tabs" type="segment" round />
           </div>
         </div>

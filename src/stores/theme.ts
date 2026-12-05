@@ -1,8 +1,10 @@
+import { useSettingsStore } from "@/stores/settings";
 import type { ThemeMode, ThemeSource, AppearanceStyle, ImageBackgroundConfig } from "@/types/theme";
 import {
   generatePalette,
   applyThemeToDOM,
   extractColorFromImageUrl,
+  computeLiquidGlassDockAccent,
   DEFAULT_PRIMARY,
   SOLID_PALETTE_LIGHT,
   SOLID_PALETTE_DARK,
@@ -35,6 +37,10 @@ export const useThemeStore = defineStore(
     });
     /** 从背景图提取的主色 */
     const imageBackgroundColor = ref<string | null>(null);
+    /** Matugen 种子色（来源：Matugen 写出的颜色文件） */
+    const matugenColor = ref<string | null>(null);
+    /** Matugen 颜色文件路径，留空则用默认位置 */
+    const matugenPath = ref("");
 
     /** 实际生效的风格 */
     const effectiveStyle = computed<AppearanceStyle>(() =>
@@ -56,6 +62,7 @@ export const useThemeStore = defineStore(
     const activeColor = computed(() => {
       if (source.value === "cover" && coverColor.value) return coverColor.value;
       if (source.value === "custom") return customColor.value;
+      if (source.value === "matugen" && matugenColor.value) return matugenColor.value;
       return DEFAULT_PRIMARY;
     });
 
@@ -71,19 +78,29 @@ export const useThemeStore = defineStore(
     const effectiveColor = computed(() => {
       if (source.value === "cover" && trackedColorForCover.value) return trackedColorForCover.value;
       if (source.value === "custom") return customColor.value;
+      if (source.value === "matugen" && matugenColor.value) return matugenColor.value;
       return DEFAULT_PRIMARY;
     });
 
-    /** 应用主题到 DOM */
+    /** 应用主题到 DOM（Liquid Glass 模式下保持表面中性光学玻璃色，不随全局主题色染色） */
     const apply = (): void => {
+      const settings = useSettingsStore();
       const useSolid =
         source.value === "solid" || (source.value === "cover" && !trackedColorForCover.value);
+      const allowGlobalTint =
+        effectiveGlobalTint.value && settings.appearance.uiStyle !== "liquidGlass";
       const palette = useSolid
         ? isDark.value
           ? SOLID_PALETTE_DARK
           : SOLID_PALETTE_LIGHT
-        : generatePalette(effectiveColor.value, isDark.value, effectiveGlobalTint.value);
+        : generatePalette(effectiveColor.value, isDark.value, allowGlobalTint);
       applyThemeToDOM(palette, coverColor.value, isDark.value);
+      const lgDockAccent = computeLiquidGlassDockAccent(
+        effectiveColor.value,
+        isDark.value,
+        useSolid,
+      );
+      document.documentElement.style.setProperty("--lg-dock-accent", lgDockAccent);
       document.documentElement.dataset.appearanceStyle = effectiveStyle.value;
     };
 
@@ -104,6 +121,16 @@ export const useThemeStore = defineStore(
       source.value = newSource;
     };
 
+    /** 拉取 Matugen 当前种子色 */
+    const syncMatugen = async (): Promise<void> => {
+      try {
+        const hit = await window.api.matugen.read(matugenPath.value || undefined);
+        if (hit?.color) matugenColor.value = hit.color;
+      } catch {
+        /* 主进程不可用时忽略 */
+      }
+    };
+
     /** 重新提取背景图主色 */
     const refreshImageColor = async (src: string): Promise<void> => {
       imageBackgroundColor.value = src ? await extractColorFromImageUrl(src) : null;
@@ -111,6 +138,15 @@ export const useThemeStore = defineStore(
 
     /** 初始化 */
     const init = (): void => {
+      // 迁移旧版 matugen-next.js 插件写入的扩展标志
+      const legacyBg = imageBackground as ImageBackgroundConfig & { matugenActive?: boolean };
+      if (legacyBg.matugenActive === true) {
+        source.value = "matugen";
+        delete legacyBg.matugenActive;
+      } else if ("matugenActive" in legacyBg) {
+        delete legacyBg.matugenActive;
+      }
+
       if (typeof customColor.value !== "string" || !customColor.value.startsWith("#")) {
         customColor.value = DEFAULT_PRIMARY;
       }
@@ -124,9 +160,38 @@ export const useThemeStore = defineStore(
           void refreshImageColor(src);
         },
       );
-      // 影响渲染的值变化
-      watch([isDark, effectiveColor, source, effectiveGlobalTint, coverColor, effectiveStyle], () =>
-        apply(),
+      // 影响渲染的值变化（含 Liquid Glass UI 模式切换）
+      const settings = useSettingsStore();
+      watch(
+        [
+          isDark,
+          effectiveColor,
+          source,
+          effectiveGlobalTint,
+          coverColor,
+          effectiveStyle,
+          () => settings.appearance.uiStyle,
+          () => settings.appearance.liquidGlassFollowThemeColor,
+          () => settings.appearance.liquidGlassAccentColor,
+        ],
+        () => apply(),
+      );
+      // 先注册主进程推送监听，避免 start 立即广播丢失
+      window.api.matugen.onChanged((color) => {
+        if (source.value === "matugen" && color) matugenColor.value = color;
+      });
+      // Matugen：选中该配色来源时读取并持续监听颜色文件
+      watch(
+        [source, matugenPath],
+        ([current, path]) => {
+          if (current !== "matugen") {
+            void window.api.matugen.stop();
+            return;
+          }
+          void syncMatugen();
+          void window.api.matugen.start(path || undefined);
+        },
+        { immediate: true },
       );
     };
 
@@ -134,6 +199,8 @@ export const useThemeStore = defineStore(
       mode,
       source,
       customColor,
+      matugenColor,
+      matugenPath,
       globalTint,
       coverColor,
       appearanceStyle,
@@ -141,6 +208,7 @@ export const useThemeStore = defineStore(
       imageBackgroundColor,
       isDark,
       activeColor,
+      effectiveColor,
       effectiveStyle,
       cycleMode,
       setCustomColor,
@@ -155,6 +223,7 @@ export const useThemeStore = defineStore(
         "mode",
         "source",
         "customColor",
+        "matugenPath",
         "globalTint",
         "appearanceStyle",
         "imageBackground",

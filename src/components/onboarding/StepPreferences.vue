@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
+import { dialog } from "@/composables/useDialog";
 import { LOCALES } from "@shared/types/settings";
 import type { ThemeMode } from "@/types/theme";
 import { DEFAULT_PRIMARY } from "@/utils/color";
@@ -37,6 +38,18 @@ const PRESET_COLORS = [
 
 const isColorActive = (hex: string): boolean =>
   source.value === "custom" && customColor.value.toLowerCase() === hex.toLowerCase();
+
+/** 切换到 Liquid Glass 前弹出高占用提示（与 AutoMix 一致） */
+const selectLiquidGlassStyle = async (): Promise<void> => {
+  if (settings.appearance.uiStyle === "liquidGlass") return;
+  const confirmed = await dialog.confirm({
+    title: t("settings.confirm.highResourceTitle"),
+    content: t("settings.confirm.liquidGlassHighResourceContent"),
+    type: "warning",
+  });
+  if (!confirmed) return;
+  settings.appearance.uiStyle = "liquidGlass";
+};
 </script>
 
 <template>
@@ -123,6 +136,75 @@ const isColorActive = (hex: string): boolean =>
               @click="theme.setSource('cover')"
             >
               {{ t("settings.themeSource.cover") }}
+            </SButton>
+          </div>
+        </div>
+
+        <!-- 界面材质风格（Native / Liquid Glass） -->
+        <div
+          class="flex items-center justify-between gap-4 rounded-xl bg-on-surface/4 border border-solid border-primary/10 px-4 py-3"
+        >
+          <span class="text-sm">{{ t("onboarding.preferences.uiStyleLabel") }}</span>
+          <div class="shrink-0 flex items-center gap-1.5">
+            <SButton
+              :type="settings.appearance.uiStyle === 'native' ? 'primary' : 'default'"
+              :variant="settings.appearance.uiStyle === 'native' ? 'secondary' : 'tertiary'"
+              size="small"
+              round
+              @click="settings.appearance.uiStyle = 'native'"
+            >
+              {{ t("settings.uiStyle.native") }}
+            </SButton>
+            <SButton
+              :type="settings.appearance.uiStyle === 'liquidGlass' ? 'primary' : 'default'"
+              :variant="settings.appearance.uiStyle === 'liquidGlass' ? 'secondary' : 'tertiary'"
+              size="small"
+              round
+              @click="selectLiquidGlassStyle"
+            >
+              {{ t("settings.uiStyle.liquidGlass") }}
+            </SButton>
+          </div>
+        </div>
+
+        <!-- 选定 Liquid Glass 后同步展示透明度滑块 -->
+        <Transition
+          enter-active-class="transition-all duration-200 ease-out"
+          leave-active-class="transition-all duration-150 ease-in"
+          enter-from-class="opacity-0 -translate-y-1"
+          leave-to-class="opacity-0 -translate-y-1"
+        >
+          <div
+            v-if="settings.appearance.uiStyle === 'liquidGlass'"
+            class="rounded-xl bg-on-surface/4 border border-solid border-primary/10 px-4 py-3"
+          >
+            <LiquidGlassSlider compact />
+          </div>
+        </Transition>
+
+        <!-- 播放器歌词页布局 -->
+        <div
+          class="flex items-center justify-between gap-4 rounded-xl bg-on-surface/4 border border-solid border-primary/10 px-4 py-3"
+        >
+          <span class="text-sm">{{ t("onboarding.preferences.playerLayoutLabel") }}</span>
+          <div class="shrink-0 flex items-center gap-1.5">
+            <SButton
+              :type="settings.player.layout === 'apple' ? 'primary' : 'default'"
+              :variant="settings.player.layout === 'apple' ? 'secondary' : 'tertiary'"
+              size="small"
+              round
+              @click="settings.player.layout = 'apple'"
+            >
+              {{ t("onboarding.preferences.layoutApple") }}
+            </SButton>
+            <SButton
+              :type="settings.player.layout === 'classic' ? 'primary' : 'default'"
+              :variant="settings.player.layout === 'classic' ? 'secondary' : 'tertiary'"
+              size="small"
+              round
+              @click="settings.player.layout = 'classic'"
+            >
+              {{ t("onboarding.preferences.layoutClassic") }}
             </SButton>
           </div>
         </div>

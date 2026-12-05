@@ -5,6 +5,7 @@ import type { SongListSortKey, SongListSortPreference, SortField, SortOrder } fr
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
+import ExplicitTag from "./ExplicitTag.vue";
 import { useDownloadStore } from "@/stores/download";
 import { useTrackMenu } from "@/composables/useTrackMenu";
 import { useMultiSelect } from "@/composables/useMultiSelect";
@@ -12,11 +13,11 @@ import { useDownload } from "@/composables/useDownload";
 import { useFavorite } from "@/composables/useFavorite";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { formatTime } from "@/utils/time";
 import { formatFileSize } from "@/utils/format";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
-import { fetchSongAlbums, fetchSongArtists } from "@/apis/song/applemusic";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import * as player from "@/core/player";
 
@@ -52,6 +53,8 @@ const props = withDefaults(
     hasMore?: boolean;
     /** 触底加载中 */
     loadingMore?: boolean;
+    /** 高解析度无损标签使用英文 Hi-Res（仅搜索页启用） */
+    hiResEnglish?: boolean;
   }>(),
   {
     searchQuery: "",
@@ -67,6 +70,7 @@ const props = withDefaults(
     playbackContext: undefined,
     canRemove: true,
     hasMore: false,
+    hiResEnglish: false,
     loadingMore: false,
   },
 );
@@ -79,7 +83,14 @@ const settings = useSettingsStore();
 const downloadStore = useDownloadStore();
 const fav = useFavorite();
 
-const { isFloatingBar: isFloatingPlayerBar, PLAYER_BAR_GAP } = useFloatingPlayerBar();
+const { isFloatingBar: isFloatingPlayerBar, floatingGap } = useFloatingPlayerBar();
+const { isPortrait } = usePortraitMode();
+
+/** 竖屏窄视口下隐藏桌面多列表格字段，突出歌曲与歌手信息 */
+const effectiveShowIndex = computed(() => props.showIndex && !isPortrait.value);
+const effectiveShowAlbum = computed(() => props.showAlbum && !isPortrait.value);
+const effectiveShowDuration = computed(() => props.showDuration && !isPortrait.value);
+const effectiveShowSize = computed(() => props.showSize && !isPortrait.value);
 
 /** 排序器 默认使用 base 敏感度，忽略大小写 */
 const textCollator = new Intl.Collator(undefined, {
@@ -93,25 +104,25 @@ const playingId = computed(() => media.track?.id);
 
 /**
  * 判断曲目的专辑是否可跳转详情
- * 本地不要求 id，AM 源有歌曲 id 也可动态解析，其他源需要 album.id；插件源不可跳转
+ * 本地不要求 id，其他源需要 album.id；插件源不可跳转
  * @param item - 列表中的曲目
  * @returns 是否提供专辑链接
  */
 const isAlbumLinkable = (item: Track): boolean => {
   if (!item.album?.name || item.source === "plugin") return false;
-  return item.source === "local" || !!item.album.id || (item.source === "applemusic" && !!item.id);
+  return item.source === "local" || !!item.album.id;
 };
 
 /**
  * 判断曲目的歌手是否可跳转详情
- * 本地不要求 id，AM 源有歌曲 id 也可动态解析，其他源需要 artist.id；插件源不可跳转
+ * 本地不要求 id，其他源需要 artist.id；插件源不可跳转
  * @param item - 列表中的曲目
  * @param artist - 待展示的歌手
  * @returns 是否提供歌手链接
  */
 const isArtistLinkable = (item: Track, artist: Artist): boolean => {
   if (!artist.name || item.source === "plugin") return false;
-  return item.source === "local" || !!artist.id || (item.source === "applemusic" && !!item.id);
+  return item.source === "local" || !!artist.id;
 };
 
 /**
@@ -119,25 +130,8 @@ const isArtistLinkable = (item: Track, artist: Artist): boolean => {
  * @param item - 列表中的曲目
  * @param artist - 要打开的歌手
  */
-const goArtist = async (item: Track, artist: Artist): Promise<void> => {
+const goArtist = (item: Track, artist: Artist): void => {
   if (!isArtistLinkable(item, artist)) return;
-  if (item.source === "applemusic" && !artist.id && item.id) {
-    try {
-      const artists = await fetchSongArtists(item.id);
-      const target = artists.find((a) => a.name === artist.name) || artists[0];
-      if (target?.id) {
-        artist.id = target.id;
-        navigateToArtist(target.name || artist.name, {
-          source: item.source,
-          artistId: target.id,
-          serverId: item.serverId,
-        });
-        return;
-      }
-    } catch (err) {
-      console.warn("[SongList] resolve song artist failed:", err);
-    }
-  }
   navigateToArtist(artist.name, {
     source: item.source,
     artistId: artist.id,
@@ -149,24 +143,8 @@ const goArtist = async (item: Track, artist: Artist): Promise<void> => {
  * 打开曲目所属来源的专辑详情
  * @param item - 列表中的曲目
  */
-const goAlbum = async (item: Track): Promise<void> => {
+const goAlbum = (item: Track): void => {
   if (!isAlbumLinkable(item)) return;
-  if (item.source === "applemusic" && !item.album?.id && item.id) {
-    try {
-      const albums = await fetchSongAlbums(item.id);
-      if (albums[0]?.id) {
-        if (item.album) item.album.id = albums[0].id;
-        navigateToAlbum(albums[0].name || item.album?.name, {
-          source: item.source,
-          albumId: albums[0].id,
-          serverId: item.serverId,
-        });
-        return;
-      }
-    } catch (err) {
-      console.warn("[SongList] resolve song album failed:", err);
-    }
-  }
   navigateToAlbum(item.album?.name, {
     source: item.source,
     albumId: item.album?.id,
@@ -339,7 +317,7 @@ const { deleteConfirmOpen, deleteDialogTitle, deleteDialogContent } = batch;
 const isCompactList = computed(() => settings.appearance.songListStyle === "compact");
 
 /** 歌曲行高度 */
-const rowHeight = computed(() => (isCompactList.value ? 56 : 88));
+const rowHeight = computed(() => (isCompactList.value ? 56 : isPortrait.value ? 64 : 88));
 
 /** 碟片标题行高度 */
 const DISC_HEADER_HEIGHT = 40;
@@ -362,9 +340,11 @@ const trackRowClass = (item: Track): string[] => {
   const selected = batch.active.value && batch.selectedIds.value.has(item.id);
   const playing = playingId.value === item.id;
 
-  if (isCompactList.value) {
+  if (isCompactList.value || isPortrait.value) {
     return [
-      "group flex items-center gap-3 pl-3 pr-4 h-14 rounded-lg cursor-pointer transition-colors duration-150",
+      isPortrait.value
+        ? "group flex items-center gap-2.5 pl-2.5 pr-2 h-16 rounded-xl cursor-pointer transition-colors duration-150"
+        : "group flex items-center gap-3 pl-3 pr-4 h-14 rounded-lg cursor-pointer transition-colors duration-150",
       batch.active.value
         ? selected
           ? "bg-primary/10"
@@ -399,6 +379,10 @@ const {
 const tagEditorOpen = ref(false);
 const tagEditorTrack = shallowRef<Track | null>(null);
 
+/** 云盘纠错弹窗 */
+const cloudMatchOpen = ref(false);
+const cloudMatchTrack = shallowRef<Track | null>(null);
+
 /** 下载 */
 const { enqueue: enqueueDownload } = useDownload();
 
@@ -412,6 +396,10 @@ const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(co
   onRemove: (track) => batch.requestDelete([track], "remove"),
   onDeleteFile: (track) => batch.requestDelete([track], "file"),
   onRemoveFromCloud: (track) => batch.requestDelete([track], "cloud"),
+  onCloudMatch: (track) => {
+    cloudMatchTrack.value = track;
+    cloudMatchOpen.value = true;
+  },
   onEditTags: (track) => {
     tagEditorTrack.value = track;
     tagEditorOpen.value = true;
@@ -501,7 +489,7 @@ defineExpose({
         :item-height="rowHeight"
         :item-fixed="!discLayout"
         :exact-item-heights="discItemHeights"
-        :padding-bottom="isFloatingPlayerBar ? PLAYER_BAR_GAP : 80"
+        :padding-bottom="isFloatingPlayerBar ? floatingGap : 80"
         :get-item-key="(item: Track) => item.id"
         height="100%"
         @scroll="onScroll"
@@ -522,13 +510,16 @@ defineExpose({
           <!-- 可选信息行 -->
           <slot name="topInfo" />
           <!-- 补偿滚动条占据的边缘 -->
-          <div class="pr-1.5">
+          <div :class="isPortrait ? 'pr-0.5' : 'pr-1.5'">
             <!-- 批量模式 -->
             <div
               v-if="batch.active.value"
               class="flex items-center gap-2 pl-3 pr-3 mx-3 h-10 text-sm"
             >
-              <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
+              <div
+                v-if="effectiveShowIndex || batch.active.value"
+                class="w-8 shrink-0 flex items-center justify-center"
+              >
                 <SCheckbox
                   :checked="batch.isAllSelected.value"
                   :indeterminate="batch.isPartial.value"
@@ -570,7 +561,7 @@ defineExpose({
                 <span>{{ t("songList.batch.download") }}</span>
               </SButton>
               <SButton
-                v-if="source === 'local' || source === 'netease'"
+                v-if="source !== 'plugin'"
                 variant="ghost"
                 size="small"
                 :disabled="batch.selectedCount.value === 0"
@@ -619,9 +610,9 @@ defineExpose({
                 <span>{{ t("songList.batch.exit") }}</span>
               </SButton>
             </div>
-            <!-- 普通模式 -->
+            <!-- 普通模式（竖屏窄窗口隐藏桌面多列表头） -->
             <div
-              v-else
+              v-else-if="!isPortrait"
               class="flex items-center gap-3 text-sm text-on-surface-variant/60"
               :class="
                 isCompactList
@@ -629,7 +620,7 @@ defineExpose({
                   : 'pl-3 pr-6 mx-3 h-10 border-2 border-solid border-transparent'
               "
             >
-              <div v-if="showIndex" class="w-8 shrink-0 flex items-center justify-center">
+              <div v-if="effectiveShowIndex" class="w-8 shrink-0 flex items-center justify-center">
                 <span>#</span>
               </div>
               <div class="flex-1 min-w-0">
@@ -686,14 +677,16 @@ defineExpose({
                   {{ t("songList.title") }}
                 </div>
               </div>
-              <div v-if="showAlbum" class="flex-1 min-w-0">{{ t("songList.album") }}</div>
+              <div v-if="effectiveShowAlbum" class="flex-1 min-w-0">{{ t("songList.album") }}</div>
               <div class="w-12 shrink-0 text-center whitespace-nowrap">
                 {{ t("songList.actions") }}
               </div>
-              <div v-if="showDuration" class="w-16 shrink-0 text-center">
+              <div v-if="effectiveShowDuration" class="w-16 shrink-0 text-center">
                 {{ t("songList.duration") }}
               </div>
-              <div v-if="showSize" class="w-16 shrink-0 text-center">{{ t("songList.size") }}</div>
+              <div v-if="effectiveShowSize" class="w-16 shrink-0 text-center">
+                {{ t("songList.size") }}
+              </div>
             </div>
           </div>
         </template>
@@ -724,7 +717,7 @@ defineExpose({
               {{ t("common.totalSongs", { count: discLayout.headers.get(index)!.count }) }}
             </span>
           </div>
-          <div :class="isCompactList ? 'px-3' : 'px-3 pb-3'">
+          <div :class="isPortrait ? 'px-2 pb-1' : isCompactList ? 'px-3' : 'px-3 pb-3'">
             <div
               data-song-item
               :class="trackRowClass(item)"
@@ -734,7 +727,7 @@ defineExpose({
             >
               <!-- 序号 / 多选 -->
               <div
-                v-if="showIndex"
+                v-if="effectiveShowIndex || batch.active.value"
                 class="w-8 shrink-0 flex items-center justify-center relative"
                 :class="
                   batch.active.value
@@ -778,22 +771,39 @@ defineExpose({
                 </template>
               </div>
               <!-- 信息 -->
-              <div class="flex-1 min-w-0 flex items-center gap-3">
+              <div
+                class="flex-1 min-w-0 flex items-center"
+                :class="isPortrait ? 'gap-2.5' : 'gap-3'"
+              >
                 <SImg
                   :src="item.cover"
-                  :class="['shrink-0', isCompactList ? 'size-9 rounded-md' : 'size-12 rounded-lg']"
+                  :class="[
+                    'shrink-0',
+                    isPortrait
+                      ? 'size-11 rounded-lg'
+                      : isCompactList
+                        ? 'size-9 rounded-md'
+                        : 'size-12 rounded-lg',
+                  ]"
                 />
                 <div class="flex-1 min-w-0">
-                  <div class="flex items-baseline gap-1.5 min-w-0">
+                  <div
+                    class="flex items-baseline gap-1.5 min-w-0"
+                    :class="isPortrait ? 'text-[15px]' : isCompactList ? 'text-sm' : 'text-base'"
+                  >
                     <span
-                      :class="[
-                        'font-medium truncate',
-                        isCompactList ? 'text-sm' : 'text-base',
-                        playingId === item.id ? 'text-primary' : '',
-                      ]"
+                      :class="['font-medium truncate', playingId === item.id ? 'text-primary' : '']"
                     >
                       {{ item.title }}
                     </span>
+                    <ExplicitTag
+                      :explicit="item.explicit"
+                      :content-rating="item.contentRating"
+                      :class="[
+                        isCompactList ? 'text-[14px]' : 'text-[16px]',
+                        playingId === item.id ? 'text-primary' : 'text-on-surface-variant',
+                      ]"
+                    />
                     <IconLucideCloud
                       v-if="item.cloud"
                       class="size-3.5 shrink-0 self-center"
@@ -838,17 +848,7 @@ defineExpose({
                       {{ getQualityLabel(item.quality) }}
                     </STag>
                     <STag
-                      v-if="item.contentRating === 'explicit' || item.explicit"
-                      type="error"
-                      variant="outline"
-                      size="tiny"
-                      class="shrink-0"
-                      title="Explicit"
-                    >
-                      Explicit
-                    </STag>
-                    <STag
-                      v-else-if="item.contentRating === 'clean'"
+                      v-if="item.contentRating === 'clean'"
                       type="default"
                       variant="outline"
                       size="tiny"
@@ -899,7 +899,7 @@ defineExpose({
               </div>
               <!-- 专辑 -->
               <div
-                v-if="showAlbum"
+                v-if="effectiveShowAlbum"
                 class="flex-1 min-w-0 truncate text-sm"
                 :class="playingId === item.id ? 'text-primary/70' : 'text-on-surface'"
               >
@@ -914,7 +914,8 @@ defineExpose({
               <!-- 收藏 -->
               <div
                 v-if="!batch.active.value && item.source !== 'plugin'"
-                class="w-12 shrink-0 flex items-center justify-center"
+                class="shrink-0 flex items-center justify-center"
+                :class="isPortrait ? 'w-9' : 'w-12'"
                 @click.stop
               >
                 <SButton
@@ -934,10 +935,10 @@ defineExpose({
                   </template>
                 </SButton>
               </div>
-              <div v-else class="w-12 shrink-0" />
+              <div v-else class="shrink-0" :class="isPortrait ? 'w-9' : 'w-12'" />
               <!-- 时长 -->
               <div
-                v-if="showDuration"
+                v-if="effectiveShowDuration"
                 class="w-16 shrink-0 text-center text-sm tabular-nums"
                 :class="playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant'"
               >
@@ -945,7 +946,7 @@ defineExpose({
               </div>
               <!-- 文件大小 -->
               <div
-                v-if="showSize"
+                v-if="effectiveShowSize"
                 class="w-16 shrink-0 text-center text-sm tabular-nums"
                 :class="playingId === item.id ? 'text-primary/60' : 'text-on-surface-variant'"
               >
@@ -1023,5 +1024,7 @@ defineExpose({
     <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
     <!-- 编辑元数据 -->
     <TagEditorDialog v-model:open="tagEditorOpen" :track="tagEditorTrack" />
+    <!-- 云盘歌曲信息纠错 -->
+    <CloudMatchDialog v-model:open="cloudMatchOpen" :track="cloudMatchTrack" />
   </div>
 </template>

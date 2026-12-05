@@ -54,6 +54,12 @@ const playerCategory: SettingCategory = {
             useSpatialStore().open = true;
           },
         },
+        {
+          key: "hideSpatialScene",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.hideSpatialScene" },
+          defaultValue: true,
+        },
       ],
     },
     {
@@ -136,6 +142,7 @@ const playerCategory: SettingCategory = {
             { value: "hq", labelKey: "settings.songLevel.hq" },
             { value: "lossless", labelKey: "settings.songLevel.lossless" },
             { value: "hi-res", labelKey: "settings.songLevel.hi-res" },
+            { value: "dolby", labelKey: "settings.songLevel.dolby" },
           ],
           defaultValue: "hq",
         },
@@ -143,6 +150,12 @@ const playerCategory: SettingCategory = {
           key: "allowTrialPlay",
           type: "switch",
           binding: { store: "settings", path: "player.allowTrialPlay" },
+          defaultValue: false,
+        },
+        {
+          key: "autoUpgradeQuality",
+          type: "switch",
+          binding: { store: "settings", path: "player.autoUpgradeQuality" },
           defaultValue: false,
         },
         {
@@ -290,6 +303,12 @@ const playerCategory: SettingCategory = {
               type: "switch",
               binding: { store: "settings", path: "player.reverseSpectrum" },
               defaultValue: false,
+            },
+            {
+              key: "portraitHideSpectrum",
+              type: "switch",
+              binding: { store: "settings", path: "player.portraitHideSpectrum" },
+              defaultValue: true,
             },
           ],
         },

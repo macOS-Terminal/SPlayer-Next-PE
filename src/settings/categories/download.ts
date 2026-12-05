@@ -32,8 +32,9 @@ const downloadCategory: SettingCategory = {
           type: "select",
           binding: { store: "settings", path: "system.download.quality" },
           options: [
-            { value: "hi-res", label: "Hi-Res" },
-            { value: "lossless", label: "Lossless" },
+            { value: "dolby", label: "Dolby Atmos" },
+            { value: "hi-res", label: "高解析度无损" },
+            { value: "lossless", label: "无损" },
             { value: "hq", label: "HQ" },
             { value: "sq", label: "SQ" },
             { value: "lq", label: "LQ" },

@@ -7,7 +7,7 @@ import type {
   LyricSearchCandidate,
 } from "@shared/types/lyrics";
 import type { Track } from "@shared/types/player";
-import { ALL_PLATFORMS, PLATFORM_SHORT_NAME } from "@shared/types/platform";
+import { ALL_PLATFORMS, PLATFORM_SHORT_NAME, type Platform } from "@shared/types/platform";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
@@ -29,6 +29,26 @@ const settings = useSettingsStore();
 const status = useStatusStore();
 
 const TTML_LABEL = "TTML";
+/** Apple Music 歌词来自 AMLL TTML DB，只提供歌词，不是可播放音源 */
+const AM_LABEL = "Apple Music";
+
+/** 不属于可播放平台的歌词来源标签 */
+const AMLL_LABELS: Partial<Record<LyricMatchSource, string>> = {
+  am: AM_LABEL,
+  ttml: TTML_LABEL,
+};
+
+/**
+ * 来源标签
+ * @param platform - 歌词来源
+ * @returns 展示文本
+ */
+const sourceLabel = (platform: LyricMatchSource): string =>
+  AMLL_LABELS[platform] ?? PLATFORM_SHORT_NAME[platform as Platform] ?? platform;
+
+/** 可用于搜索的歌词来源 */
+const searchPlatforms = computed<Platform[]>(() => [...ALL_PLATFORMS]);
+const MAX_PREVIEW_CACHE = 20;
 
 /** 预览用的歌词行 */
 interface PreviewLine {
@@ -45,21 +65,24 @@ const TAG_LABEL_KEYS: Record<LyricCandidateTag, string> = {
   duration: "player.lyricMatch.tagDuration",
 };
 
-/** 歌词来源分页，TTML 跟随在线 TTML 开关 */
+/** 歌词来源分页，Apple Music 与旧版 TTML 都跟随在线 TTML 开关 */
 const sourceTabs = computed<{ key: LyricMatchSource; label: string }[]>(() => [
-  ...ALL_PLATFORMS.map((platform) => ({
+  ...searchPlatforms.value.map((platform) => ({
     key: platform,
     label: PLATFORM_SHORT_NAME[platform],
   })),
   ...(settings.system.lyric.enableOnlineTTMLLyric
-    ? [{ key: "ttml" as const, label: TTML_LABEL }]
+    ? [
+        { key: "am" as const, label: AM_LABEL },
+        { key: "ttml" as const, label: TTML_LABEL },
+      ]
     : []),
 ]);
 
 /** 打开弹窗时的歌曲 */
 const target = shallowRef<Track | null>(null);
 const keyword = ref("");
-const activePlatform = ref<LyricMatchSource>(ALL_PLATFORMS[0]);
+const activePlatform = ref<LyricMatchSource>("netease");
 /** 本次弹窗内各来源的搜索结果，切回已搜索的来源时不重复请求 */
 const results = shallowRef<Partial<Record<LyricMatchSource, LyricSearchCandidate[]>>>({});
 const searching = ref(false);
@@ -75,6 +98,8 @@ const saving = ref(false);
 
 let searchToken = 0;
 let previewToken = 0;
+/** 单次打开弹窗期间的候选歌词解析缓存，避免来回点击重复请求与解析 */
+const previewCache = new Map<string, { format: string; lines: PreviewLine[] }>();
 
 /** 判断两个候选是否指向同一首平台歌曲 */
 const isSameMatch = (left: LyricManualMatch | null, right: LyricManualMatch): boolean =>
@@ -89,7 +114,9 @@ const isCurrent = (match: LyricSearchCandidate): boolean => {
   if (currentMatch.value) return isSameMatch(currentMatch.value, match);
   const active = media.activeLyric;
   if (active?.source !== "online" || !match.autoMatched) return false;
-  return match.platform === (active.format === "ttml" ? "ttml" : active.platform);
+  // AMLL TTML 歌词没有平台标识，Apple Music 与旧版 ttml 两种来源都按 ttml 判断
+  if (active.format === "ttml") return match.platform === "am" || match.platform === "ttml";
+  return match.platform === active.platform;
 };
 
 /** 当前来源的候选，正在使用的排在最前 */
@@ -126,30 +153,46 @@ const activeIndex = ref(-1);
 
 let lastTime = -1;
 let lastLines: PreviewLine[] = [];
+let cachedSpanIndex = -1;
+let cachedSpans: HTMLElement[] = [];
 
-// 非响应式时间源，暂停时时间和内容都不变就跳过，避免每帧重复写样式
+// 非响应式时间源，暂停时时间和内容都不变就跳过，且按行缓存逐字节点避免每帧 DOM 查询
 const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
   const time = currentMs + status.lyricOffsetMs;
   const lines = previewLines.value;
   if (time === lastTime && lines === lastLines) return;
-  lastLines = lines;
+  if (lines !== lastLines) {
+    lastLines = lines;
+    cachedSpanIndex = -1;
+    cachedSpans = [];
+  }
   const index = lines.findLastIndex((line) => line.startTime <= time);
   // 换行后逐字节点下一帧才渲染出来，留到下一帧再写进度
   if (index !== activeIndex.value) {
     activeIndex.value = index;
     lastTime = -1;
+    cachedSpanIndex = -1;
+    cachedSpans = [];
     return;
   }
   lastTime = time;
   const words = lines[index]?.words;
   if (!words || words.length < 2) return;
-  previewRef.value
-    ?.querySelectorAll<HTMLElement>(`[data-index="${index}"] > span`)
-    .forEach((span, wordIndex) => {
-      const word = words[wordIndex];
-      const progress = (time - word.startTime) / Math.max(word.endTime - word.startTime, 1);
-      span.style.setProperty("--fill", `${Math.min(Math.max(progress, 0), 1) * 100}%`);
-    });
+  if (cachedSpanIndex !== index || cachedSpans.length === 0) {
+    cachedSpans = Array.from(
+      previewRef.value?.querySelectorAll<HTMLElement>(`[data-index="${index}"] > span`) ?? [],
+    );
+    cachedSpanIndex = index;
+  }
+  for (let wordIndex = 0; wordIndex < cachedSpans.length; wordIndex++) {
+    const word = words[wordIndex];
+    if (!word) continue;
+    const progress = (time - word.startTime) / Math.max(word.endTime - word.startTime, 1);
+    cachedSpans[wordIndex].style.setProperty(
+      "--fill",
+      `${Math.min(Math.max(progress, 0), 1) * 100}%`,
+    );
+  }
 });
 
 /** 预览正在使用的歌词，内容已在内存里，不用再请求 */
@@ -229,6 +272,15 @@ const previewMatch = async (match: LyricSearchCandidate): Promise<void> => {
     showCurrentLyric();
     return;
   }
+  const cacheKey = `${match.platform}:${match.id}`;
+  const cached = previewCache.get(cacheKey);
+  if (cached) {
+    previewToken++;
+    previewing.value = false;
+    previewFormat.value = cached.format;
+    previewLines.value = cached.lines;
+    return;
+  }
   const token = ++previewToken;
   previewLines.value = [];
   previewing.value = true;
@@ -236,8 +288,15 @@ const previewMatch = async (match: LyricSearchCandidate): Promise<void> => {
   if (token !== previewToken) return;
   previewing.value = false;
   if (!lyric) return;
-  previewFormat.value = lyric.source.format.toUpperCase();
-  previewLines.value = toPreviewLines(parseMainLines(lyric.source.format, lyric.input.content));
+  const format = lyric.source.format.toUpperCase();
+  const lines = toPreviewLines(parseMainLines(lyric.source.format, lyric.input.content));
+  previewCache.set(cacheKey, { format, lines });
+  if (previewCache.size > MAX_PREVIEW_CACHE) {
+    const oldest = previewCache.keys().next().value;
+    if (oldest !== undefined) previewCache.delete(oldest);
+  }
+  previewFormat.value = format;
+  previewLines.value = lines;
 };
 
 /**
@@ -281,6 +340,9 @@ watch(
     searchToken++;
     previewToken++;
     results.value = {};
+    previewCache.clear();
+    cachedSpanIndex = -1;
+    cachedSpans = [];
     selected.value = null;
     currentMatch.value = null;
     previewLines.value = [];
@@ -296,9 +358,12 @@ watch(
     const active = media.activeLyric;
     const currentSource =
       currentMatch.value?.platform ??
-      (active?.source === "online" && active.format === "ttml" ? "ttml" : active?.platform);
+      // 自动命中的 AMLL 歌词没有平台标识，统一落到 Apple Music 分页
+      (active?.source === "online" && active.format === "ttml" ? "am" : active?.platform);
     activePlatform.value =
-      sourceTabs.value.find((tab) => tab.key === currentSource)?.key ?? ALL_PLATFORMS[0];
+      sourceTabs.value.find((tab) => tab.key === currentSource)?.key ??
+      searchPlatforms.value[0] ??
+      "netease";
     void runSearch();
   },
 );
@@ -331,7 +396,7 @@ watch(
   <SDialog
     :open="open"
     :title="t('player.lyricMatch.title')"
-    width="760px"
+    width="min(760px, calc(100vw - 24px))"
     @update:open="emit('update:open', $event)"
   >
     <div class="flex flex-col gap-3">
@@ -354,7 +419,7 @@ watch(
         size="small"
         @update:model-value="switchPlatform"
       />
-      <div class="grid grid-cols-2 gap-3 h-[46vh] min-h-0">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 h-[56vh] sm:h-[46vh] min-h-0">
         <div class="flex flex-col gap-1 min-h-0 overflow-y-auto">
           <div
             v-if="searching && !candidates"
@@ -462,10 +527,7 @@ watch(
         {{
           t("player.lyricMatch.currentPick", {
             name: currentMatch.name,
-            platform:
-              currentMatch.platform === "ttml"
-                ? TTML_LABEL
-                : PLATFORM_SHORT_NAME[currentMatch.platform],
+            platform: sourceLabel(currentMatch.platform),
           })
         }}
       </span>

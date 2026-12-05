@@ -2,7 +2,6 @@ import type { Ref } from "vue";
 import { useDataStore } from "@/stores/data";
 import { getSearchSuggest, type SuggestData, type SuggestSimpleItem } from "@/apis/search/suggest";
 import { songsByIds as getNeteaseSongsByIds } from "@/apis/song/netease";
-import { songDetail as getAppleMusicSongDetail } from "@/apis/song/applemusic";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 import type { LinkType } from "@/utils/link";
 import type { Track, TrackSource } from "@shared/types/player";
@@ -23,6 +22,44 @@ const EMPTY_LOCAL: LibraryQuickSearchResult = { tracks: [], albums: [], artists:
 const PLAYED_TRACK_LIMIT = 5;
 /** 播放次数达到此值才算「反复聆听」，与首页一致 */
 const REPEAT_PLAY_COUNT = 2;
+/** 搜索建议与本地快搜短时缓存上限与有效期 */
+const SEARCH_CACHE_MAX = 24;
+const SEARCH_CACHE_TTL_MS = 60_000;
+
+interface CachedEntry<T> {
+  value: T;
+  expiresAt: number;
+}
+
+/**
+ * 读取未过期的缓存条目并在过期或超限时清理
+ * @param cache - 缓存容器
+ * @param key - 搜索关键词
+ * @returns 未过期缓存值或 undefined
+ */
+const readSearchCache = <T>(cache: Map<string, CachedEntry<T>>, key: string): T | undefined => {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() > hit.expiresAt) {
+    cache.delete(key);
+    return undefined;
+  }
+  return hit.value;
+};
+
+/**
+ * 写入搜索缓存并限制最大条目数
+ * @param cache - 缓存容器
+ * @param key - 搜索关键词
+ * @param value - 结果数据
+ */
+const writeSearchCache = <T>(cache: Map<string, CachedEntry<T>>, key: string, value: T): void => {
+  cache.set(key, { value, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
+  if (cache.size > SEARCH_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+};
 
 /**
  * 搜索窗结果：在线建议与本地曲库合并分组，以及默认视图的播放记录
@@ -38,30 +75,56 @@ export const useSearchResults = (keyword: Ref<string>, close: () => void) => {
   const localResult = shallowRef<LibraryQuickSearchResult>(EMPTY_LOCAL);
   const recentTracks = shallowRef<Track[]>([]);
   const repeatTracks = shallowRef<Track[]>([]);
+  const suggestCache = new Map<string, CachedEntry<SuggestData>>();
+  const localCache = new Map<string, CachedEntry<LibraryQuickSearchResult>>();
+
+  onBeforeUnmount(() => {
+    suggestCache.clear();
+    localCache.clear();
+  });
 
   const loadSuggest = useDebounceFn(async (word: string) => {
+    const cached = readSearchCache(suggestCache, word);
+    if (cached) {
+      if (word === keyword.value) suggest.value = cached;
+      return;
+    }
     try {
-      suggest.value = await getSearchSuggest(word);
+      const data = await getSearchSuggest(word);
+      writeSearchCache(suggestCache, word, data);
+      if (word !== keyword.value) return;
+      suggest.value = data;
     } catch (err) {
       console.warn("[NavSearch] suggest failed:", err);
     }
   }, 300);
 
   const loadLocal = useDebounceFn(async (word: string) => {
+    const cached = readSearchCache(localCache, word);
+    if (cached) {
+      if (word === keyword.value) localResult.value = cached;
+      return;
+    }
     try {
       const res = await window.api.library.quickSearch(word);
+      const data = res.success && res.data ? res.data : EMPTY_LOCAL;
+      writeSearchCache(localCache, word, data);
       // 输入已变化则丢弃过期结果
       if (word !== keyword.value) return;
-      localResult.value = res.success && res.data ? res.data : EMPTY_LOCAL;
+      localResult.value = data;
     } catch (err) {
       console.warn("[NavSearch] local search failed:", err);
     }
   }, 150);
 
   watch(keyword, (word) => {
-    suggest.value = EMPTY_SUGGEST;
-    localResult.value = EMPTY_LOCAL;
-    if (!word || word.startsWith("/")) return;
+    if (!word || word.startsWith("/")) {
+      suggest.value = EMPTY_SUGGEST;
+      localResult.value = EMPTY_LOCAL;
+      return;
+    }
+    suggest.value = readSearchCache(suggestCache, word) ?? EMPTY_SUGGEST;
+    localResult.value = readSearchCache(localCache, word) ?? EMPTY_LOCAL;
     loadSuggest(word);
     loadLocal(word);
   });
@@ -118,9 +181,6 @@ export const useSearchResults = (keyword: Ref<string>, close: () => void) => {
         try {
           if (source === "netease") {
             const [track] = await getNeteaseSongsByIds([Number(id)]);
-            if (track) await player.playNow(track);
-          } else if (source === "applemusic") {
-            const track = await getAppleMusicSongDetail(id);
             if (track) await player.playNow(track);
           }
         } catch (err) {

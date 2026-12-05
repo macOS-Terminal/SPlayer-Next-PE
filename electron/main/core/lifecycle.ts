@@ -7,13 +7,14 @@ import { stopServer } from "@main/server";
 import { stopMcpServer } from "@main/services/mcp/http";
 import { stopStreamingPlayback } from "@main/services/streaming/playback";
 import { disposeUpdater } from "@main/services/updater";
-import { disposeAppleMusicService } from "@main/services/appleMusic";
+import { stopPluginAudioServer } from "@main/services/pluginAudio";
 import { coreLog } from "@main/utils/logger";
 
 const cleanupTasks: Array<[string, () => void | Promise<void>]> = [
   ["外部 API", stopServer],
   ["MCP", stopMcpServer],
   ["插件", () => pluginRegistry.shutdown()],
+  ["插件音频解密", stopPluginAudioServer],
   ["播放事件桥", disposePlaybackBridge],
   [
     "流媒体播放会话",
@@ -25,7 +26,6 @@ const cleanupTasks: Array<[string, () => void | Promise<void>]> = [
   ],
   ["系统媒体", shutdownMedia],
   ["更新服务", disposeUpdater],
-  ["Apple Music 服务", disposeAppleMusicService],
   ["数据库", closeDatabase],
 ];
 

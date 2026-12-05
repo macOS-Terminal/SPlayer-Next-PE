@@ -6,8 +6,12 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { loadCollection as loadCollectionService } from "@/services/collection";
 import { getCollectionShareUrl } from "@/utils/format/shareUrl";
 import { useCopyText } from "@/composables/useCopyText";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { useCollectionSubscribe } from "@/composables/collection/useCollectionSubscribe";
 import { usePlaylistManage } from "@/composables/collection/usePlaylistManage";
+import { usePlaylistStore } from "@/stores/playlist";
+import { queue as queueRef } from "@/stores/queue";
+import { toast } from "@/composables/useToast";
 import { navigateToArtist } from "@/utils/navigate";
 import SongList from "@/components/list/SongList.vue";
 import { formatTime } from "@/utils/time";
@@ -16,6 +20,10 @@ import * as player from "@/core/player";
 import IconLucidePencil from "~icons/lucide/pencil";
 import IconLucideTrash2 from "~icons/lucide/trash-2";
 import IconLucideListChecks from "~icons/lucide/list-checks";
+import IconLucideImagePlus from "~icons/lucide/image-plus";
+import IconLucideImageOff from "~icons/lucide/image-off";
+import IconLucideArchive from "~icons/lucide/archive";
+import IconLucideListPlus from "~icons/lucide/list-plus";
 import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconCopy from "~icons/lucide/copy";
 
@@ -23,6 +31,7 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const { copy } = useCopyText();
+const { isPortrait } = usePortraitMode();
 
 const source = route.params.source as TrackSource;
 const type = route.params.type as CollectionType;
@@ -182,6 +191,8 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 /** 收藏 / 取消收藏 */
 const subscribe = useCollectionSubscribe(collection);
 
+const playlistStore = usePlaylistStore();
+
 /** 歌单管理：编辑 + 删除 */
 const manage = usePlaylistManage(collection, {
   onEdited: () => loadCollection(),
@@ -196,10 +207,35 @@ const editLabel = computed(() => t("collection.edit", { type: typeLabel.value })
 
 const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   const isOnline = source !== "local" && source !== "streaming";
+  const isLocalPlaylist = source === "local" && type === "playlist";
   const isLocal = source === "local";
   const list: DropdownMenuItem[] = [
     { key: "batchManage", label: t("songList.batch.manage"), icon: IconLucideListChecks },
     { key: "edit", label: editLabel.value, icon: IconLucidePencil, show: manage.canManage.value },
+    {
+      key: "setCover",
+      label: t("collection.localPlaylistActions.setCover"),
+      icon: markRaw(IconLucideImagePlus),
+      show: isLocalPlaylist,
+    },
+    {
+      key: "clearCover",
+      label: t("collection.localPlaylistActions.clearCover"),
+      icon: markRaw(IconLucideImageOff),
+      show: isLocalPlaylist && Boolean(collection.value?.customCover),
+    },
+    {
+      key: "importQueue",
+      label: t("collection.localPlaylistActions.importQueue"),
+      icon: markRaw(IconLucideListPlus),
+      show: isLocalPlaylist,
+    },
+    {
+      key: "exportZip",
+      label: t("collection.localPlaylistActions.exportZip"),
+      icon: markRaw(IconLucideArchive),
+      show: isLocalPlaylist,
+    },
     {
       key: "delete",
       label: t("collection.delete", { type: typeLabel.value }),
@@ -235,7 +271,8 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   return list;
 });
 
-const handleMoreMenu = (key: string) => {
+const handleMoreMenu = async (key: string) => {
+  const currentId = collection.value?.id;
   switch (key) {
     case "batchManage":
       songListRef.value?.enterBatch();
@@ -243,6 +280,42 @@ const handleMoreMenu = (key: string) => {
     case "edit":
       manage.openEdit();
       break;
+    case "setCover": {
+      if (!currentId) break;
+      const updated = await playlistStore.setCustomCover(currentId);
+      if (updated) await loadCollection();
+      break;
+    }
+    case "clearCover": {
+      if (!currentId) break;
+      const updated = await playlistStore.clearCustomCover(currentId);
+      if (updated) await loadCollection();
+      break;
+    }
+    case "importQueue": {
+      if (!currentId) break;
+      if (queueRef.value.length === 0) {
+        toast.warning(t("playlist.empty"));
+        break;
+      }
+      const res = await playlistStore.importQueue(currentId);
+      if (!res) break;
+      toast.success(t("collection.localPlaylistActions.importQueueSuccess", { count: res.added }));
+      await loadCollection();
+      break;
+    }
+    case "exportZip": {
+      if (!currentId) break;
+      try {
+        const res = await playlistStore.exportZip(currentId);
+        if (!res.canceled) {
+          toast.success(t("collection.localPlaylistActions.exportZipSuccess"));
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : t("liked.toast.failed"));
+      }
+      break;
+    }
     case "delete":
       manage.openDelete();
       break;
@@ -388,38 +461,64 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <!-- 操作栏 -->
-          <div class="mt-auto flex items-center justify-between gap-4">
+          <div
+            :class="
+              isPortrait
+                ? 'mt-3 flex flex-col gap-2.5'
+                : 'mt-auto flex items-center justify-between gap-4'
+            "
+          >
             <div class="flex items-center gap-3">
               <SButton
                 type="primary"
                 variant="secondary"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="!collection?.tracks.length"
+                :aria-label="t('common.playAll')"
+                :title="t('common.playAll')"
                 @click="handlePlayAll"
               >
                 <template #icon>
                   <IconLucidePlay />
                 </template>
-                {{ t("common.playAll") }}
+                <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
               </SButton>
               <SButton
                 v-if="subscribe.available.value"
                 variant="secondary"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="subscribe.busy.value"
+                :aria-label="
+                  t(
+                    subscribe.isSubscribed.value
+                      ? 'collection.unsubscribe'
+                      : 'collection.subscribe',
+                  )
+                "
+                :title="
+                  t(
+                    subscribe.isSubscribed.value
+                      ? 'collection.unsubscribe'
+                      : 'collection.subscribe',
+                  )
+                "
                 @click="subscribe.toggle"
               >
                 <template #icon>
                   <IconMaterialSymbolsFavoriteRounded v-if="subscribe.isSubscribed.value" />
                   <IconMaterialSymbolsFavoriteOutlineRounded v-else />
                 </template>
-                {{
-                  t(
-                    subscribe.isSubscribed.value
-                      ? "collection.unsubscribe"
-                      : "collection.subscribe",
-                  )
-                }}
+                <template v-if="!isPortrait">
+                  {{
+                    t(
+                      subscribe.isSubscribed.value
+                        ? "collection.unsubscribe"
+                        : "collection.subscribe",
+                    )
+                  }}
+                </template>
               </SButton>
               <SDropdownMenu
                 v-if="collection && moreMenuItems.length > 0"
@@ -441,7 +540,7 @@ onBeforeUnmount(() => {
               :placeholder="t('common.search')"
               clearable
               round
-              class="w-40 focus-within:w-56"
+              :class="isPortrait ? 'w-full' : 'w-40 focus-within:w-56'"
               data-search-input
             >
               <template #prefix>

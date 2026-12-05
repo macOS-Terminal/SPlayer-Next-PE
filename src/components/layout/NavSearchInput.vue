@@ -5,17 +5,24 @@ import IconLucideCopy from "~icons/lucide/copy";
 import IconLucideClipboardPaste from "~icons/lucide/clipboard-paste";
 import IconLucideSearch from "~icons/lucide/search";
 
-const props = defineProps<{
-  /** 输入值 */
-  modelValue: string;
-  /** 占位文案 */
-  placeholder: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** 输入值 */
+    modelValue: string;
+    /** 占位文案 */
+    placeholder: string;
+    /** 全圆角胶囊样式 */
+    round?: boolean;
+  }>(),
+  { round: true },
+);
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   keydown: [event: KeyboardEvent];
   search: [value: string];
+  focus: [];
+  blur: [];
 }>();
 
 const { t } = useI18n();
@@ -23,10 +30,32 @@ const { copy } = useCopyText();
 
 type SearchInputMenuKey = "copy" | "paste" | "pasteSearch";
 
+/** 搜索输入包装容器，用于定位内部 input 元素 */
+const wrapRef = ref<HTMLElement | null>(null);
 /** 右键时的输入选区 */
 const inputSelection = ref({ start: 0, end: 0 });
 /** 触发右键菜单的输入框 */
 const inputEl = ref<HTMLInputElement | null>(null);
+
+/**
+ * 聚焦搜索输入框并按需全选内容
+ * @param select - 是否全选已有内容
+ */
+const focus = (select = false): void => {
+  const el = wrapRef.value?.querySelector<HTMLInputElement>("input");
+  if (!el) return;
+  el.focus();
+  if (select && el.value.length > 0) el.select();
+};
+
+/**
+ * 使搜索输入框失焦
+ */
+const blur = (): void => {
+  wrapRef.value?.querySelector<HTMLInputElement>("input")?.blur();
+};
+
+defineExpose({ focus, blur });
 
 const selectedText = computed(() =>
   props.modelValue.slice(inputSelection.value.start, inputSelection.value.end),
@@ -115,19 +144,25 @@ const onMenuSelect = async (key: string): Promise<void> => {
 </script>
 
 <template>
-  <SContextMenu :items="menuItems" @select="onMenuSelect">
-    <SInput
-      :model-value="modelValue"
-      :placeholder="placeholder"
-      size="large"
-      clearable
-      @update:model-value="emit('update:modelValue', $event)"
-      @contextmenu="onContextMenu"
-      @keydown="emit('keydown', $event)"
-    >
-      <template #prefix>
-        <IconLucideSearch class="size-4 text-on-surface-variant/50 shrink-0" />
-      </template>
-    </SInput>
-  </SContextMenu>
+  <div ref="wrapRef" class="w-full">
+    <SContextMenu :items="menuItems" @select="onMenuSelect">
+      <SInput
+        :model-value="modelValue"
+        :placeholder="placeholder"
+        :round="round"
+        size="large"
+        clearable
+        class="lg-search-pill"
+        @update:model-value="emit('update:modelValue', $event)"
+        @focus="emit('focus')"
+        @blur="emit('blur')"
+        @contextmenu="onContextMenu"
+        @keydown="emit('keydown', $event)"
+      >
+        <template #prefix>
+          <IconLucideSearch class="size-4 text-on-surface-variant/50 shrink-0" />
+        </template>
+      </SInput>
+    </SContextMenu>
+  </div>
 </template>

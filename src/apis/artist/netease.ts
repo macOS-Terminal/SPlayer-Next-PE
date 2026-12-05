@@ -19,7 +19,7 @@ export const fetchArtist = async (
   if (!rawArtist) return null;
   return {
     artist: toArtist(rawArtist),
-    tracks: songsToTracks(profile?.hotSongs),
+    tracks: songsToTracks(profile?.hotSongs, profile?.privileges),
     albums: (albums?.hotAlbums ?? []).map(toAlbum),
   };
 };

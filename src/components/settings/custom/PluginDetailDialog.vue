@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Component } from "vue";
 import type { PluginInfo, PluginGrant } from "@shared/types/plugin";
+import { isAudioPluginSource } from "@shared/utils/pluginSource";
 import { usePluginsStore } from "@/stores/plugins";
 import { toast } from "@/composables/useToast";
 import { isExternalUrl, openExternal } from "@/utils/url";
@@ -53,7 +54,22 @@ const grantRows = computed(() =>
   (props.info?.manifest.grant ?? []).map((key) => ({ key, icon: GRANT_ICONS[key] })),
 );
 
-const sourceNames = computed(() => (ready.value ? Object.keys(ready.value.sources) : []));
+/** 能提供音频地址的源 */
+const sourceNames = computed(() =>
+  ready.value
+    ? Object.entries(ready.value.sources)
+        .filter(([, capability]) => isAudioPluginSource(capability))
+        .map(([key, capability]) => capability.name || key)
+    : [],
+);
+/** 只提供歌词/封面/评论等元数据的源 */
+const metadataSourceNames = computed(() =>
+  ready.value
+    ? Object.entries(ready.value.sources)
+        .filter(([, capability]) => !isAudioPluginSource(capability))
+        .map(([key, capability]) => capability.name || key)
+    : [],
+);
 const events = computed(() => ready.value?.events ?? []);
 const hasControls = computed(() => !!ready.value?.controls);
 const settingsCount = computed(() => ready.value?.settings?.length ?? 0);
@@ -157,6 +173,22 @@ const setOpen = (value: boolean): void => emit("update:open", value);
               size="tiny"
               variant="soft"
               type="primary"
+              class="gap-1"
+            >
+              <IconLucideDatabase class="size-3" />
+              {{ src }}
+            </STag>
+          </div>
+          <div v-if="metadataSourceNames.length" class="flex items-center gap-2 flex-wrap">
+            <span class="text-on-surface-variant/60">
+              {{ t("settings.plugins.detail.metadataSources") }}
+            </span>
+            <STag
+              v-for="src in metadataSourceNames"
+              :key="src"
+              size="tiny"
+              variant="soft"
+              type="default"
               class="gap-1"
             >
               <IconLucideDatabase class="size-3" />

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSystemConfig } from "@shared/defaults/settings";
+import { migrations } from "@main/store/migrations";
+import { deepMerge } from "@main/store/utils";
 import type { SystemConfig } from "@shared/types/settings";
 
 const mocks = vi.hoisted(() => ({
@@ -55,6 +57,7 @@ vi.mock("@main/store", () => ({
     },
   },
 }));
+vi.mock("@main/services/localLyricRepo", () => ({ pruneLocalLyricRepos: vi.fn() }));
 vi.mock("@main/services/updater", () => ({
   getUpdateState: () => ({ phase: mocks.phase }),
   syncUpdateChannel: mocks.sync,
@@ -312,5 +315,15 @@ describe("整盘配置实时同步", () => {
     mocks.phase = "idle";
     await mocks.handlers.get("config:clearAllData")!();
     expect(mocks.clearAllData).toHaveBeenCalledOnce();
+  });
+});
+
+it.each(["D:\\Lyrics", ""])("迁移旧版歌词库目录 %j 和开关", (repoDir) => {
+  const localLyric = { repoDir, enableLocalTTMLOverride: !!repoDir };
+  const config = deepMerge(defaultSystemConfig, { localLyric });
+  migrations.find((migration) => migration.version === 3)!.migrate(config);
+  expect(config.localLyric).toEqual({
+    repoDirs: repoDir ? [repoDir] : [],
+    enableLocalLyricOverride: !!repoDir,
   });
 });

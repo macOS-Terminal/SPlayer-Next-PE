@@ -4,6 +4,8 @@ import type { Track, TrackSource } from "@shared/types/player";
 export interface CoverItem {
   /** ID */
   id: string;
+  /** 来源平台 */
+  source?: "netease" | "qqmusic";
   /** 标题 */
   title: string;
   /** 封面 */

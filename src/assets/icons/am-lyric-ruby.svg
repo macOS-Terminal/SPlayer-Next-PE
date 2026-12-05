@@ -1,0 +1,24 @@
+<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Apple 风格词内注音 (Ruby) 气泡：与翻译/发音同源圆角气泡 + 上方三枚注音短囊居中于主字基座 -->
+  <path
+    d="M6.6 19.6C6.15 19.6 5.82 19.35 5.82 18.92V16.85H5.55C3.92 16.85 2.75 15.68 2.75 14.05V7.55C2.75 5.92 3.92 4.75 5.55 4.75H18.45C20.08 4.75 21.25 5.92 21.25 7.55V14.05C21.25 15.68 20.08 16.85 18.45 16.85H10.65L7.48 19.28C7.18 19.5 6.88 19.6 6.6 19.6Z"
+    stroke="currentColor"
+    stroke-width="1.65"
+    stroke-linejoin="round"
+  />
+  <!-- 上方小型注音假名/拼音短条 -->
+  <path
+    d="M7.45 8.15H8.85M11.3 8.15H12.7M15.15 8.15H16.55"
+    stroke="currentColor"
+    stroke-width="1.45"
+    stroke-linecap="round"
+  />
+  <!-- 下方对齐基底字符构形 (あ/汉 字形特征线) -->
+  <path
+    d="M7.65 11.1H16.35M12 10.65V14.15M9.05 13.75C9.85 13.25 10.75 12.45 11.45 11.45M14.95 13.75C14.15 13.25 13.25 12.45 12.55 11.45"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

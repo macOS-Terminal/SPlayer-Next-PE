@@ -299,6 +299,14 @@ export abstract class InterludeDotsBase implements Disposable {
 	}
 
 	/**
+	 * 当前是否正在进行间奏点演出或位移动画
+	 * @returns 是否仍有待推进的间奏点状态
+	 */
+	public get isActive(): boolean {
+		return this.phase !== "idle" || !this.posY.arrived();
+	}
+
+	/**
 	 * 把演出时钟对齐到指定的媒体时间，由宿主每次推送播放进度时调用
 	 */
 	public syncClock(time: MediaTime): void {

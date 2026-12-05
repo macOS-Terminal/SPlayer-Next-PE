@@ -166,15 +166,15 @@ describe("歌曲预载缓存生命周期", () => {
       ),
     );
     const cache = await import("./songCache");
-    expect(await cache.fetchAsync("truncated", "applemusic", "https://music/audio")).toBeNull();
+    expect(await cache.fetchAsync("truncated", "netease", "https://music/audio")).toBeNull();
     expect(await cache.lookup("truncated")).toBeNull();
     expect(state.rows.size).toBe(0);
     expect(await fs.readdir(state.directory)).toEqual([]);
   });
 
-  it("初始化与查询下载共用 AM cutover，保留其它来源和重新下载的新 AM", async () => {
+  it("初始化与重启保留合法缓存条目", async () => {
     state.limit = 10;
-    for (const source of ["applemusic", "netease", "qqmusic", "streaming", "local"] as const) {
+    for (const source of ["netease", "qqmusic", "kugou", "streaming", "local"] as const) {
       const filename = `${source}-legacy.bin`;
       await fs.writeFile(path.join(state.directory, filename), Buffer.alloc(32, 1));
       state.rows.set(source, {
@@ -192,23 +192,16 @@ describe("歌曲预载缓存生命周期", () => {
       vi.fn(async () => audioResponse()),
     );
     const cache = await import("./songCache");
-    const [, oldApple, netease] = await Promise.all([
-      cache.init(),
-      cache.lookup("applemusic"),
-      cache.lookup("netease"),
-    ]);
-    expect(oldApple).toBeNull();
+    const [, netease] = await Promise.all([cache.init(), cache.lookup("netease")]);
     expect(netease).toBe(path.join(state.directory, "netease-legacy.bin"));
-    for (const source of ["qqmusic", "streaming", "local"])
+    for (const source of ["qqmusic", "kugou", "streaming", "local"])
       expect(await cache.lookup(source)).not.toBeNull();
-    const repaired = await cache.fetchAsync("applemusic", "applemusic", "https://music/repaired");
-    expect(repaired).not.toBeNull();
+    const saved = await cache.fetchAsync("new-key", "netease", "https://music/repaired");
+    expect(saved).not.toBeNull();
     vi.resetModules();
-    // 模拟下次启动重新加载服务，验证版本标记不会再次失效修复后的 AM。
     const restarted = await import("./songCache");
     await restarted.init();
-    expect(await restarted.lookup("applemusic")).toBe(repaired);
-    expect(await fs.readdir(state.directory)).not.toContain("applemusic-legacy.bin");
+    expect(await restarted.lookup("new-key")).toBe(saved);
   });
 
   it("失效会中止同 key 在途请求，迟到请求和失效不能覆盖或删除新下载", async () => {

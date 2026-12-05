@@ -31,7 +31,7 @@ fn preloaded_non_eac3_clears_previous_joc_state() {
                 "D2".into(),
                 Arc::new(include_bytes!("../../../../resources/joc/joc-hrtf-D2.jochrtf").to_vec()),
             ));
-            settings.callback = Some(Arc::new(move |event| {
+            settings.callback = Some(Arc::new(move |event, _| {
                 if let PlayerEvent::JocStateChanged { active } = event {
                     events.lock().push(active);
                 }
@@ -208,7 +208,7 @@ fn joc_packets_render_and_seek_without_timeline_drift() {
         );
         let controls = settings.lock().controls;
         for target in [2.731, 0.137, 3.521] {
-            assert!(decoder.seek(target));
+            assert!(decoder.seek(target).is_ok());
             let shared = Shared::new(rate, channels);
             let worker = resume_decode(
                 decoder,

@@ -10,11 +10,15 @@ import type { QualityLevel } from "@/utils/quality";
 import type { LyricAlignment } from "lyric-dom";
 
 /** 播放器背景类型 */
-export type PlayerBgType = "blur" | "solid" | "animation";
+export type PlayerBgType = "blur" | "solid" | "animation" | "apple-music" | "apple-music-classic";
+/** 界面材质风格 */
+export type UiStyle = "native" | "liquidGlass";
 /** 流体背景渲染引擎 */
-export type PlayerBgRenderer = "mesh" | "isolation" | "pixi";
+export type PlayerBgRenderer = "mesh" | "titanium" | "isolation" | "pixi";
 /** 全屏播放器布局 */
 export type PlayerLayout = "classic" | "fullCover" | "fullLyric" | "apple";
+/** 沉浸式封面生效模式 */
+export type ImmersiveCoverMode = "always" | "dynamic" | "off";
 
 /**
  * 歌曲播放时间显示格式
@@ -35,9 +39,10 @@ export type PlayBehavior = "current" | "all";
  * 歌词来源偏好
  * - auto：智能选择（按打分结果）
  * - Platform（netease / qqmusic / kugou…）：优先该平台
+ * - am：优先 Apple Music 歌词（AMLL TTML DB，纯歌词来源）
  * - self：跟随歌曲自身来源平台
  */
-export type LyricSourcePreference = Platform | "auto" | "self";
+export type LyricSourcePreference = Platform | "am" | "auto" | "self";
 
 /** 布局模式 */
 export type LayoutMode = "default" | "sidebar-full" | "floating";
@@ -53,7 +58,7 @@ export type SpringPreset =
   "default" | "smooth" | "responsive" | "jello" | "heavy" | "noBounce" | "custom";
 
 /** 歌词混合模式 */
-export type LyricBlendMode = "normal" | "screen" | "plus-lighter";
+export type LyricBlendMode = "normal" | "screen" | "plus-lighter" | "apple-music";
 
 /** 弹簧预设参数映射 */
 export const SPRING_PRESETS: Record<
@@ -146,6 +151,12 @@ export interface LyricSettings {
   translationFontSizeFollowMain: boolean;
   /** 翻译/音译独立字号（px） */
   translationFontSize: number;
+  /** 横竖屏合并使用同一套歌词字号设置 */
+  mergePortraitFontSize: boolean;
+  /** 竖屏独立歌词主行字号（px） */
+  portraitFontSize: number;
+  /** 竖屏独立翻译/音译字号（px） */
+  portraitTranslationFontSize: number;
   /** 歌词字重（100~900） */
   fontWeight: number;
   /** 歌词混合模式 */
@@ -248,6 +259,16 @@ export interface PlayerSettings {
   playerBgBeat: boolean;
   /** 全屏播放器布局 */
   layout: PlayerLayout;
+  /** 竖屏沉浸式封面生效模式 */
+  portraitImmersiveCover: ImmersiveCoverMode;
+  /** 横屏（Apple 布局分栏页）沉浸式封面生效模式 */
+  landscapeImmersiveCover: ImmersiveCoverMode;
+  /** 竖屏时隐藏底部音乐频谱（默认开启，避免遮挡竖屏底部控制区） */
+  portraitHideSpectrum: boolean;
+  /** K歌「可调整人声」是否启用 */
+  karaokeEnabled: boolean;
+  /** K歌：原唱音量（1=原唱，0=无人声），由引擎实时分离中置人声 */
+  karaokeVocalGain: number;
   /** 播放页封面/歌词分栏占比（0-1，封面侧宽度） */
   coverLyricRatio: number;
   /** 无歌词时自动居中封面并隐藏歌词区域 */
@@ -278,6 +299,8 @@ export interface PlayerSettings {
   allowTrialPlay: boolean;
   /** 优先使用已启用的音源插件获取播放链接 */
   preferPluginSource: boolean;
+  /** 提升音质：官方实际档位低于偏好档位时，再向音源插件要一次更高档 */
+  autoUpgradeQuality: boolean;
   /** 时间显示格式 */
   timeFormat: TimeFormat;
   /** 显示进度条悬浮信息 */
@@ -304,8 +327,26 @@ export interface PlayerSettings {
   songListPlayBehavior: PlayBehavior;
 }
 
+/** 常规设置 */
+export interface GeneralSettings {
+  /** 允许未登录时使用免 Cookie 推荐歌单 */
+  cookieFreeRecommend: boolean;
+  /** 导出本地歌单 ZIP 时排除本地音频文件（默认关闭，包含本地歌曲） */
+  excludeLocalAudioOnPlaylistExport: boolean;
+  /** 导出本地歌单 ZIP 时排除云盘音频文件（默认关闭，包含云盘歌曲） */
+  excludeCloudAudioOnPlaylistExport: boolean;
+}
+
 /** 外观设置 */
 export interface AppearanceSettings {
+  /** 界面材质风格 */
+  uiStyle: UiStyle;
+  /** 液态玻璃透明度（0=清透折射，1=着霜磨砂） */
+  liquidGlassOpacity: number;
+  /** 液态玻璃控件与底栏是否跟随全局主题取色 */
+  liquidGlassFollowThemeColor: boolean;
+  /** 未跟随全局取色时使用的液态玻璃强调色预设或 HEX */
+  liquidGlassAccentColor: string;
   /** 布局模式 */
   layoutMode: LayoutMode;
   /** 歌曲列表样式 */
@@ -316,6 +357,8 @@ export interface AppearanceSettings {
   seamlessTransition: boolean;
   /** 减弱界面动画 */
   reduceMotion: boolean;
+  /** 超出容器宽度的文字启用跑马灯滚动 */
+  marqueeScroll: boolean;
   /** 侧边栏折叠 */
   sidebarCollapsed: boolean;
   /** 侧边栏歌单项显示封面 */
@@ -332,6 +375,8 @@ export interface AppearanceSettings {
   sidebarPlaylistOrder: SidebarPlaylistOrder;
   /** 播放栏显示快捷音质切换 */
   showQualitySwitch: boolean;
+  /** 隐藏播放栏空间声场按钮 */
+  hideSpatialScene: boolean;
   /** 点击关闭按钮的行为 */
   closeAction: "quit" | "hide";
   /** 记忆关闭选择 */
@@ -352,6 +397,8 @@ export interface PresetSettings {
   hideVipTag: boolean;
   /** 隐藏歌曲列表的音质标签 */
   hideQualityTag: boolean;
+  /** 隐藏歌曲列表的脏标（Explicit 标记） */
+  hideExplicitTag: boolean;
   /** 显示歌曲副标题（别名） */
   showSubtitle: boolean;
   /** 拒绝胎教模式（剔除 TTML 汉语拼音音译） */

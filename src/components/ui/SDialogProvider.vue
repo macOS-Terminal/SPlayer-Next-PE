@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { useDialog, type DialogType } from "@/composables/useDialog";
+import { useDialog, type DialogItem, type DialogType } from "@/composables/useDialog";
+import { useSettingsStore } from "@/stores/settings";
+import { LiquidGlassUI, type AlertAction } from "@/vendor/liquid-glass-ui";
 
 const { t } = useI18n();
 const { dialogs, settle } = useDialog();
+const settings = useSettingsStore();
+
+const isLiquidGlass = computed(() => settings.appearance.uiStyle === "liquidGlass");
+
+type GlassAlertHandle = ReturnType<typeof LiquidGlassUI.GlassAlert>;
+const activeGlassAlerts = new Map<number, GlassAlertHandle>();
 
 /** DialogType 到 SButton type 的映射：default 走默认按钮色，其他透传 */
 const resolveButtonType = (
@@ -12,6 +20,82 @@ const resolveButtonType = (
   return type;
 };
 
+/**
+ * 判断该对话框是否适合使用原生 Liquid Glass Alert 呈现
+ * @param item - 对话框队列条目
+ * @returns 无自定义 VNode body 且当前为液态玻璃预设时返回 true
+ */
+const shouldUseGlassAlert = (item: DialogItem): boolean =>
+  isLiquidGlass.value && !item.options.body;
+
+const nativeDialogs = computed(() => dialogs.filter((item) => !shouldUseGlassAlert(item)));
+
+/** 同步纯文本 Alert / Confirm 队列到 Liquid Glass GlassAlert Portal */
+const syncGlassAlerts = (): void => {
+  const glassItems = dialogs.filter((item) => shouldUseGlassAlert(item));
+  const keepIds = new Set(glassItems.map((item) => item.id));
+
+  for (const [id, handle] of activeGlassAlerts.entries()) {
+    const target = glassItems.find((item) => item.id === id);
+    if (!keepIds.has(id) || (target && !target.open.value)) {
+      handle.close();
+      setTimeout(() => handle.destroy?.(), 260);
+      activeGlassAlerts.delete(id);
+    }
+  }
+
+  for (const item of glassItems) {
+    if (!item.open.value || activeGlassAlerts.has(item.id)) continue;
+    const message = [item.options.description, item.options.content].filter(Boolean).join("\n");
+    const primaryRole: AlertAction["role"] =
+      item.options.type === "error" ? "destructive" : "primary";
+    const actions: AlertAction[] =
+      item.kind === "confirm"
+        ? [
+            {
+              label: item.options.cancelText ?? t("common.cancel"),
+              role: "cancel",
+              onPress: () => settle(item.id, false),
+            },
+            {
+              label: item.options.confirmText ?? t("common.confirm"),
+              role: primaryRole,
+              onPress: () => settle(item.id, true),
+            },
+          ]
+        : [
+            {
+              label: item.options.confirmText ?? t("common.confirm"),
+              role: primaryRole,
+              onPress: () => settle(item.id, true),
+            },
+          ];
+
+    const handle = LiquidGlassUI.GlassAlert({
+      title: item.options.title ?? t("common.confirm"),
+      message: message || undefined,
+      dismissOnBackdrop: item.options.closable ?? true,
+      actions,
+    });
+    activeGlassAlerts.set(item.id, handle);
+    handle.open();
+  }
+};
+
+watch(
+  [() => dialogs.map((d) => `${d.id}:${d.open.value}`).join("|"), isLiquidGlass],
+  syncGlassAlerts,
+  { immediate: true, flush: "post" },
+);
+
+onBeforeUnmount(() => {
+  for (const handle of activeGlassAlerts.values()) {
+    handle.close();
+    handle.destroy?.();
+  }
+  activeGlassAlerts.clear();
+});
+
 /** v-model:open 变 false 时视为点击关闭按钮 / 遮罩 / Esc，统一 resolve false */
 const handleOpenUpdate = (id: number, value: boolean): void => {
   if (!value) settle(id, false);
@@ -20,7 +104,7 @@ const handleOpenUpdate = (id: number, value: boolean): void => {
 
 <template>
   <SDialog
-    v-for="item in dialogs"
+    v-for="item in nativeDialogs"
     :key="item.id"
     :open="item.open.value"
     :title="item.options.title"

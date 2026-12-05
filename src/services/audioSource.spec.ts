@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   resolveUrl: vi.fn(),
   settings: {
     player: { songLevel: "hq", allowTrialPlay: false, preferPluginSource: false },
-    system: { cache: { songCache: { enabled: false } }, system: { amStorefront: "cn" } },
+    system: { cache: { songCache: { enabled: false } } },
   },
 }));
 vi.mock("@/stores/settings", () => ({
@@ -140,46 +140,46 @@ describe("音源解析失败原因", () => {
 });
 
 describe("音源插件瞬态重试", () => {
-  const amTrack: Track = {
-    id: "1720849925",
+  const qqTrack: Track = {
+    id: "001720849925",
     title: "Shape of You",
-    source: "applemusic",
+    source: "qqmusic",
     artists: [{ name: "Ed Sheeran" }],
     duration: 233000,
   };
 
-  const amPlugin = {
-    manifest: { id: "1412.applemusic" },
+  const txPlugin = {
+    manifest: { id: "1412.qqmusic" },
     enabled: true,
     status: {
       state: "ready",
       sources: {
-        am: { actions: ["musicUrl"] },
+        tx: { actions: ["musicUrl"] },
       },
     },
   };
 
   it("遇上游冷启动超时异常时自动静默重试并在第二次成功返回", async () => {
-    mocks.pluginList = [amPlugin];
+    mocks.pluginList = [txPlugin];
     mocks.resolveUrl
-      .mockRejectedValueOnce(new Error("plugin 1412.applemusic request timeout"))
-      .mockResolvedValueOnce({ url: "http://127.0.0.1:23331/am-stream?test=1" });
+      .mockRejectedValueOnce(new Error("plugin 1412.qqmusic request timeout"))
+      .mockResolvedValueOnce({ url: "http://127.0.0.1:23331/tx-stream?test=1" });
 
-    const result = await resolveTrackSource(amTrack, { silent: true });
+    const result = await resolveTrackSource(qqTrack, { silent: true, skipOfficialOnline: true });
     expect(result).toEqual({
-      source: "http://127.0.0.1:23331/am-stream?test=1",
+      source: "http://127.0.0.1:23331/tx-stream?test=1",
       fromCache: false,
       provider: "plugin",
-      pluginId: "1412.applemusic",
+      pluginId: "1412.qqmusic",
     });
     expect(mocks.resolveUrl).toHaveBeenCalledTimes(2);
   });
 
   it("不可恢复错误不重试直接失败", async () => {
-    mocks.pluginList = [amPlugin];
+    mocks.pluginList = [txPlugin];
     mocks.resolveUrl.mockRejectedValueOnce(new Error("track not found in catalog"));
 
-    const result = await resolveTrackSource(amTrack, { silent: true });
+    const result = await resolveTrackSource(qqTrack, { silent: true, skipOfficialOnline: true });
     expect(result).toBeNull();
     expect(mocks.resolveUrl).toHaveBeenCalledTimes(1);
   });

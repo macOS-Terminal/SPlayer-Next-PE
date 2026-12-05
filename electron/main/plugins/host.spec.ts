@@ -5,11 +5,10 @@ import { PluginErrorCodes } from "@shared/defaults/plugin-api";
 
 const mocks = vi.hoisted(() => ({
   sendHostResult: vi.fn(),
-  getStreamUrl: vi.fn(),
-  prewarm: vi.fn(),
+  hostRequest: vi.fn(),
 }));
 vi.mock("./host-process", () => ({ pluginHost: { sendHostResult: mocks.sendHostResult } }));
-vi.mock("./net", () => ({ hostRequest: vi.fn() }));
+vi.mock("./net", () => ({ hostRequest: mocks.hostRequest }));
 vi.mock("./storage", () => ({
   pluginStorageGet: vi.fn(),
   pluginStorageKeys: vi.fn(),
@@ -17,9 +16,6 @@ vi.mock("./storage", () => ({
   pluginStorageSet: vi.fn(),
 }));
 vi.mock("@main/services/playerControl", () => ({ playerControl: {} }));
-vi.mock("@main/services/appleMusic", () => ({
-  appleMusicProxy: { getStreamUrl: mocks.getStreamUrl, prewarm: mocks.prewarm },
-}));
 vi.mock("@main/services/music", () => ({
   searchOnline: vi.fn(),
   searchLibrary: vi.fn(),
@@ -31,24 +27,23 @@ vi.mock("electron", () => ({ Notification: {} }));
 
 import { dispatchHostCall } from "./host";
 
-const methods = ["appleMusic.getStreamUrl", "appleMusic.prewarm"] as const;
-const args = ["123", "https://plugin.invalid/master.m3u8", "https://plugin.invalid", "token"];
-const resultUrl = "http://127.0.0.1/stream/123";
+const method: HostCallMethod = "request";
+const args = ["https://plugin.invalid/api", { method: "GET" }];
+const resultBody = { status: 200, body: { ok: true } };
 
 beforeEach(() => {
-  mocks.getStreamUrl.mockReset().mockResolvedValue(resultUrl);
-  mocks.prewarm.mockReset().mockResolvedValue(undefined);
+  mocks.sendHostResult.mockReset();
+  mocks.hostRequest.mockReset().mockResolvedValue(resultBody);
 });
 
-describe("Apple Music 宿主网络授权", () => {
-  it.each(methods)("撤销 network 后 %s 不启动任何代理操作", async (method) => {
+describe("插件宿主网络授权", () => {
+  it("撤销 network 后 request 不启动任何网络请求", async () => {
     let grants: PluginGrant[] = ["network"];
     const getGrants = () => grants;
     grants = [];
     await dispatchHostCall("plugin", getGrants, "denied", method, args);
 
-    expect(mocks.getStreamUrl).not.toHaveBeenCalled();
-    expect(mocks.prewarm).not.toHaveBeenCalled();
+    expect(mocks.hostRequest).not.toHaveBeenCalled();
     expect(mocks.sendHostResult).toHaveBeenCalledExactlyOnceWith(
       "plugin",
       "denied",
@@ -61,28 +56,26 @@ describe("Apple Music 宿主网络授权", () => {
     );
   });
 
-  it.each(methods)("允许 network 时 %s 执行真实分派并返回结果", async (method) => {
+  it("允许 network 时 request 执行真实分派并返回结果", async () => {
     await dispatchHostCall("plugin", () => ["network"], "allowed", method, args);
 
-    const target = method === "appleMusic.getStreamUrl" ? mocks.getStreamUrl : mocks.prewarm;
-    expect(target).toHaveBeenCalledExactlyOnceWith(...args);
+    expect(mocks.hostRequest).toHaveBeenCalledExactlyOnceWith(...args);
     expect(mocks.sendHostResult).toHaveBeenCalledExactlyOnceWith(
       "plugin",
       "allowed",
       true,
-      method === "appleMusic.getStreamUrl" ? resultUrl : undefined,
+      resultBody,
     );
   });
 
-  it.each(methods)("%s 进行中撤销授权后不会把结果交给插件", async (method: HostCallMethod) => {
-    const pending = Promise.withResolvers<string>();
-    const target = method === "appleMusic.getStreamUrl" ? mocks.getStreamUrl : mocks.prewarm;
-    target.mockReturnValueOnce(pending.promise);
+  it("request 进行中撤销授权后不会把结果交给插件", async () => {
+    const pending = Promise.withResolvers<typeof resultBody>();
+    mocks.hostRequest.mockReturnValueOnce(pending.promise);
     let grants: PluginGrant[] = ["network"];
     const dispatch = dispatchHostCall("plugin", () => grants, "revoked", method, args);
-    expect(target).toHaveBeenCalledOnce();
+    expect(mocks.hostRequest).toHaveBeenCalledOnce();
     grants = [];
-    pending.resolve(resultUrl);
+    pending.resolve(resultBody);
     await dispatch;
 
     expect(mocks.sendHostResult).toHaveBeenCalledWith(

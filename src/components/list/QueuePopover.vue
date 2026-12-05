@@ -4,6 +4,7 @@ import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useQueuePanel } from "@/composables/useQueuePanel";
 import { useDragSort } from "@/composables/useDragSort";
 import * as player from "@/core/player";
+import ExplicitTag from "./ExplicitTag.vue";
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -122,16 +123,12 @@ const onClear = (): void => {
               <SImg :src="item.cover" class="size-9 rounded shrink-0" />
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-1 min-w-0">
-                  <div class="text-xs truncate font-medium leading-tight">{{ item.title }}</div>
+                  <div class="flex items-center gap-1 min-w-0 text-xs font-medium leading-tight">
+                    <span class="truncate">{{ item.title }}</span>
+                    <ExplicitTag :explicit="item.explicit" :content-rating="item.contentRating" />
+                  </div>
                   <span
-                    v-if="item.contentRating === 'explicit' || item.explicit"
-                    class="shrink-0 px-1 rounded text-[8px] leading-[11px] font-bold border border-solid text-on-surface-variant/70 border-on-surface-variant/30 select-none"
-                    title="Explicit"
-                  >
-                    Explicit
-                  </span>
-                  <span
-                    v-else-if="item.contentRating === 'clean'"
+                    v-if="item.contentRating === 'clean'"
                     class="shrink-0 px-1 rounded text-[8px] leading-[11px] font-bold border border-solid text-on-surface-variant/60 border-on-surface-variant/25 select-none"
                     title="Clean"
                   >

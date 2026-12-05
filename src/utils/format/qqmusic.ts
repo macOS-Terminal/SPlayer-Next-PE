@@ -26,6 +26,9 @@ const qqTrackFee = (song: QMSong): TrackFee => {
 
 /**
  * 根据 QM 搜索结果选择最高可用音质
+ *
+ * `sizeHiRes` / `sizeFlac` 等字段代表云端实际存在该档文件，直接映射为权威档位，
+ * 避免只靠采样率/位深反推导致「没有 Hi-Res 却显示高解析度无损」。
  * @param song - QM 歌曲
  * @returns 音质和对应文件大小
  */
@@ -36,6 +39,7 @@ const qqTrackQuality = (song: QMSong): { quality: AudioQuality; fileSize: number
     fileSize: number,
     bitRate: number,
     bitsPerSample: number,
+    level: AudioQuality["level"],
     sampleRate = 44100,
   ) => ({
     fileSize,
@@ -45,6 +49,7 @@ const qqTrackQuality = (song: QMSong): { quality: AudioQuality; fileSize: number
       channels: 2,
       bitsPerSample,
       bitRate: bitRate || (durationSeconds > 0 ? Math.round((fileSize * 8) / durationSeconds) : 0),
+      level,
     },
   });
   if (song.sizeHiRes) {
@@ -53,14 +58,15 @@ const qqTrackQuality = (song: QMSong): { quality: AudioQuality; fileSize: number
       song.sizeHiRes,
       0,
       song.hiResBitDepth || 24,
+      "hi-res",
       song.hiResSampleRate || 96000,
     );
   }
-  if (song.sizeFlac) return create("flac", song.sizeFlac, 0, 16);
-  if (song.sizeApe) return create("ape", song.sizeApe, 0, 16);
-  if (song.size320) return create("mp3", song.size320, 320000, 16);
-  if (song.sizeOgg) return create("ogg", song.sizeOgg, 0, 16);
-  if (song.size128) return create("mp3", song.size128, 128000, 16);
+  if (song.sizeFlac) return create("flac", song.sizeFlac, 0, 16, "lossless");
+  if (song.sizeApe) return create("ape", song.sizeApe, 0, 16, "lossless");
+  if (song.size320) return create("mp3", song.size320, 320000, 16, "hq");
+  if (song.sizeOgg) return create("ogg", song.sizeOgg, 0, 16, "sq");
+  if (song.size128) return create("mp3", song.size128, 128000, 16, "lq");
   return undefined;
 };
 
@@ -78,12 +84,15 @@ export const qqSongToTrack = (song: QMSong): Track => {
       : song.artist
         ? [{ name: song.artist }]
         : [],
-    album: song.album ? { id: song.albumMid, name: song.album, cover } : undefined,
+    album: song.album ? { id: song.albumMid, name: song.album, cover, year: song.year } : undefined,
     disc: song.disc,
+    track: song.track,
+    year: song.year,
     duration: song.duration ?? 0,
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: qqTrackFee(song),
+    explicit: song.explicit || undefined,
     cover,
     coverOriginal:
       song.coverOriginal || (song.albumMid ? qqAlbumCover(song.albumMid, 800) : undefined),

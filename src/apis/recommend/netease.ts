@@ -2,8 +2,10 @@ import type { Track } from "@shared/types/player";
 import type { CoverItem } from "@/types/artist";
 import type { NeteaseSong, PersonalFmOptions } from "@shared/types/platform/netease";
 import { netease as neteaseApi } from "@/apis/netease";
+import { qqmusic as qqmusicApi } from "@/apis/qqmusic";
 import { songsToTracks, withPicSize, toPlaylist, toArtist, toAlbum } from "@/utils/format/netease";
 import { playlistToCoverItem, artistToCoverItem, albumToCoverItem } from "@/utils/format/coverItem";
+import { useSettingsStore } from "@/stores/settings";
 
 /** 每日推荐歌曲（每日 30 首，需登录） */
 export const fetchDailySongs = async (): Promise<Track[]> => {
@@ -67,6 +69,7 @@ interface RawRecommendPlaylist {
 /** 推荐歌单原始结构 → 封面卡片 */
 const playlistToCover = (raw: RawRecommendPlaylist): CoverItem => ({
   id: String(raw.id),
+  source: "netease",
   title: raw.name,
   cover: withPicSize(raw.picUrl),
   subtitle: raw.copywriter || undefined,
@@ -74,25 +77,64 @@ const playlistToCover = (raw: RawRecommendPlaylist): CoverItem => ({
 });
 
 /**
+ * 拉取无 Cookie QQ 音乐精选推荐歌单作为免登兜底
+ * @param limit - 最大返回数量
+ * @returns 歌单封面卡片列表
+ */
+const fetchQmPublicRecommendPlaylists = async (limit: number): Promise<CoverItem[]> => {
+  try {
+    const res = await qqmusicApi.recommend_playlists<{
+      playlists?: Array<{
+        id: string;
+        name: string;
+        cover?: string;
+        subtitle?: string;
+        trackCount?: number;
+      }>;
+    }>({ limit });
+    return (res?.playlists ?? []).slice(0, limit).map((item) => ({
+      id: item.id,
+      source: "qqmusic" as const,
+      title: item.name,
+      cover: item.cover,
+      subtitle: item.subtitle,
+      trackCount: item.trackCount ?? 0,
+    }));
+  } catch {
+    return [];
+  }
+};
+
+/**
  * 推荐歌单
- * 已登录取每日专属歌单（recommend/resource），未登录取通用推荐（personalized）；
+ * 开启无 Cookie 推荐后（无论是否已登录）均强制拉取免登公共推荐歌单（网易云无 Cookie 接口，失败时回落 QQ 音乐公开推荐）；
+ * 默认关闭时按登录态获取（已登录取每日专属歌单，未登录取访客推荐）；
  * 过滤掉「私人雷达」类个性化歌单
  * @param loggedIn - 是否已登录
  * @returns 歌单封面卡片列表
  */
 export const fetchRecommendPlaylists = async (loggedIn: boolean): Promise<CoverItem[]> => {
-  const list = loggedIn
-    ? ((await neteaseApi.recommend_resource<{ recommend?: RawRecommendPlaylist[] }>())?.recommend ??
-      [])
-    : ((
-        await neteaseApi.personalized<{ result?: RawRecommendPlaylist[] }>({
-          limit: PERSONALIZED_FETCH_LIMIT,
-        })
-      )?.result ?? []);
-  return list
+  const forceCookieFree = Boolean(useSettingsStore().general.cookieFreeRecommend);
+  const usePersonalized = forceCookieFree || !loggedIn;
+  const list = usePersonalized
+    ? ((
+        await neteaseApi
+          .personalized<{ result?: RawRecommendPlaylist[] }>({
+            limit: PERSONALIZED_FETCH_LIMIT,
+            ...(forceCookieFree ? { cookie: "" } : {}),
+          })
+          .catch(() => null)
+      )?.result ?? [])
+    : ((await neteaseApi.recommend_resource<{ recommend?: RawRecommendPlaylist[] }>())?.recommend ??
+      []);
+  const covers = list
     .filter((raw) => !raw.name.includes("雷达"))
     .slice(0, HOME_GRID_LIMIT)
     .map(playlistToCover);
+  if (forceCookieFree && covers.length === 0) {
+    return fetchQmPublicRecommendPlaylists(HOME_GRID_LIMIT);
+  }
+  return covers;
 };
 
 /** 雷达歌单固定 id（私人 / 会员 / 时光 / 乐迷 / 宝藏 / 新歌 / 神秘） */

@@ -30,9 +30,10 @@ const toResult = (res: FingerprintResponse): FingerprintResult =>
 
 /** 解析 AFP 资产目录 */
 const resolveAfpDir = (): string | null => {
-  const dir = app.isPackaged
-    ? path.join(process.resourcesPath, "afp")
-    : path.join(app.getAppPath(), "resources", "afp");
+  const dir =
+    app.isPackaged || process.env.SPLAYER_RESOURCES_PATH
+      ? path.join(process.env.SPLAYER_RESOURCES_PATH || process.resourcesPath, "afp")
+      : path.join(app.getAppPath(), "resources", "afp");
   const files = ["afp.mjs", "afp.wasm.mjs"];
   return files.every((file) => fs.existsSync(path.join(dir, file))) ? dir : null;
 };

@@ -28,6 +28,9 @@ export abstract class LyricLineGroupBase<
 
 	public isBgFirst = false;
 
+	/** 当前歌词组在数组中的缓存索引 */
+	public groupIndex = -1;
+
 	/**
 	 * 指示当前歌词组是否处于亮度层活跃窗口内
 	 *
@@ -145,6 +148,33 @@ export abstract class LyricLineGroupBase<
 	 * 传入 false 时，仅判断歌词行是否在真实视口范围内
 	 */
 	abstract isInRenderRange(includeOverscan?: boolean): boolean;
+
+	/**
+	 * 判断当前歌词组关联弹簧是否仍在运动
+	 * @returns 是否有未收敛弹簧
+	 */
+	hasActiveSprings(): boolean {
+		return (
+			!this.posY.arrived() ||
+			!this.bgSlideY.arrived() ||
+			this.mainLine.hasActiveSprings() ||
+			Boolean(this.bgLine?.hasActiveSprings())
+		);
+	}
+
+	/**
+	 * 判断当前歌词组是否仍有未完成的弹簧位移动画或可见待提交样式
+	 * @returns 是否仍有待处理动画
+	 */
+	hasPendingMotion(): boolean {
+		if (this.hasActiveSprings()) return true;
+		if (!this.isInRenderRange()) return false;
+		return (
+			this.isUiDirty ||
+			this.mainLine.isDirty ||
+			Boolean(this.bgLine?.isDirty)
+		);
+	}
 
 	update(delta: Duration = Duration.ZERO): void {
 		if (this.lyricPlayer.getEnableSpring()) {

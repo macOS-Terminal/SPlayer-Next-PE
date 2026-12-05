@@ -1,0 +1,16 @@
+<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- 参照 iOS 26/27 翻译气泡：圆角气泡轮廓 + 居中 A 字母 -->
+  <path
+    d="M6.6 19.6C6.15 19.6 5.82 19.35 5.82 18.92V16.85H5.55C3.92 16.85 2.75 15.68 2.75 14.05V7.55C2.75 5.92 3.92 4.75 5.55 4.75H18.45C20.08 4.75 21.25 5.92 21.25 7.55V14.05C21.25 15.68 20.08 16.85 18.45 16.85H10.65L7.48 19.28C7.18 19.5 6.88 19.6 6.6 19.6Z"
+    stroke="currentColor"
+    stroke-width="1.65"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M9.65 13.45L11.42 8.2H12.58L14.35 13.45M10.22 11.85H13.78"
+    stroke="currentColor"
+    stroke-width="1.55"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

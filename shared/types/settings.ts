@@ -104,8 +104,13 @@ export interface MediaSettings {
 /** 桌面歌词对齐方式 */
 export type DesktopLyricAlign = "left" | "center" | "right" | "justify";
 
+/** 桌面歌词排列方向 */
+export type DesktopLyricOrientation = "horizontal" | "vertical";
+
 /** 桌面歌词配置 */
 export interface DesktopLyricSettings {
+  /** 排列方向 */
+  orientation: DesktopLyricOrientation;
   /** 字号 */
   fontSize: number;
   /** 字重 */
@@ -322,16 +327,16 @@ export interface OnlineLyricSettings {
   amllDbServer: string;
 }
 
-/** 本地 TTML 歌词匹配强度 */
+/** 本地歌词库匹配强度 */
 export type LocalLyricMatchLevel = "strict" | "standard" | "loose";
 
-/** 本地歌词配置 */
+/** 本地歌词库配置 */
 export interface LocalLyricSettings {
-  /** 启用本地 TTML 歌词库：从指定目录按元信息匹配 .ttml，命中优先于在线源 */
-  enableLocalTTMLOverride: boolean;
-  /** 本地 TTML 歌词库目录 */
-  repoDir: string;
-  /** 本地 TTML 匹配强度 */
+  /** 启用本地歌词库：从指定目录按元信息匹配，命中优先于在线源 */
+  enableLocalLyricOverride: boolean;
+  /** 本地歌词库目录列表（按添加顺序优先） */
+  repoDirs: string[];
+  /** 本地歌词库匹配强度 */
   matchLevel: LocalLyricMatchLevel;
 }
 
@@ -499,8 +504,6 @@ export interface SystemConfig {
     neteaseRealIp: boolean;
     /** KG 登录版本（standard 标准版 / concept 概念版） */
     kugouLoginVersion: KugouLoginVersion;
-    /** AM Storefront 地区代码（如 cn / us / ca / tr / jp / kr 等） */
-    amStorefront: string;
     /** 网络代理配置 */
     networkProxy: NetworkProxySettings;
     /** 听歌打卡开关 */

@@ -311,4 +311,50 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
     expect(updater.listenerCount("error")).toBe(0);
     expect(mocks.check).toHaveBeenCalledOnce();
   });
+
+  it("feed 缺失时按通道回退 GitHub Releases 接口筛选发行版", async () => {
+    mocks.check.mockRejectedValueOnce(new Error("Cannot find latest.yml"));
+    mocks.channel = "beta";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => [
+        {
+          tag_name: "nightly",
+          prerelease: true,
+          draft: false,
+          body: "nightly build",
+          published_at: "2026-11-28T00:00:00Z",
+          html_url: "https://github.com/macOS-Terminal/SPlayer-Next-PE/releases/tag/nightly",
+          assets: [{ size: 123 }],
+        },
+        {
+          tag_name: "v1.5.0-beta.1",
+          prerelease: true,
+          draft: false,
+          body: "beta notes",
+          published_at: "2026-11-27T00:00:00Z",
+          html_url: "https://github.com/macOS-Terminal/SPlayer-Next-PE/releases/tag/v1.5.0-beta.1",
+          assets: [{ size: 456 }],
+        },
+      ],
+    } as Response);
+    try {
+      const service = await import("./updater");
+      service.initUpdater();
+      service.checkForUpdates(true);
+      await flushPromises();
+      expect(service.getUpdateState()).toMatchObject({
+        channel: "beta",
+        phase: "available",
+        meta: {
+          version: "1.5.0-beta.1",
+          releaseUrl:
+            "https://github.com/macOS-Terminal/SPlayer-Next-PE/releases/tag/v1.5.0-beta.1",
+          size: 456,
+        },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

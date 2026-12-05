@@ -2,7 +2,7 @@ import { is } from "@electron-toolkit/utils";
 import { app } from "electron";
 import path from "node:path";
 import { store } from "@main/store";
-import { defaultCacheDir } from "./paths";
+import { defaultCacheDir, isPortableMode } from "./paths";
 import type { JocSettings } from "@shared/types/joc";
 
 /**
@@ -18,7 +18,8 @@ export const isDev = is.dev;
  */
 export const getJocHrtfPath = (hrtf: JocSettings["hrtf"]): string =>
   path.join(
-    app.isPackaged ? process.resourcesPath : path.join(process.cwd(), "resources"),
+    process.env.SPLAYER_RESOURCES_PATH ||
+      (app.isPackaged ? process.resourcesPath : path.join(process.cwd(), "resources")),
     "joc",
     `joc-hrtf-${hrtf}.jochrtf`,
   );
@@ -31,7 +32,7 @@ export const isMac = process.platform === "darwin";
 export const isLinux = process.platform === "linux";
 
 /** 是否为便携版 */
-export const isPortable = !!process.env.PORTABLE_EXECUTABLE_DIR;
+export const isPortable = isPortableMode;
 
 /**
  * 是否为 AppX/MSIX 安装包

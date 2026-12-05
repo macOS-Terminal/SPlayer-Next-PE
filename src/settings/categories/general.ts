@@ -79,6 +79,24 @@ const generalCategory: SettingCategory = {
           binding: { store: "settings", path: "appearance.rememberCloseChoice" },
           defaultValue: false,
         },
+        {
+          key: "cookieFreeRecommend",
+          type: "switch",
+          binding: { store: "settings", path: "general.cookieFreeRecommend" },
+          defaultValue: true,
+        },
+        {
+          key: "excludeLocalAudioOnPlaylistExport",
+          type: "switch",
+          binding: { store: "settings", path: "general.excludeLocalAudioOnPlaylistExport" },
+          defaultValue: false,
+        },
+        {
+          key: "excludeCloudAudioOnPlaylistExport",
+          type: "switch",
+          binding: { store: "settings", path: "general.excludeCloudAudioOnPlaylistExport" },
+          defaultValue: false,
+        },
       ],
     },
     {

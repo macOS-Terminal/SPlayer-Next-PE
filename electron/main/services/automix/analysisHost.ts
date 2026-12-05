@@ -56,25 +56,31 @@ export const analyzeAutoMixTracks = (
     await mkdir(automixCacheDir, { recursive: true });
     const directory = await mkdtemp(path.join(automixCacheDir, "beats-"));
     try {
-      const features: Omit<JsAutoMixFeatures, "mel">[] = [];
-      const windows: { input: string; output: string; frames: number }[] = [];
-      for (const index of pending) {
-        signal.throwIfAborted();
-        const track = tracks[index];
-        const feature = await getEngine().analyzeAutoMix(
-          track.source,
-          track.startMs / 1000,
-          track.endMs == null ? undefined : track.endMs / 1000,
-          track.tail,
-        );
-        const { mel, ...metadata } = feature;
-        if (mel.length < MODEL_FRAMES * MEL_BINS) return null;
-        const input = path.join(directory, `${index}.mel`);
-        const output = path.join(directory, `${index}.beats`);
-        await writeFile(input, Buffer.from(mel.buffer, mel.byteOffset, mel.byteLength));
-        features.push(metadata);
-        windows.push({ input, output, frames: mel.length / MEL_BINS });
-      }
+      const prepared = await Promise.all(
+        pending.map(async (index) => {
+          signal.throwIfAborted();
+          const track = tracks[index];
+          const feature = await getEngine().analyzeAutoMix(
+            track.source,
+            track.startMs / 1000,
+            track.endMs == null ? undefined : track.endMs / 1000,
+            track.tail,
+          );
+          const { mel, ...metadata } = feature;
+          if (mel.length < MODEL_FRAMES * MEL_BINS) return null;
+          const input = path.join(directory, `${index}.mel`);
+          const output = path.join(directory, `${index}.beats`);
+          await writeFile(input, Buffer.from(mel.buffer, mel.byteOffset, mel.byteLength));
+          return { metadata, window: { input, output, frames: mel.length / MEL_BINS } };
+        }),
+      );
+      if (prepared.some((item) => item == null)) return null;
+      const valid = prepared as {
+        metadata: Omit<JsAutoMixFeatures, "mel">;
+        window: { input: string; output: string; frames: number };
+      }[];
+      const features = valid.map((item) => item.metadata);
+      const windows = valid.map((item) => item.window);
       await runAutoMixModel("beat", windows, signal);
       for (const [offset, index] of pending.entries()) {
         const data = await readFile(windows[offset].output);

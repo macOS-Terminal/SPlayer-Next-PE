@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import { useMediaStore } from "@/stores/media";
+import ExplicitTag from "@/components/list/ExplicitTag.vue";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
-import { getQualityLabel, getQualityLevel } from "@/utils/quality";
+import { ALL_PLATFORMS } from "@shared/types/platform";
+import {
+  getPlayerQualityLabel,
+  getQualityLevel,
+  isDolbyAtmosQuality,
+  shouldShowPlayerQualityBadge,
+} from "@/utils/quality";
 import { canNavigateToResource, type ResourceNavigationTarget } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
 import { usePlayerResources } from "@/components/player/usePlayerResources";
@@ -31,12 +38,15 @@ const settings = useSettingsStore();
 const displayTrack = computed(() => media.track ?? status.currentTrack);
 const artists = computed(() => getValidArtists(displayTrack.value?.artists));
 
-/** 歌词来源偏好下拉选项 */
+/** 歌词来源偏好下拉选项，与设置页共用同一份选项列表，避免两处选项不一致 */
 const lyricSourceOptions = computed<SSelectOption[]>(() => [
   { value: "auto", label: t("settings.lyricSourcePreference.auto") },
-  { value: "qqmusic", label: t("settings.lyricSourcePreference.qqmusic") },
-  { value: "kugou", label: t("settings.lyricSourcePreference.kugou") },
-  { value: "netease", label: t("settings.lyricSourcePreference.netease") },
+  ...ALL_PLATFORMS.map((platform) => ({
+    value: platform,
+    label: t(`settings.lyricSourcePreference.${platform}`),
+  })),
+  // Apple Music 只提供歌词（AMLL TTML DB），不是可播放音源
+  { value: "am", label: t("settings.lyricSourcePreference.am") },
   { value: "self", label: t("settings.lyricSourcePreference.self") },
 ]);
 
@@ -69,7 +79,11 @@ const sourceLabel = computed(() => {
 
 /** 音质等级标签 */
 const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
-const qualityLabel = computed(() => getQualityLabel(quality.value));
+const qualityLabel = computed(() => getPlayerQualityLabel(quality.value));
+/** 是否为杜比全景声（显示 Dolby Logo） */
+const isDolby = computed(() => isDolbyAtmosQuality(quality.value));
+/** 仅展示杜比全景声、无损与高解析度无损 */
+const showQualityBadge = computed(() => shouldShowPlayerQualityBadge(quality.value));
 
 /** 是否为无损级别（显示图标） */
 const showLosslessIcon = computed(() => {
@@ -123,6 +137,12 @@ const alignItems = computed(() => {
     <!-- 标题 -->
     <SMarquee fit class="max-w-full text-[2em] font-semibold leading-tight">
       {{ displayTrack.title }}
+      <ExplicitTag
+        :explicit="displayTrack.explicit"
+        :content-rating="displayTrack.contentRating"
+        tinted
+        class="ml-1 text-[0.6em]"
+      />
     </SMarquee>
     <!-- 副标题/注释 -->
     <div
@@ -139,25 +159,32 @@ const alignItems = computed(() => {
         {{ sourceLabel }}
       </span>
       <span
-        v-if="displayTrack.contentRating === 'explicit' || displayTrack.explicit"
-        class="inline-flex items-center justify-center leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30"
-        title="Explicit"
-      >
-        EXPLICIT
-      </span>
-      <span
-        v-else-if="displayTrack.contentRating === 'clean'"
+        v-if="displayTrack.contentRating === 'clean'"
         class="inline-flex items-center justify-center leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30"
         title="Clean"
       >
         CLEAN
       </span>
       <span
-        class="inline-flex items-center gap-1 leading-none px-1.5 py-1.2 rounded-md border border-solid border-cover/30 cursor-pointer transition-colors hover:border-cover/60"
+        v-if="showQualityBadge"
+        class="inline-flex items-center gap-[0.35em] leading-none cursor-pointer transition-colors font-medium tracking-[0.01em]"
+        :class="
+          isDolby
+            ? 'py-0.5'
+            : 'px-1.5 py-0.5 rounded-md border border-solid border-cover/30 hover:border-cover/60'
+        "
         @click="status.audioInfoOpen = true"
       >
-        <IconSpLossless v-if="showLosslessIcon" class="text-[1.4em] -my-[0.4em]" />
-        {{ qualityLabel }}
+        <template v-if="isDolby">
+          <IconSpDolbyAtmos
+            class="h-[1.1em] w-[7.54em] shrink-0 opacity-95"
+            aria-label="Dolby Atmos"
+          />
+        </template>
+        <template v-else>
+          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[0.92em] w-[1.66em]" />
+          <span class="leading-none">{{ qualityLabel }}</span>
+        </template>
       </span>
       <STooltip
         v-if="manualPicked"

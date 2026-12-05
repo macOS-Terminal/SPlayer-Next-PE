@@ -60,14 +60,30 @@ const complete = async (): Promise<void> => {
 </script>
 
 <template>
-  <div class="flex flex-col h-screen w-screen bg-app text-on-surface overflow-hidden">
-    <div class="app-drag-region h-16 shrink-0 flex items-center justify-end px-3">
+  <div class="relative flex flex-col h-screen w-screen bg-app text-on-surface overflow-hidden">
+    <!-- 柔和环境背景光晕 -->
+    <div
+      class="pointer-events-none absolute -top-36 left-1/2 -translate-x-1/2 w-[780px] h-[360px] rounded-full bg-primary/14 blur-3xl opacity-70"
+      aria-hidden="true"
+    />
+
+    <div
+      class="app-drag-region relative z-10 h-15 shrink-0 flex items-center justify-between px-4 sm:px-6"
+    >
+      <div class="flex items-center gap-2.5 app-no-drag">
+        <SLogo :size="24" />
+        <span class="text-sm font-semibold tracking-tight text-on-surface/85">
+          SPlayer-Next: Professional Edition
+        </span>
+      </div>
       <WindowControls direct-quit />
     </div>
 
-    <div class="flex-1 min-h-0 flex flex-col items-center px-8 py-6">
-      <div class="w-full max-w-2xl flex-1 min-h-0 flex flex-col">
-        <header class="flex items-center gap-4 mb-8 shrink-0">
+    <div class="relative z-10 flex-1 min-h-0 flex flex-col items-center px-5 sm:px-8 py-4 sm:py-6">
+      <div
+        class="w-full max-w-2xl flex-1 min-h-0 flex flex-col rounded-3xl bg-surface-panel/75 border border-solid border-on-surface/8 px-6 sm:px-8 py-6 shadow-xl backdrop-blur-xl lg-glass-surface"
+      >
+        <header class="flex items-center gap-4 mb-6 shrink-0">
           <div class="flex-1 flex items-center gap-1.5">
             <span
               v-for="(step, index) in STEPS"
@@ -75,19 +91,21 @@ const complete = async (): Promise<void> => {
               class="h-1.5 rounded-full transition-all duration-300"
               :class="
                 index === currentIndex
-                  ? 'flex-2 bg-primary'
+                  ? 'flex-2 bg-primary shadow-[0_0_10px_rgb(var(--s-primary)/0.4)]'
                   : index < currentIndex
                     ? 'flex-1 bg-primary/60'
                     : 'flex-1 bg-on-surface/12'
               "
             />
           </div>
-          <span class="text-xs text-on-surface-variant/50 tabular-nums shrink-0">
+          <span
+            class="text-xs font-medium text-on-surface-variant/70 px-2.5 py-0.5 rounded-full bg-on-surface/6 tabular-nums shrink-0"
+          >
             {{ currentIndex + 1 }} / {{ STEPS.length }}
           </span>
         </header>
 
-        <div class="relative flex-1 min-h-0 flex flex-col">
+        <div class="relative flex-1 min-h-0 flex flex-col overflow-y-auto pr-1">
           <Transition :name="direction === 'forward' ? 'slide-fwd' : 'slide-back'" mode="out-in">
             <component
               :is="currentStep.component"
@@ -99,11 +117,9 @@ const complete = async (): Promise<void> => {
           </Transition>
         </div>
       </div>
-    </div>
 
-    <footer class="shrink-0 text-center pt-3 pb-5">
-      <span class="text-xs text-on-surface-variant/40">{{ t("onboarding.footer") }}</span>
-    </footer>
+      <p class="mt-4 text-xs text-on-surface-variant/50 shrink-0">{{ t("onboarding.footer") }}</p>
+    </div>
   </div>
 </template>
 

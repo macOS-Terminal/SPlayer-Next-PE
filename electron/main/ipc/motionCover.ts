@@ -3,7 +3,7 @@
  */
 
 import { ipcMain } from "electron";
-import { resolveMotionCover } from "@main/services/motionCover";
+import { preloadMotionCover, resolveMotionCover } from "@main/services/motionCover";
 import type { MotionCoverSource, MotionCoverVariant, Track } from "@shared/types/player";
 
 export const registerMotionCoverIpc = (): void => {
@@ -11,5 +11,10 @@ export const registerMotionCoverIpc = (): void => {
     "motionCover:resolve",
     (_evt, track: Track, source: MotionCoverSource, variant?: MotionCoverVariant) =>
       resolveMotionCover(track, source, variant),
+  );
+  ipcMain.handle(
+    "motionCover:preload",
+    (_evt, track: Track, source: MotionCoverSource, variant?: MotionCoverVariant) =>
+      preloadMotionCover(track, source, variant),
   );
 };

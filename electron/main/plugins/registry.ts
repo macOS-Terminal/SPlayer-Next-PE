@@ -43,6 +43,9 @@ const pluginsRoot = (): string => pluginsDir;
 const scriptsDir = (): string => path.join(pluginsRoot(), "scripts");
 const manifestFile = (): string => path.join(pluginsRoot(), "manifest.json");
 
+/** 已内化为原生实现的旧版插件标识，启动时跳过加载以免冲突 */
+const BUILTIN_SUPERSEDED_PLUGINS = new Set(["matugen-next"]);
+
 interface StoredManifest {
   version: 1;
   plugins: Record<string, PluginManifest>;
@@ -166,6 +169,10 @@ class PluginRegistry extends EventEmitter {
 
     // 首先加载 stored manifest
     for (const [id, storedManifest] of Object.entries(stored.plugins)) {
+      if (BUILTIN_SUPERSEDED_PLUGINS.has(id)) {
+        coreLog.info(`[plugin] 跳过已内置插件 ${id}`);
+        continue;
+      }
       let manifest = storedManifest;
       const scriptPath = path.join(scriptsDir(), manifest.fileName);
       let source = "";

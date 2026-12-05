@@ -4,7 +4,12 @@ import type { PlayerLayout } from "@/types/settings";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useImmersiveMode } from "@/composables/useImmersiveMode";
-import { playerTransitionActive, switchPlayerLayout } from "@/services/playerTransition";
+import { usePortraitMode } from "@/composables/usePortraitMode";
+import {
+  playerTransitionActive,
+  setPlayerExpanded,
+  switchPlayerLayout,
+} from "@/services/playerTransition";
 import { fullPlayerContextKey } from "./context";
 import ClassicLayout from "./layouts/standard/ClassicLayout.vue";
 import FullCoverLayout from "./layouts/standard/FullCoverLayout.vue";
@@ -20,8 +25,23 @@ const LAYOUTS: Record<PlayerLayout, Component> = {
 };
 
 const status = useStatusStore();
+const route = useRoute();
 const settings = useSettingsStore();
 const { isPlaying, isPlayerExpanded } = storeToRefs(status);
+
+// 在歌词播放页内触发前往专辑/歌手/搜索/歌单等页面跳转时自动收起全屏播放器
+watch(
+  () => route.fullPath,
+  () => {
+    if (isPlayerExpanded.value) setPlayerExpanded(false);
+  },
+);
+
+useEventListener(window, "splayer:android-back-request", (event) => {
+  if (!isPlayerExpanded.value) return;
+  event.preventDefault();
+  setPlayerExpanded(false);
+});
 
 const lyricMounted = ref(false);
 const lyricReady = ref(false);
@@ -29,21 +49,33 @@ const contentPrepared = ref(false);
 const playerVisible = ref(false);
 const visualizerMounted = ref(false);
 let visualizerIdle = 0;
+let visualizerFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 const visibility = useDocumentVisibility();
 
 const contentActive = computed(
   () => isPlayerExpanded.value && contentPrepared.value && visibility.value === "visible",
 );
 
+/** 竖屏比例与 AppleLayout 共用同一判定 */
+const { isPortrait } = usePortraitMode();
+
+/** 底部频谱是否显示：竖屏可按设置隐藏，避免压住竖屏底部的控制区 */
+const spectrumVisible = computed(
+  () =>
+    settings.player.enableSpectrum && !(isPortrait.value && settings.player.portraitHideSpectrum),
+);
+
 /** 实际渲染的布局，与设置解耦以便在切换前截取旧快照 */
 const layout = ref(settings.player.layout);
+/** 竖屏全屏播放器强制锁定 Apple Music 布局 */
+const activeLayout = computed<PlayerLayout>(() => (isPortrait.value ? "apple" : layout.value));
 watch(
   () => settings.player.layout,
   (value) => switchPlayerLayout(() => (layout.value = value)),
   { flush: "sync" },
 );
 
-/** 歌词首帧就绪后在空闲时段创建可视化，避免布局测量与 WebGL 初始化争抢一帧 */
+/** 歌词首帧就绪或进入全屏封面态后安排可视化初始化 */
 const scheduleVisualizers = (): void => {
   if (
     visualizerIdle ||
@@ -65,7 +97,7 @@ const scheduleVisualizers = (): void => {
         visualizerMounted.value = true;
       }
     },
-    { timeout: 500 },
+    { timeout: 180 },
   );
 };
 
@@ -73,18 +105,27 @@ const scheduleVisualizers = (): void => {
 const onLyricReady = (): void => {
   if (!isPlayerExpanded.value) return;
   lyricReady.value = true;
+  if (visualizerFallbackTimer) {
+    clearTimeout(visualizerFallbackTimer);
+    visualizerFallbackTimer = null;
+  }
   scheduleVisualizers();
 };
 
 watch(visibility, (value) => {
-  if (value === "visible" && lyricReady.value) scheduleVisualizers();
+  if (value === "visible" && contentPrepared.value) scheduleVisualizers();
 });
 
-/** 每次展开只初始化一次歌词，复用已挂载内容处理快速收起再展开 */
+/** 每次展开初始化歌词与背景；即使当前隐藏歌词或处于纯封面视图也按时挂载动态背景 */
 const preparePlayerContent = (): void => {
   if (contentPrepared.value) return;
   contentPrepared.value = true;
   lyricMounted.value = true;
+  if (visualizerFallbackTimer) clearTimeout(visualizerFallbackTimer);
+  visualizerFallbackTimer = setTimeout(() => {
+    visualizerFallbackTimer = null;
+    scheduleVisualizers();
+  }, 120);
   nextTick(() => {
     if (isPlayerExpanded.value && lyricReady.value) scheduleVisualizers();
   });
@@ -120,6 +161,10 @@ watch(
 
 /** 收起前取消可视化初始化，歌词随 contentActive 冻结 */
 const onBeforeLeave = (): void => {
+  if (visualizerFallbackTimer) {
+    clearTimeout(visualizerFallbackTimer);
+    visualizerFallbackTimer = null;
+  }
   cancelIdleCallback(visualizerIdle);
   visualizerIdle = 0;
 };
@@ -132,7 +177,10 @@ const onAfterLeave = (): void => {
   visualizerMounted.value = false;
 };
 
-onBeforeUnmount(() => cancelIdleCallback(visualizerIdle));
+onBeforeUnmount(() => {
+  if (visualizerFallbackTimer) clearTimeout(visualizerFallbackTimer);
+  cancelIdleCallback(visualizerIdle);
+});
 
 const { immersive, onPlayerMouseEnter, onPlayerMouseLeave, onMainMove, onBarEnter, onBarLeave } =
   useImmersiveMode(isPlayerExpanded);
@@ -172,10 +220,10 @@ provide(fullPlayerContextKey, {
       >
         <PlayerBackground :visible="playerVisible" :active="visualizerMounted" />
         <BottomSpectrum
-          v-if="isPlayerExpanded && visualizerMounted && settings.player.enableSpectrum"
+          v-if="isPlayerExpanded && visualizerMounted && spectrumVisible"
           :show="isPlaying && immersive"
         />
-        <component :is="LAYOUTS[layout]" />
+        <component :is="LAYOUTS[activeLayout]" />
       </div>
     </Transition>
   </Teleport>

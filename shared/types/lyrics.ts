@@ -50,8 +50,13 @@ export interface LyricMatchResult extends LyricInput {
 export type LyricMatchResponse =
   { ok: true; data: LyricMatchResult | null } | { ok: false; error: string };
 
-/** 手动匹配的歌词来源，ttml 指 AMLL TTML DB */
-export type LyricMatchSource = Platform | "ttml";
+/**
+ * 手动匹配的歌词来源
+ * - Platform：网易云 / QQ 音乐 / 酷狗
+ * - am：Apple Music，歌词来自 AMLL TTML DB，无对应可播放音源
+ * - ttml：旧版 AMLL TTML DB 来源标识，保留用于兼容已保存的手动匹配
+ */
+export type LyricMatchSource = Platform | "am" | "ttml";
 
 /** 用户手动选择的歌词 */
 export interface LyricManualMatch {
@@ -81,8 +86,8 @@ export interface LyricSearchCandidate extends LyricManualMatch {
 export type LyricSearchResponse =
   { ok: true; data: LyricSearchCandidate[] } | { ok: false; error: string };
 
-/** TTML 抓取 IPC 响应 */
-export type LyricTTMLResponse = { ok: true; data: string | null } | { ok: false; error: string };
+/** 歌词原文读取结果 */
+export type LyricTextResponse = { ok: true; data: string | null } | { ok: false; error: string };
 
 /** 渲染端歌词匹配入口 */
 export interface LyricsApi {
@@ -106,7 +111,7 @@ export interface LyricsApi {
     track: Track,
   ) => Promise<LyricSearchResponse>;
   /** 按 AMLL 条目 id 取 TTML 歌词 */
-  fetchTTMLById: (id: string) => Promise<LyricTTMLResponse>;
+  fetchTTMLById: (id: string) => Promise<LyricTextResponse>;
   /** 读取歌曲的手动选择 */
   getManualMatch: (track: Track) => Promise<LyricManualMatch | null>;
   /** 保存歌曲的手动选择 */
@@ -114,11 +119,16 @@ export interface LyricsApi {
   /** 清除歌曲的手动选择 */
   clearManualMatch: (track: Track) => Promise<void>;
   /** 抓取 AMLL TTML DB 的 TTML 歌词，仅 NCM/QM 适用 */
-  fetchTTMLOverlay: (track: Track, platform: "netease" | "qqmusic") => Promise<LyricTTMLResponse>;
+  fetchTTMLOverlay: (track: Track, platform: "netease" | "qqmusic") => Promise<LyricTextResponse>;
   /** 按 Track 元数据搜索 AMLL TTML DB，用于没有可用平台 ID 或 ID 未命中的歌曲 */
-  searchTTML: (track: Track) => Promise<LyricTTMLResponse>;
-  /** 在本地 TTML 歌词库中按元信息匹配，命中返回 TTML 原文 */
-  matchLocalTTML: (track: Track) => Promise<LyricTTMLResponse>;
-  /** 弹出目录选择器，返回所选本地 TTML 歌词库目录 */
+  searchTTML: (track: Track) => Promise<LyricTextResponse>;
+  /**
+   * 按歌曲信息和格式偏好匹配本地歌词
+   * @param track - 当前歌曲
+   * @param order - 用户设置的格式顺序
+   * @returns 歌词原文读取结果
+   */
+  matchLocalLyric: (track: Track, order: readonly LyricFormat[]) => Promise<LyricTextResponse>;
+  /** 弹出目录选择器，返回所选本地歌词库目录 */
   pickLyricRepoDir: () => Promise<string | null>;
 }

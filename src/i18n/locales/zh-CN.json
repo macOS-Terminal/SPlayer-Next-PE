@@ -65,8 +65,8 @@
     "finish": "完成",
     "footer": "可随时在「设置」中调整本次未配置的内容",
     "welcome": {
-      "title": "欢迎使用 SPlayer-Next",
-      "subtitle": "一个现代化的桌面音乐播放器，完成几步设置即可开始享用",
+      "title": "欢迎使用 SPlayer-Next: Professional Edition",
+      "subtitle": "专为桌面与触控打造的现代化高音质音乐播放器，完成几步引导即可开始享用",
       "start": "开始设置",
       "features": {
         "local": {
@@ -114,7 +114,11 @@
       "subtitle": "选择界面语言与主题，进入应用后还可在「设置」中进一步调整",
       "languageLabel": "界面语言",
       "modeLabel": "主题模式",
-      "colorLabel": "主色调"
+      "colorLabel": "主色调",
+      "uiStyleLabel": "界面材质风格",
+      "playerLayoutLabel": "播放页布局",
+      "layoutApple": "Apple Music 风格",
+      "layoutClassic": "经典布局"
     },
     "hotkeys": {
       "title": "快捷键",
@@ -243,6 +247,15 @@
   },
   "nav": {
     "home": "首页",
+    "discover": "发现",
+    "search": "搜索",
+    "iosHome": "主页",
+    "iosLibrary": "资料库",
+    "iosLiked": "喜欢",
+    "albums": "专辑",
+    "iosStreaming": "媒体源",
+    "expandSidebar": "展开侧边栏",
+    "collapseSidebar": "折叠侧边栏",
     "library": "音乐库",
     "liked": "我喜欢的音乐",
     "history": "播放历史",
@@ -314,9 +327,10 @@
     "error": {
       "unsupported": "当前平台不支持本机采集",
       "no-device": "未找到可用的音频设备",
-      "permission-denied": "缺少麦克风权限，请在系统设置中授权",
+      "permission-denied": "请在系统设置中允许 SPlayer 录制{source}",
       "capture-failed": "音频采集失败",
       "silent-input": "没有采集到声音，请检查音频输出",
+      "silent-system-mac": "未采集到系统声音。请确认其他应用正在播放，并在系统设置的「隐私与安全性」中允许 SPlayer 录制系统音频",
       "network": "匹配服务不可用，请稍后重试",
       "afp-unavailable": "音频指纹库不可用",
       "unknown": "识别失败，请重试"
@@ -455,6 +469,10 @@
     "noResults": "没有找到匹配内容",
     "noResultsHint": "换个关键词或切换音源试试",
     "errorTitle": "搜索失败",
+    "recentSearches": "最近搜索",
+    "clearHistory": "清空",
+    "browseCategories": "浏览分类",
+    "topResult": "最佳结果",
     "tabs": {
       "songs": "单曲",
       "albums": "专辑",
@@ -525,7 +543,9 @@
     "prev": "上一首",
     "next": "下一首",
     "transitioning": "过渡",
-    "automixing": "AutoMix",
+    "automixing": "智能混音",
+    "automix": "AutoMix",
+    "backToCover": "返回封面",
     "heartMode": {
       "needLogin": "登录后才能使用心动模式",
       "noSeed": "暂无可用的心动种子歌曲",
@@ -588,7 +608,8 @@
       "saved": "已保存到所选位置",
       "fileSuffix": "歌词分享",
       "exportFailed": "导出图片失败",
-      "empty": "没有可复制的内容"
+      "empty": "没有可复制的内容",
+      "background": "背景行"
     },
     "repeatMode": {
       "list": "列表循环",
@@ -597,7 +618,25 @@
     "shuffleMode": {
       "on": "随机播放",
       "off": "顺序播放"
-    }
+    },
+    "airdrop": "隔空投送",
+    "karaoke": "可调整人声",
+    "karaokeOn": "人声调节已开启",
+    "karaokeOff": "人声调节已关闭",
+    "lyricTranslationToggle": "歌词翻译与注音",
+    "vocalGuide": "导唱",
+    "originalVolume": "原唱音量",
+    "lyricDisplay": "歌词显示",
+    "showRomanization": "显示发音",
+    "hideRomanization": "隐藏发音",
+    "showTranslation": "显示翻译",
+    "hideTranslation": "隐藏翻译",
+    "showRuby": "显示 Ruby 注音",
+    "hideRuby": "隐藏 Ruby 注音",
+    "vocalOnly": "仅人声",
+    "accompanimentOff": "伴奏已消除",
+    "karaokeHint": "上下拖动调节原唱音量",
+    "lyric": "歌词"
   },
   "songList": {
     "title": "标题",
@@ -606,6 +645,7 @@
     "size": "大小",
     "duration": "时长",
     "noResults": "没有匹配的歌曲",
+    "explicitTagLabel": "Explicit 内容（脏标）",
     "sort": {
       "mode": "排列方式",
       "order": "排序方向",
@@ -637,6 +677,10 @@
       "deleteFile": "删除文件",
       "searchSame": "同名搜索",
       "more": "更多操作",
+      "switchAlbumCover": "切换数字专辑封面",
+      "motionCover": "动态封面",
+      "mainCover": "主封面",
+      "altCover": "封面 {code}",
       "copyTitle": "复制歌曲名称",
       "copyId": "复制歌曲 ID",
       "copyUrl": "分享歌曲链接"
@@ -657,7 +701,8 @@
       "fileConfirm": "确认从磁盘删除 {count} 个文件？此操作不可撤销"
     },
     "toast": {
-      "addedToNext": "已添加到下一曲播放"
+      "addedToNext": "已添加到下一曲播放",
+      "coverSwitched": "已切换为{label}"
     }
   },
   "quality": {
@@ -680,6 +725,9 @@
   },
   "playlist": {
     "title": "播放列表",
+    "playingNext": "继续播放",
+    "nowPlaying": "正在播放",
+    "clear": "清空",
     "empty": "播放列表为空",
     "unknownArtist": "未知艺术家",
     "clearList": "清空列表",
@@ -714,6 +762,26 @@
     "removeTitle": "删除云盘歌曲",
     "removeConfirmOne": "确认从云盘删除「{title}」？此操作不可撤销",
     "removeConfirm": "确认从云盘删除选中的 {count} 首歌？此操作不可撤销",
+    "match": {
+      "action": "歌曲信息纠错",
+      "title": "云盘歌曲信息纠错",
+      "sourceId": "原歌曲 ID",
+      "targetId": "匹配的 ID",
+      "targetIdPlaceholder": "请输入要匹配的歌曲 ID",
+      "verify": "验证",
+      "verified": "验证成功",
+      "confirm": "确认纠正",
+      "inputRequired": "请输入要匹配的歌曲 ID",
+      "invalidId": "请输入有效的数字歌曲 ID",
+      "notFound": "未找到该歌曲，请重试",
+      "verifySuccess": "验证成功",
+      "verifyFailed": "验证失败，请重试",
+      "needLogin": "请先登录网易云账号",
+      "sameId": "与原歌曲 ID 一致，无需纠正",
+      "needVerify": "歌曲未通过验证，请先点击验证",
+      "success": "歌曲信息纠正成功",
+      "failed": "纠正失败，请重试"
+    },
     "upload": {
       "button": "上传",
       "title": "上传到云盘",
@@ -846,7 +914,7 @@
       "audioSource": "播放音源",
       "scrobble": "听歌打卡",
       "lyricContent": "歌词内容",
-      "lyricTTML": "TTML 歌词",
+      "lyricExtensions": "歌词扩展",
       "lyricExclude": "歌词排除",
       "lyricGeneral": "内容样式",
       "lyricDisplay": "显示效果",
@@ -900,8 +968,11 @@
       "commit": "提交",
       "date": "日期",
       "dependencies": {
+        "upstream": "源项目，本项目基于 SPlayer-Next 二次开发",
+        "dolbyAtmos": "Dolby Atmos 杜比全景声解码支持",
         "lyrics": "类 Apple Music 歌词显示组件库",
-        "neteaseApi": "NCM API 备份 + 增强"
+        "neteaseApi": "NCM API 备份 + 增强",
+        "amBg": "Apple Music 与经典流体渐变背景参考"
       }
     },
     "storeVersion": "Store",
@@ -938,6 +1009,10 @@
     "hideQualityTag": {
       "label": "隐藏音质标签",
       "description": "歌曲列表中不显示音质标签"
+    },
+    "hideExplicitTag": {
+      "label": "隐藏脏标",
+      "description": "歌曲列表中不显示 🅴 脏标"
     },
     "showSubtitle": {
       "label": "显示副标题",
@@ -1047,7 +1122,8 @@
       "sq": "较高 (SQ)",
       "hq": "极高 (HQ)",
       "lossless": "无损 (Lossless)",
-      "hi-res": "高解析度无损 (Hi-Res)"
+      "hi-res": "高解析度无损 (Hi-Res)",
+      "dolby": "杜比全景声 (Dolby Atmos)"
     },
     "allowTrialPlay": {
       "label": "允许播放试听",
@@ -1056,6 +1132,10 @@
     "preferPluginSource": {
       "label": "优先使用插件音源",
       "description": "播放时优先从已启用的音源插件获取音频直链，失败时回退至官方接口"
+    },
+    "autoUpgradeQuality": {
+      "label": "提升音质",
+      "description": "平台返回的实际音质低于所选档位时，自动改用音源插件获取更高音质"
     },
     "preloadNextTrack": {
       "label": "预载下一首歌曲",
@@ -1127,6 +1207,7 @@
       "qqmusic": "优先 QM",
       "kugou": "优先 KG",
       "netease": "优先 NCM",
+      "am": "优先 Apple Music",
       "self": "跟随自身"
     },
     "lyricSourceOrder": {
@@ -1265,6 +1346,7 @@
       "enableTitle": "确认开启",
       "scrobbleRiskContent": "听歌打卡功能目前仍处于测试阶段，不保证上报记录会计入有效听歌次数，相关风险尚不明确\n开启后可能触发账号风控等账号安全问题，请充分了解潜在风险后谨慎开启",
       "highResourceContent": "开启后可能明显增加内存与 CPU 占用，低配设备上或出现卡顿。确定开启吗？",
+      "liquidGlassHighResourceContent": "Liquid Glass 为高占用光学渲染功能，启用后将持续运行实时折射滤镜与物理弹簧合成，可能明显增加 GPU、CPU 与内存占用，低配设备上可能出现掉帧或卡顿。确定开启吗？",
       "transitionHighResourceContent": "播放过渡为高占用功能，请设备性能较高的用户使用\n该功能仍处于测试阶段，部分歌曲的衔接效果目前可能比直接切歌更差\n开启后将同时开启歌曲预载、歌曲缓存和流媒体缓存，会增加内存、CPU、网络流量和磁盘占用。确定开启吗？",
       "restartRequiredTitle": "需要重启应用",
       "restartRequiredContent": "此设置需要重启应用后生效。确定保存并立即重启吗？",
@@ -1359,6 +1441,18 @@
       "label": "翻译/音译字号",
       "description": "关闭跟随主行后生效"
     },
+    "mergePortraitFontSize": {
+      "label": "横竖屏歌词字号合并",
+      "description": "开启时横屏与竖屏共用同一套歌词字号，关闭后可单独设置竖屏字号"
+    },
+    "portraitFontSize": {
+      "label": "竖屏歌词字号",
+      "description": "仅在竖屏播放器界面生效的主行文字大小"
+    },
+    "portraitTranslationFontSize": {
+      "label": "竖屏翻译/音译字号",
+      "description": "仅在竖屏播放器界面生效，关闭副行跟随主行后生效"
+    },
     "fontWeight": {
       "label": "歌词字重",
       "description": "歌词文字粗细"
@@ -1368,7 +1462,8 @@
       "description": "控制歌词与背景的混合方式",
       "normal": "Normal",
       "screen": "Screen",
-      "plusLighter": "Plus Lighter"
+      "plusLighter": "Plus Lighter",
+      "appleMusic": "Apple Music"
     },
     "followCoverColor": {
       "label": "跟随封面颜色",
@@ -1376,9 +1471,10 @@
     },
     "motionCover": {
       "label": "动态封面",
-      "description": "在全屏播放器中播放专辑动态封面",
+      "description": "在全屏播放器中播放专辑动态封面；AM 优先按 AM → QM → NCM 顺序回退",
       "off": "关闭",
       "ncm": "仅 NCM",
+      "qm": "仅 QM",
       "am": "仅 AM",
       "amFirst": "AM 优先"
     },
@@ -1504,6 +1600,12 @@
     "desktopLyricDoubleLine": {
       "label": "双行显示",
       "description": "同时显示当前行与下一行"
+    },
+    "desktopLyricOrientation": {
+      "label": "排列方向",
+      "description": "切换桌面歌词横排或竖排显示",
+      "horizontal": "横排",
+      "vertical": "竖排"
     },
     "desktopLyricAlign": {
       "label": "对齐方式",
@@ -1695,12 +1797,15 @@
       "description": "全屏播放器的背景类型",
       "blur": "模糊",
       "solid": "纯色",
-      "animation": "流体"
+      "animation": "流体",
+      "appleMusic": "Apple Music",
+      "appleMusicClassic": "Apple Music 经典"
     },
     "playerBgRenderer": {
       "label": "渲染引擎",
       "description": "选择流体背景渲染引擎",
       "mesh": "网格渐变渲染器",
+      "titanium": "流沙背景渲染器",
       "isolation": "isolation 渲染器",
       "pixi": "PixiJS 渲染器"
     },
@@ -1726,7 +1831,7 @@
     },
     "playerLayout": {
       "label": "播放器布局",
-      "description": "全屏播放器的整体布局",
+      "description": "横屏全屏播放器的整体布局（竖屏固定为 AM 风格）",
       "classic": "经典默认",
       "fullCover": "全屏封面",
       "fullLyric": "全屏歌词",
@@ -1735,6 +1840,43 @@
     "coverLyricRatio": {
       "label": "封面/歌词占比",
       "description": "经典布局下封面与歌词区域的宽度比例"
+    },
+    "uiStyle": {
+      "label": "界面风格",
+      "description": "在原生 SPlayer-Next UI 与 Apple Liquid Glass 液态玻璃之间切换",
+      "native": "原生 SPlayer-Next",
+      "liquidGlass": "Liquid Glass"
+    },
+    "liquidGlassOpacity": {
+      "label": "液态玻璃透明度",
+      "description": "在透明折射与色调对比之间调节液态玻璃显示效果（默认 50%）",
+      "clearLabel": "透明",
+      "defaultLabel": "默认",
+      "tintedLabel": "色调",
+      "hint": "“透明”更通透，“色调”可增加不透明度，提升内容和控制项的对比度。",
+      "previewTitle": "Apple Music · Liquid Glass",
+      "previewSubtitle": "拖动滑块实时体验透明折射与色调对比度变化",
+      "previewButton": "交互光学演示"
+    },
+    "liquidGlassSubpage": {
+      "showMap": "切换到地图场景",
+      "showScene": "切换到风景场景",
+      "resetScroll": "重置滚动位置",
+      "scrollHint": "上下拖动背景卡片，实时观察液态玻璃光学折射与菜单通透度"
+    },
+    "liquidGlassAccent": {
+      "followThemeLabel": "跟随全局取色",
+      "followThemeDesc": "默认开启；开启后底栏与控件将自动适配当前主题/封面取色",
+      "presetLabel": "强调色预设",
+      "multicolor": "多色",
+      "blue": "蓝色",
+      "purple": "紫色",
+      "pink": "粉色",
+      "red": "红色",
+      "orange": "橙色",
+      "yellow": "黄色",
+      "green": "绿色",
+      "graphite": "石墨色"
     },
     "themeMode": {
       "label": "主题模式",
@@ -1749,7 +1891,8 @@
       "default": "默认主题色",
       "custom": "自定义主色",
       "cover": "跟随封面 / 背景",
-      "solid": "无主题色"
+      "solid": "无主题色",
+      "matugen": "Matugen 壁纸配色"
     },
     "customColor": {
       "label": "自定义主题色",
@@ -1809,13 +1952,13 @@
       "label": "减弱动画",
       "description": "减少界面动态效果，降低性能消耗"
     },
+    "marqueeScroll": {
+      "label": "文字滚动",
+      "description": "标题或歌手名超出宽度时启用跑马灯滚动"
+    },
     "seamlessTransition": {
       "label": "共享元素过渡",
       "description": "支持两个页面之间的元素无缝过渡"
-    },
-    "sidebarCollapsed": {
-      "label": "折叠侧边栏",
-      "description": "将侧边栏折叠为图标模式"
     },
     "sidebarPlaylistCover": {
       "label": "歌单显示封面",
@@ -1841,6 +1984,10 @@
     "showQualitySwitch": {
       "label": "显示快捷音质切换",
       "description": "在播放栏显示在线音质标签，可点击快速切换音质"
+    },
+    "hideSpatialScene": {
+      "label": "隐藏空间声场",
+      "description": "隐藏播放栏的空间声场快捷入口，仍可在播放器设置中打开"
     },
     "fontConfig": {
       "label": "字体配置",
@@ -2020,16 +2167,6 @@
       "standard": "标准版",
       "concept": "概念版"
     },
-    "amStorefront": {
-      "label": "AM Storefront 地区",
-      "description": "设置 Apple Music 搜索与元数据抓取的目标国家或地区",
-      "cn": "中国大陆 (cn)",
-      "us": "美国 (us)",
-      "ca": "加拿大 (ca)",
-      "tr": "土耳其 (tr)",
-      "jp": "日本 (jp)",
-      "kr": "韩国 (kr)"
-    },
     "neteaseScrobbleEnabled": {
       "label": "启用听歌打卡",
       "description": "按实际收听时长同步 NCM 播放记录"
@@ -2140,6 +2277,18 @@
       "label": "记忆关闭选择",
       "description": "关闭此项后，每次点击关闭都会弹窗询问"
     },
+    "cookieFreeRecommend": {
+      "label": "歌单无 Cookie 推荐",
+      "description": "未登录网易云账号时仍从公开接口获取首页推荐歌单"
+    },
+    "excludeLocalAudioOnPlaylistExport": {
+      "label": "导出本地歌单 ZIP 时不包含本地歌曲",
+      "description": "开启后仅导出歌单元数据与封面，不再打包本地音频原文件"
+    },
+    "excludeCloudAudioOnPlaylistExport": {
+      "label": "导出本地歌单 ZIP 时不包含云盘歌曲",
+      "description": "开启后跳过云盘曲目音频，仅导出歌单元数据、封面与歌词文件"
+    },
     "closeDialog": {
       "title": "关闭窗口",
       "description": "选择本次关闭要执行的操作",
@@ -2246,6 +2395,7 @@
         "noDescription": "暂无简介",
         "grantNone": "该插件未声明任何权限",
         "sources": "音源",
+        "metadataSources": "歌词 / 元数据",
         "events": "事件",
         "controls": "反向控制",
         "controlsYes": "是",
@@ -2285,16 +2435,16 @@
       "label": "插件管理",
       "description": "导入、启用或卸载扩展脚本"
     },
-    "enableLocalTTMLOverride": {
-      "label": "启用本地 TTML 歌词库",
-      "description": "从指定目录按歌曲元信息匹配 .ttml，命中后优先于在线歌词"
+    "enableLocalLyricOverride": {
+      "label": "启用本地歌词库",
+      "description": "从指定目录按歌曲元信息、文件 ID 或指纹匹配本地歌词，命中后优先于在线源"
     },
-    "localLyricRepoDir": {
+    "localLyricRepoDirs": {
       "label": "歌词库目录",
-      "description": "选择一个存放 TTML 歌词的目录，软件会按元信息在其中查找",
-      "choose": "选择目录",
-      "clear": "清除",
-      "unset": "未设置目录"
+      "description": "选择存放歌词文件的目录（支持 .ttml / .lrc / .lys / .ass / .srt），递归按元信息匹配，或命名为「歌曲ID.后缀」/「任意前缀.歌曲ID.后缀」匹配在线音乐平台歌曲 ID",
+      "choose": "添加目录",
+      "clear": "移除",
+      "unset": "尚未添加目录"
     },
     "localLyricMatchLevel": {
       "label": "匹配强度",
@@ -2398,7 +2548,7 @@
     },
     "downloadEmbedMeta": {
       "label": "内嵌元信息",
-      "description": "将标题、艺术家、专辑写入文件标签"
+      "description": "将标题、艺术家、专辑、音轨号、碟号、年份、流派等写入文件标签"
     },
     "downloadEmbedLyric": {
       "label": "内嵌歌词",
@@ -2447,6 +2597,28 @@
       "runtime": {
         "label": "分析运行时"
       }
+    },
+    "immersiveCoverMode": {
+      "always": "总是生效",
+      "dynamic": "仅动态封面生效",
+      "off": "关闭"
+    },
+    "landscapeImmersiveCover": {
+      "label": "横屏沉浸封面",
+      "description": "Apple 布局横屏歌词与分栏播放页在左侧使用铺满柔化沉浸封面"
+    },
+    "portraitImmersiveCover": {
+      "label": "竖屏沉浸封面",
+      "description": "竖屏播放页使用铺满的沉浸封面背景，支持总是生效、仅动态封面生效或关闭"
+    },
+    "portraitHideSpectrum": {
+      "label": "竖屏隐藏音乐频谱",
+      "description": "竖屏播放页默认不显示底部频谱，避免遮挡封面与控制按钮"
+    },
+    "matugenPath": {
+      "label": "Matugen 颜色文件",
+      "description": "留空使用默认路径；优先读取 seed / source_color，兼容 DMS 与纯色值文件",
+      "placeholder": "~/.cache/matugen/splayer-next.json"
     }
   },
   "collection": {
@@ -2467,6 +2639,17 @@
     "my": "我的{type}",
     "subscribed": "收藏的{type}",
     "localPlaylist": "本地歌单",
+    "localPlaylistActions": {
+      "setCover": "自定义歌单封面",
+      "clearCover": "恢复首曲封面",
+      "exportZip": "导出歌单 ZIP",
+      "exportZipSuccess": "本地歌单 ZIP 已导出",
+      "importZip": "导入歌单 ZIP",
+      "importZipSuccess": "已从 ZIP 导入本地歌单",
+      "importQueue": "导入当前待播列表",
+      "importQueueSuccess": "已按待播顺序导入 {count} 首歌曲",
+      "importToLocal": "导入到本地歌单"
+    },
     "onlinePlaylist": "在线歌单",
     "playlistNamePlaceholder": "输入歌单名称",
     "create": "新建{type}",
@@ -2564,6 +2747,7 @@
     "FILE_NOT_SELECTED": "未选择文件",
     "NETWORK_ERROR": "音源连接失败，请检查网络或更换音源",
     "NETWORK_TIMEOUT": "音源响应超时，请检查网络或更换音源",
+    "PLAYBACK_FAILED": "暂时无法继续播放",
     "URL_RESOLVE_FAILED": "无法获取播放地址",
     "NO_PLUGIN_AVAILABLE": "未找到可用的音源插件",
     "NETEASE_LOGIN_EXPIRED": "登录已失效，已切换为游客模式",

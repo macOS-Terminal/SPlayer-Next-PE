@@ -42,18 +42,8 @@ impl StemProcessors {
             self.equalizers[3] = equalizer.clone();
             self.initialized = true;
         }
-        self.mix.clear();
-        self.mix.extend(
-            original
-                .iter()
-                .enumerate()
-                .map(|(index, sample)| sample - stems.iter().map(|stem| stem[index]).sum::<f32>()),
-        );
-        for (index, samples) in stems
-            .iter_mut()
-            .chain(std::iter::once(&mut self.mix))
-            .enumerate()
-        {
+        let mut all_bypass = !equalizer.enabled();
+        for index in 0..4 {
             let eq = &mut self.equalizers[index];
             eq.set_enabled(equalizer.enabled());
             if eq.band_gains_db() != equalizer.band_gains_db() {
@@ -61,9 +51,6 @@ impl StemProcessors {
             }
             if eq.preamp_db() != equalizer.preamp_db() {
                 eq.set_preamp_db(equalizer.preamp_db());
-            }
-            if eq.enabled() {
-                eq.process_interleaved(samples);
             }
             let processor = &mut self.tempos[index];
             if processor.speed() != tempo.speed() {
@@ -79,6 +66,33 @@ impl StemProcessors {
                 processor.set_automix_rate(rate);
             }
             if !processor.is_bypass() {
+                all_bypass = false;
+            }
+        }
+        self.rate = rate;
+        if all_bypass {
+            self.mix.clear();
+            self.mix.extend_from_slice(original);
+            return;
+        }
+        self.mix.clear();
+        self.mix.extend(
+            original
+                .iter()
+                .enumerate()
+                .map(|(index, sample)| sample - stems.iter().map(|stem| stem[index]).sum::<f32>()),
+        );
+        for (index, samples) in stems
+            .iter_mut()
+            .chain(std::iter::once(&mut self.mix))
+            .enumerate()
+        {
+            let eq = &mut self.equalizers[index];
+            if eq.enabled() {
+                eq.process_interleaved(samples);
+            }
+            let processor = &mut self.tempos[index];
+            if !processor.is_bypass() {
                 self.scratch[index].clear();
                 processor.process(samples, &mut self.scratch[index]);
                 std::mem::swap(samples, &mut self.scratch[index]);
@@ -87,7 +101,6 @@ impl StemProcessors {
         for (index, sample) in self.mix.iter_mut().enumerate() {
             *sample += stems.iter().map(|stem| stem[index]).sum::<f32>();
         }
-        self.rate = rate;
     }
 
     /// 排空与主路同样的变速尾音，保持最后一块采样对齐

@@ -33,7 +33,7 @@ SPlayer Next is licensed under the GNU Affero General Public License v3.0. The c
 
 When copying, modifying, or redistributing the software, comply with AGPL-3.0, including preserving notices, providing corresponding source where required, identifying modifications, and not imposing incompatible additional restrictions. If a modified version is offered for remote network interaction, AGPL-3.0 section 13 may require offering its complete corresponding source to those users.
 
-The official source repository is <https://github.com/SPlayer-Dev/SPlayer-Next>. This agreement explains functionality, third-party risks, trademarks, and applicable law; it does not reduce rights granted by AGPL-3.0. If a conflict exists, AGPL-3.0 prevails.
+The official source repository is <https://github.com/macOS-Terminal/SPlayer-Next-PE> (upstream project: <https://github.com/SPlayer-Dev/SPlayer-Next>). This agreement explains functionality, third-party risks, trademarks, and applicable law; it does not reduce rights granted by AGPL-3.0. If a conflict exists, AGPL-3.0 prevails.
 
 ## 4. Scope and acceptable use
 
@@ -85,7 +85,7 @@ The software does not include developer-controlled telemetry or usage analytics 
 
 ## 10. Distribution channels and security
 
-Official version information and original packages are published through <https://github.com/SPlayer-Dev/SPlayer-Next>; <https://splayer-next.imsyy.top> provides documentation and download entry points.
+Official version information and original packages are published through <https://github.com/macOS-Terminal/SPlayer-Next-PE>.
 
 The website may offer third-party acceleration routes that proxy official GitHub assets, so requests pass through those services. Other mirrors, app stores, repackaged builds, and redistributions are not controlled or verified by the developers and are not official releases. They may be modified, outdated, bundled, or malicious.
 
@@ -125,7 +125,6 @@ If a provision is invalid or unenforceable, the remaining provisions continue to
 
 ## 19. Contact
 
-- [GitHub repository](https://github.com/SPlayer-Dev/SPlayer-Next)
-- [Issue tracker](https://github.com/SPlayer-Dev/SPlayer-Next/issues)
-- [Official website](https://splayer-next.imsyy.top)
-- Email: imsyy1024@gmail.com
+- [GitHub repository](https://github.com/macOS-Terminal/SPlayer-Next-PE)
+- [Issue tracker](https://github.com/macOS-Terminal/SPlayer-Next-PE/issues)
+- Contact: QQ:2265856358

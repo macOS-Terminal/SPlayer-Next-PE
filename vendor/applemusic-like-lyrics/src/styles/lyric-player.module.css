@@ -12,10 +12,10 @@
 
 	gap: 0.3em;
 
-	will-change: transform;
+	contain: layout style;
 	transition:
-		opacity 0.4s ease,
-		filter 0.4s ease,
+		opacity 0.35s ease,
+		filter 0.2s ease-out,
 		background-color 0.25s ease;
 
 	&:not(.bottomLineWrapper):hover {

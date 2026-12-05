@@ -3,10 +3,16 @@ defineOptions({ name: "SearchPage" });
 
 import type { PlaybackContext, Track } from "@shared/types/player";
 import { ALL_PLATFORMS, PLATFORM_SHORT_NAME, type Platform } from "@shared/types/platform";
+import { isPlayablePluginSource } from "@shared/utils/pluginSource";
 import type { CoverItem } from "@/types/artist";
 import { searchSongs, searchAlbums, searchArtists, searchPlaylists } from "@/apis/search";
 import { useStatusStore } from "@/stores/status";
 import { usePluginsStore } from "@/stores/plugins";
+import { useDataStore } from "@/stores/data";
+import { useSettingsStore } from "@/stores/settings";
+import { usePortraitMode } from "@/composables/usePortraitMode";
+import { useLiquidGlassEl } from "@/composables/useLiquidGlassEl";
+import * as player from "@/core/player";
 import { navigateToAlbum, navigateToArtist, navigateToPlaylist } from "@/utils/navigate";
 
 const { t } = useI18n();
@@ -14,18 +20,90 @@ const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
 const plugins = usePluginsStore();
+const data = useDataStore();
+const settings = useSettingsStore();
+const { isPortrait } = usePortraitMode();
+const isIosGlassSearch = computed(
+  () => isPortrait.value && settings.appearance.uiStyle === "liquidGlass",
+);
+
+const portraitSearchInput = ref("");
+const portraitSearchBoxRef = ref<HTMLElement | null>(null);
+const portraitProfileOrbRef = ref<HTMLElement | null>(null);
+const topResultPlayBtnRef = ref<HTMLElement | null>(null);
+
+useLiquidGlassEl(portraitSearchBoxRef, { filterId: "lgIos27Search", force: isIosGlassSearch });
+useLiquidGlassEl(portraitProfileOrbRef, { filterId: "lgIos27Circle", force: isIosGlassSearch });
+useLiquidGlassEl(topResultPlayBtnRef, { filterId: "lgIos27Circle", force: isIosGlassSearch });
+
+/** 触发竖屏 iOS 搜索跳转并记录历史 */
+const runPortraitSearch = (term: string): void => {
+  const clean = term.trim();
+  if (!clean) {
+    portraitSearchInput.value = "";
+    void router.replace("/search");
+    return;
+  }
+  data.addSearchHistory(clean);
+  portraitSearchInput.value = clean;
+  const nextQuery: typeof route.query = { ...route.query, q: clean };
+  delete nextQuery.keyword;
+  void router.push({ path: "/search", query: nextQuery });
+};
+
+/** 清空当前竖屏搜索并返回搜索首页 */
+const clearPortraitKeyword = (): void => {
+  portraitSearchInput.value = "";
+  const nextQuery = { ...route.query };
+  delete nextQuery.q;
+  delete nextQuery.keyword;
+  void router.replace({ path: "/search", query: nextQuery });
+};
+
+/** 最佳结果曲目（歌曲 Tab 首条匹配） */
+const topSongResult = computed<Track | null>(() => {
+  if (activeTab.value !== "songs") return null;
+  return states.songs.items[0] ?? null;
+});
+
+/** 获取曲目艺人拼接文本 */
+const formatTrackArtists = (track: Track): string =>
+  track.artists?.map((artist) => artist.name).join(" / ") || t("common.unknownArtist");
 
 type TabKey = "songs" | "albums" | "artists" | "playlists";
 
 const TAB_KEYS: readonly TabKey[] = ["songs", "albums", "artists", "playlists"];
 
 const PAGE_SIZE = 50;
+const MAX_FIRST_PAGE_CACHE = 12;
+
+interface CachedTabPage {
+  items: (Track | CoverItem)[];
+  total: number;
+  hasMore: boolean;
+}
+
+const firstPageCache = new Map<string, CachedTabPage>();
+
+onBeforeUnmount(() => {
+  firstPageCache.clear();
+});
 
 /** 当前生效的 tab */
 const activeTab = ref<TabKey>("songs");
 
 /** 当前生效的关键词 */
 const keyword = ref("");
+
+const isIosGlassSearchActiveKeyword = computed(() => keyword.value);
+
+watch(
+  isIosGlassSearchActiveKeyword,
+  (val) => {
+    portraitSearchInput.value = val;
+  },
+  { immediate: true },
+);
 
 const tabs = computed(() => [
   { key: "songs", label: t("search.tabs.songs") },
@@ -42,13 +120,10 @@ const pluginSources = computed(() => {
   const sources = plugins.list.flatMap((info) => {
     if (!info.enabled || info.status.state !== "ready") return [];
     return Object.entries(info.status.sources)
-      .filter(([, capability]) => capability.actions.includes("musicSearch"))
+      .filter(([, capability]) => isPlayablePluginSource(capability))
       .map(([source, capability]) => ({
         value: JSON.stringify([info.manifest.id, source]),
-        label:
-          capability.name === info.manifest.name
-            ? capability.name
-            : `${capability.name} · ${info.manifest.name}`,
+        label: capability.name,
         pluginId: info.manifest.id,
         source,
       }));
@@ -141,6 +216,13 @@ const fetchers = {
 } as const;
 
 /**
+ * 生成首屏结果缓存键
+ * @param tab - 搜索分类
+ * @returns 当前来源、关键词与分类对应的缓存键
+ */
+const cacheKeyFor = (tab: TabKey): string => `${searchSource.value}::${keyword.value}::${tab}`;
+
+/**
  * 读取指定搜索分类并忽略已过期的请求结果
  * @param tab - 搜索分类
  * @param append - 是否追加下一页
@@ -156,6 +238,21 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
   if (!pluginAvailable.value) {
     error.value = t("errors.NO_PLUGIN_AVAILABLE");
     return;
+  }
+  const cacheKey = !append ? cacheKeyFor(tab) : "";
+  if (!append) {
+    const cached = firstPageCache.get(cacheKey);
+    if (cached) {
+      state.items = cached.items as Track[];
+      state.page = 1;
+      state.total = cached.total;
+      state.hasMore = cached.hasMore;
+      state.loaded = true;
+      state.loading = false;
+      state.loadingMore = false;
+      error.value = "";
+      return;
+    }
   }
   const generation = searchGeneration;
   if (append) {
@@ -190,6 +287,17 @@ const fetchTab = async (tab: TabKey, append: boolean): Promise<void> => {
     state.total = result.total;
     state.hasMore = result.hasMore;
     state.loaded = true;
+    if (!append && cacheKey) {
+      firstPageCache.set(cacheKey, {
+        items: state.items,
+        total: result.total,
+        hasMore: result.hasMore,
+      });
+      if (firstPageCache.size > MAX_FIRST_PAGE_CACHE) {
+        const oldest = firstPageCache.keys().next().value;
+        if (oldest !== undefined) firstPageCache.delete(oldest);
+      }
+    }
   } catch (err) {
     if (generation !== searchGeneration) return;
     if (activeTab.value === tab) {
@@ -304,6 +412,7 @@ const onPluginSourceSwitch = (key: string | number | boolean): void => {
 
 /** 失败后重试加载当前 tab */
 const onRetry = (): void => {
+  firstPageCache.delete(cacheKeyFor(activeTab.value));
   error.value = "";
   fetchTab(activeTab.value, false);
 };
@@ -335,28 +444,307 @@ const playbackContext = computed<PlaybackContext>(() => ({
 </script>
 
 <template>
-  <div class="flex flex-col h-full">
+  <!-- iOS 26/27 Liquid Glass 竖屏 Apple Music 搜索体验（搜索前分类浏览 + 搜索后焦点结果） -->
+  <div v-if="isIosGlassSearch" class="flex flex-col h-full">
+    <!-- 顶部大标题 / 紧凑搜索栏 -->
+    <div class="shrink-0 px-4 pt-2 pb-2 flex flex-col gap-3">
+      <div v-if="!keyword" class="flex items-center justify-between">
+        <h1 class="m-0 text-[32px] font-bold tracking-tight text-on-surface leading-tight">
+          {{ t("search.title") }}
+        </h1>
+        <div
+          ref="portraitProfileOrbRef"
+          class="inline-flex items-center justify-center rounded-full p-0.5 shrink-0"
+          :class="isIosGlassSearch ? 'lg-glass-btn' : ''"
+        >
+          <NavUser compact />
+        </div>
+      </div>
+
+      <!-- Liquid Glass 内嵌搜索框 -->
+      <form
+        ref="portraitSearchBoxRef"
+        class="flex items-center gap-2.5 h-11 px-3.5 rounded-full bg-surface-panel/70 border border-solid border-on-surface/12 shadow-sm"
+        @submit.prevent="runPortraitSearch(portraitSearchInput)"
+      >
+        <IconLucideSearch class="size-4.5 shrink-0 text-on-surface-variant/75" />
+        <input
+          v-model="portraitSearchInput"
+          type="text"
+          :placeholder="t('nav.searchPlaceholder')"
+          class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-on-surface placeholder:text-on-surface-variant/55"
+        />
+        <button
+          v-if="portraitSearchInput"
+          type="button"
+          class="size-5.5 rounded-full bg-on-surface/15 text-on-surface border-0 flex items-center justify-center cursor-pointer"
+          :aria-label="t('playlist.clear')"
+          @click="clearPortraitKeyword"
+        >
+          <IconLucideX class="size-3.5" />
+        </button>
+      </form>
+
+      <!-- 搜索后：音源切换 + 分类胶囊 -->
+      <template v-if="keyword">
+        <div class="flex items-center gap-2 overflow-x-auto scrollbar-none pb-0.5">
+          <LiquidGlassPadTabs
+            :model-value="selectedPlatform"
+            :tabs="platformTabs"
+            @update:model-value="onPlatformSwitch"
+          />
+          <SSelect
+            v-if="isPluginTab"
+            :model-value="selectedSource"
+            :options="sourceOptions"
+            :placeholder="t('search.pluginSource')"
+            round
+            class="w-36 shrink-0"
+            @update:model-value="onPluginSourceSwitch"
+          />
+        </div>
+
+        <div class="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+          <button
+            v-for="tabItem in tabs"
+            :key="tabItem.key"
+            type="button"
+            class="shrink-0 px-3.5 py-1.5 rounded-full text-[13px] font-medium border-0 cursor-pointer transition-colors"
+            :class="
+              activeTab === tabItem.key
+                ? 'bg-on-surface text-surface'
+                : 'bg-on-surface/7 text-on-surface-variant/85 hover:bg-on-surface/12'
+            "
+            @click="onTabSwitch(tabItem.key)"
+          >
+            {{ tabItem.label }}
+          </button>
+        </div>
+      </template>
+    </div>
+
+    <!-- 搜索前态：原生 SPlayer-Next 风格（最近搜索 + 空关键词引导） -->
+    <div v-if="!keyword" class="flex-1 min-h-0 overflow-y-auto px-4 pt-2 pb-42 flex flex-col gap-6">
+      <section v-if="data.searchHistory.length > 0" class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="m-0 text-[18px] font-bold tracking-tight text-on-surface">
+            {{ t("search.recentSearches") }}
+          </h2>
+          <button
+            type="button"
+            class="border-0 bg-transparent text-xs font-semibold text-primary cursor-pointer px-1 py-0.5"
+            @click="data.clearSearchHistory()"
+          >
+            {{ t("search.clearHistory") }}
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="item in data.searchHistory.slice(0, 12)"
+            :key="item"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-on-surface/7 hover:bg-on-surface/12 border border-solid border-on-surface/8 text-[13px] text-on-surface cursor-pointer transition-colors"
+            @click="runPortraitSearch(item)"
+          >
+            <IconLucideHistory class="size-3.5 text-on-surface-variant/65 shrink-0" />
+            <span class="truncate max-w-[160px]">{{ item }}</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="flex-1 flex items-center justify-center py-8">
+        <div class="text-center text-on-surface-variant/60 flex flex-col items-center">
+          <IconLucideSearch class="size-12 mx-auto mb-3 opacity-30" />
+          <div class="text-sm">{{ t("search.emptyKeyword") }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 错误态 -->
+    <div v-else-if="error" class="flex-1 flex items-center justify-center px-6 pb-28">
+      <div class="text-center flex flex-col items-center">
+        <div class="text-red-500/85 mb-4">
+          <IconLucideTriangleAlert class="size-12 mx-auto mb-2.5 opacity-60" />
+          <div class="text-sm font-medium mb-1">{{ t("search.errorTitle") }}</div>
+          <div class="text-xs opacity-80 break-all max-w-xs">{{ error }}</div>
+        </div>
+        <SButton
+          variant="secondary"
+          size="small"
+          :loading="states[activeTab].loading"
+          @click="onRetry"
+        >
+          <template #icon><IconLucideRotateCw class="size-3.5" /></template>
+          {{ t("common.retry") }}
+        </SButton>
+      </div>
+    </div>
+
+    <!-- 首次加载 -->
+    <div v-else-if="isInitialLoading" class="flex-1 flex items-center justify-center pb-28">
+      <SLoading class="text-4xl text-[#ff375f]" />
+    </div>
+
+    <!-- 无结果 -->
+    <div v-else-if="isEmptyResult" class="flex-1 flex items-center justify-center px-6 pb-28">
+      <div class="text-center text-on-surface-variant/65">
+        <IconLucideSearchX class="size-12 mx-auto mb-3 opacity-35" />
+        <div class="text-sm font-medium mb-1">{{ t("search.noResults") }}</div>
+        <div class="text-xs opacity-75">{{ t("search.noResultsHint") }}</div>
+      </div>
+    </div>
+
+    <!-- 搜索后结果列表 -->
+    <div v-else class="flex-1 min-h-0 flex flex-col">
+      <!-- 最佳结果焦点卡（单曲标签且有结果时展示） -->
+      <div v-if="topSongResult" class="shrink-0 px-4 pb-2.5">
+        <div
+          class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant/65 mb-1.5"
+        >
+          {{ t("search.topResult") }}
+        </div>
+        <div
+          class="flex items-center gap-3 p-2.5 rounded-[18px] bg-surface-panel/75 border border-solid border-on-surface/10 shadow-sm cursor-pointer active:scale-[0.99] transition-transform"
+          @click="player.playNow(topSongResult)"
+        >
+          <SImg
+            :src="topSongResult.cover"
+            :alt="topSongResult.title"
+            class="size-14 rounded-[12px] shrink-0 shadow-sm"
+          />
+          <div class="flex-1 min-w-0">
+            <div class="text-[15px] font-bold text-on-surface truncate">
+              {{ topSongResult.title }}
+            </div>
+            <div class="text-xs text-on-surface-variant/75 truncate mt-0.5">
+              {{ formatTrackArtists(topSongResult) }}
+              <template v-if="topSongResult.album?.name">· {{ topSongResult.album.name }}</template>
+            </div>
+          </div>
+          <button
+            ref="topResultPlayBtnRef"
+            type="button"
+            class="size-9 rounded-full shrink-0 bg-[#ff375f] text-white border-0 flex items-center justify-center cursor-pointer shadow-sm"
+            :aria-label="t('songList.context.play')"
+            @click.stop="player.playNow(topSongResult)"
+          >
+            <IconLucidePlay class="size-4 fill-current translate-x-[1px]" />
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 min-h-0">
+        <SongList
+          v-if="activeTab === 'songs'"
+          :items="states.songs.items"
+          :source="isPluginTab ? 'plugin' : status.searchPlatform"
+          :playback-context="playbackContext"
+          :show-size="false"
+          :hi-res-english="true"
+          :has-more="states.songs.hasMore"
+          :loading-more="states.songs.loadingMore"
+          @reach-bottom="onReachBottom('songs')"
+        />
+        <CoverList
+          v-else-if="activeTab === 'albums'"
+          :items="states.albums.items"
+          :padding-x="16"
+          :padding-top="8"
+          :padding-bottom="150"
+          :has-more="states.albums.hasMore"
+          :loading-more="states.albums.loadingMore"
+          @click="
+            (item) =>
+              navigateToAlbum(item.title, { source: status.searchPlatform, albumId: item.id })
+          "
+          @reach-bottom="onReachBottom('albums')"
+        />
+        <CoverList
+          v-else-if="activeTab === 'artists'"
+          :items="states.artists.items"
+          type="artist"
+          :min-size="112"
+          :padding-x="16"
+          :padding-top="8"
+          :padding-bottom="150"
+          :has-more="states.artists.hasMore"
+          :loading-more="states.artists.loadingMore"
+          @click="
+            (item) =>
+              navigateToArtist(item.title, { source: status.searchPlatform, artistId: item.id })
+          "
+          @reach-bottom="onReachBottom('artists')"
+        />
+        <CoverList
+          v-else
+          :items="states.playlists.items"
+          :padding-x="16"
+          :padding-top="8"
+          :padding-bottom="150"
+          :has-more="states.playlists.hasMore"
+          :loading-more="states.playlists.loadingMore"
+          @click="
+            (item) =>
+              navigateToPlaylist(item.id, { source: status.searchPlatform, name: item.title })
+          "
+          @reach-bottom="onReachBottom('playlists')"
+        />
+      </div>
+    </div>
+  </div>
+
+  <!-- 原生与横屏搜索页面（完整保留 SPlayer-Next 原版结构） -->
+  <div v-else class="flex flex-col h-full">
     <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
-      <div class="mt-2 mb-4 flex items-end justify-between gap-4">
-        <h1 class="min-w-0 flex items-baseline pr-3">
-          <span class="min-w-0 truncate text-3xl font-bold text-on-surface">
+    <div class="shrink-0" :class="isPortrait ? 'px-3.5 pb-1.5' : 'px-5 pb-2'">
+      <div
+        class="flex"
+        :class="
+          isPortrait
+            ? 'mt-1 mb-2.5 flex-col items-stretch gap-2.5'
+            : 'mt-2 mb-4 flex-wrap items-end justify-between gap-3'
+        "
+      >
+        <h1 class="min-w-0 flex items-baseline pr-2">
+          <span
+            class="min-w-0 truncate font-bold text-on-surface"
+            :class="isPortrait ? 'text-2xl' : 'text-3xl'"
+          >
             {{ keyword || t("search.title") }}
           </span>
           <span
             v-if="keyword"
-            class="ml-2 shrink-0 whitespace-nowrap font-medium text-lg text-on-surface-variant/60"
+            class="ml-2 shrink-0 whitespace-nowrap font-medium text-on-surface-variant/60"
+            :class="isPortrait ? 'text-sm' : 'text-lg'"
           >
             {{ t("search.titleSuffix") }}
           </span>
         </h1>
         <!-- 平台切换 -->
-        <div class="shrink-0 flex items-center">
+        <div
+          class="shrink-0 flex flex-wrap items-center gap-3 min-w-0 max-w-full"
+          :class="isPortrait ? 'w-full' : 'w-full sm:w-auto'"
+        >
           <div
-            class="transition-[width] duration-200 ease-out motion-reduce:transition-none"
-            :class="pluginSources.length ? 'w-80' : 'w-64'"
+            class="relative z-1 max-w-full overflow-x-auto transition-[width] duration-200 ease-out motion-reduce:transition-none"
+            :class="
+              settings.appearance.uiStyle === 'liquidGlass'
+                ? 'w-auto'
+                : isPortrait
+                  ? 'w-full'
+                  : pluginSources.length
+                    ? 'w-full sm:w-80'
+                    : 'w-full sm:w-64'
+            "
           >
+            <LiquidGlassPadTabs
+              v-if="settings.appearance.uiStyle === 'liquidGlass'"
+              :model-value="selectedPlatform"
+              :tabs="platformTabs"
+              @update:model-value="onPlatformSwitch"
+            />
             <STabs
+              v-else
               :model-value="selectedPlatform"
               :tabs="platformTabs"
               type="segment"
@@ -365,8 +753,8 @@ const playbackContext = computed<PlaybackContext>(() => ({
             />
           </div>
           <Transition name="plugin-source">
-            <div v-if="isPluginTab" class="ml-2 w-40 shrink-0">
-              <div class="w-40">
+            <div v-if="isPluginTab" class="w-full sm:w-44 shrink-0 relative z-2">
+              <div class="w-full sm:w-44">
                 <SSelect
                   :model-value="selectedSource"
                   :options="sourceOptions"
@@ -382,10 +770,20 @@ const playbackContext = computed<PlaybackContext>(() => ({
       <STabs :model-value="activeTab" :tabs="tabs" @update:model-value="onTabSwitch" />
     </div>
     <!-- 空关键词 -->
-    <div v-if="!keyword" class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/60">
+    <div v-if="!keyword" class="flex-1 flex items-center justify-center px-6">
+      <div class="text-center text-on-surface-variant/60 flex flex-col items-center">
         <IconLucideSearch class="size-14 mx-auto mb-4 opacity-30" />
         <div class="text-sm">{{ t("search.emptyKeyword") }}</div>
+        <SButton
+          v-if="isPortrait"
+          variant="secondary"
+          size="small"
+          class="mt-4 lg-glass-btn"
+          @click="status.searchOpen = true"
+        >
+          <template #icon><IconLucideSearch class="size-3.5" /></template>
+          <span>{{ t("nav.search") }}</span>
+        </SButton>
       </div>
     </div>
     <!-- 错误态 -->
@@ -432,6 +830,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
         :source="isPluginTab ? 'plugin' : status.searchPlatform"
         :playback-context="playbackContext"
         :show-size="false"
+        :hi-res-english="true"
         :has-more="states.songs.hasMore"
         :loading-more="states.songs.loadingMore"
         @reach-bottom="onReachBottom('songs')"

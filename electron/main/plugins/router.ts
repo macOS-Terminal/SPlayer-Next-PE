@@ -27,6 +27,7 @@ import { ACTION_TIMEOUTS, PluginErrorCodes } from "@shared/defaults/plugin-api";
 import { pluginRegistry, type PluginRuntime } from "./registry";
 import { pluginHost } from "./host-process";
 import { pluginLog } from "@main/utils/logger";
+import { registerEncryptedAudio } from "@main/services/pluginAudio";
 
 let reqSeq = 0;
 const nextRequestId = (): string => `r${Date.now().toString(36)}-${++reqSeq}`;
@@ -85,11 +86,38 @@ export const resolveUrl = async (args: PluginResolveUrlArgs): Promise<MusicUrlRe
     musicInfo: args.musicInfo,
   };
   try {
-    return await callOn<MusicUrlRes>(rt, "musicUrl", params, ACTION_TIMEOUTS.musicUrl);
+    const result = await callOn<MusicUrlRes>(rt, "musicUrl", params, ACTION_TIMEOUTS.musicUrl);
+    // 插件交付的是 QMC 加密音频（带 qmcKey）或需要额外请求头的 CDN（只带 headers）时，
+    // 都交给本地回环服务代理：前者边解密边供给，后者补齐 Referer 等头部。
+    // 原生音频引擎只会用 http(s) 地址且不发自定义头，所以这一步必须由宿主完成。
+    const needsProxy = !!result?.url && (!!result.qmcKey || !!result.headers);
+    if (needsProxy) {
+      const local = await registerEncryptedAudio({
+        url: result.url,
+        qmcKey: result.qmcKey,
+        headers: result.headers,
+        duration: extractDuration(params.musicInfo),
+      });
+      if (local) return { ...result, url: local, headers: undefined, qmcKey: undefined };
+      pluginLog.warn("plugin audio proxy unavailable, fallback to raw url", args.pluginId);
+    }
+    return result;
   } catch (err) {
     pluginLog.warn("resolveUrl rejected", args.pluginId, (err as Error)?.message);
     throw err;
   }
+};
+
+/**
+ * 从插件音乐信息里取曲目时长（秒）
+ * @param info - 插件收到的 musicInfo
+ * @returns 时长秒数，无法解析时为 0
+ */
+const extractDuration = (info: MusicUrlReq["musicInfo"] | undefined): number => {
+  const raw = String((info as Record<string, unknown> | undefined)?.interval ?? "");
+  const match = /^(\d+):(\d{1,2})$/.exec(raw.trim());
+  if (!match) return 0;
+  return Number(match[1]) * 60 + Number(match[2]);
 };
 
 /**

@@ -1,10 +1,11 @@
 use std::fs::File;
 use std::io::Write;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{ensure, Result};
 use ffmpeg_audio::{sys::AVERROR_INVALIDDATA, AudioError, AudioReader, ResampleOptions, SeekMode};
-use rustfft::{num_complex::Complex, FftPlanner};
+use rustfft::{num_complex::Complex, Fft, FftPlanner};
 
 const SAMPLE_RATE: usize = 22_050;
 const FFT_SIZE: usize = 1024;
@@ -55,56 +56,96 @@ fn mel_to_hz(mel: f64) -> f64 {
     }
 }
 
+/// 缓存谱特征提取所需的固定滤波器组、窗函数与 FFT 规划，避免每首切歌重复构建
+struct SpectralCache {
+    weights: Vec<Vec<(usize, f64)>>,
+    mel_window: Vec<f32>,
+    chroma_window: Vec<f32>,
+    mel_fft: Arc<dyn Fft<f32>>,
+    chroma_fft: Arc<dyn Fft<f32>>,
+}
+
+static SPECTRAL_CACHE: OnceLock<SpectralCache> = OnceLock::new();
+
+/// 获取或初始化复用的谱特征预计算缓存
+/// @returns 共享的梅尔滤波器组、窗函数与 FFT 规划实例
+fn spectral_cache() -> &'static SpectralCache {
+    SPECTRAL_CACHE.get_or_init(|| {
+        let corners: Vec<f64> = (0..MEL_BANDS + 2)
+            .map(|index| {
+                mel_to_hz(
+                    hz_to_mel(30.0)
+                        + (hz_to_mel(11_000.0) - hz_to_mel(30.0)) * index as f64
+                            / (MEL_BANDS + 1) as f64,
+                )
+            })
+            .collect();
+        let weights = (0..MEL_BANDS)
+            .map(|band| {
+                (0..=FFT_SIZE / 2)
+                    .filter_map(|bin| {
+                        let hz = bin as f64 * SAMPLE_RATE as f64 / FFT_SIZE as f64;
+                        let rising = (hz - corners[band]) / (corners[band + 1] - corners[band]);
+                        let falling =
+                            (corners[band + 2] - hz) / (corners[band + 2] - corners[band + 1]);
+                        let weight = rising.min(falling).max(0.0);
+                        (weight > 0.0).then_some((bin, weight))
+                    })
+                    .collect()
+            })
+            .collect();
+        let mel_window = (0..FFT_SIZE)
+            .map(|index| {
+                (0.5 * (1.0 - (std::f64::consts::TAU * index as f64 / FFT_SIZE as f64).cos()))
+                    as f32
+            })
+            .collect();
+        let chroma_window = (0..CHROMA_FFT_SIZE)
+            .map(|index| {
+                0.5 * (1.0 - (std::f32::consts::TAU * index as f32 / CHROMA_FFT_SIZE as f32).cos())
+            })
+            .collect();
+        let mut planner = FftPlanner::<f32>::new();
+        let mel_fft = planner.plan_fft_forward(FFT_SIZE);
+        let chroma_fft = planner.plan_fft_forward(CHROMA_FFT_SIZE);
+        SpectralCache {
+            weights,
+            mel_window,
+            chroma_window,
+            mel_fft,
+            chroma_fft,
+        }
+    })
+}
+
 /// 计算 Beat This! 的归一化幅度梅尔谱，中心反射填充与官方前处理一致
 /// @param mono - 22050 Hz 单声道采样
 /// @returns 逐帧梅尔谱与每一百毫秒的归一化音级能量
 fn spectral_features(mono: &[f32]) -> (Vec<f32>, Vec<f32>) {
+    let cache = spectral_cache();
     let frames = mono.len() / HOP + 1;
-    let corners: Vec<f64> = (0..MEL_BANDS + 2)
-        .map(|index| {
-            mel_to_hz(
-                hz_to_mel(30.0)
-                    + (hz_to_mel(11_000.0) - hz_to_mel(30.0)) * index as f64
-                        / (MEL_BANDS + 1) as f64,
-            )
-        })
-        .collect();
-    let weights: Vec<Vec<(usize, f64)>> = (0..MEL_BANDS)
-        .map(|band| {
-            (0..=FFT_SIZE / 2)
-                .filter_map(|bin| {
-                    let hz = bin as f64 * SAMPLE_RATE as f64 / FFT_SIZE as f64;
-                    let rising = (hz - corners[band]) / (corners[band + 1] - corners[band]);
-                    let falling =
-                        (corners[band + 2] - hz) / (corners[band + 2] - corners[band + 1]);
-                    let weight = rising.min(falling).max(0.0);
-                    (weight > 0.0).then_some((bin, weight))
-                })
-                .collect()
-        })
-        .collect();
-    let window: Vec<f64> = (0..FFT_SIZE)
-        .map(|index| 0.5 * (1.0 - (std::f64::consts::TAU * index as f64 / FFT_SIZE as f64).cos()))
-        .collect();
-    let fft = FftPlanner::<f32>::new().plan_fft_forward(FFT_SIZE);
+    let mel_norm = (FFT_SIZE as f64).sqrt();
     let mut buffer = vec![Complex::new(0.0, 0.0); FFT_SIZE];
-    let mut scratch = vec![Complex::new(0.0, 0.0); fft.get_inplace_scratch_len()];
+    let mut scratch = vec![Complex::new(0.0, 0.0); cache.mel_fft.get_inplace_scratch_len()];
     let mut magnitude = vec![0.0; FFT_SIZE / 2 + 1];
     let mut mel = Vec::with_capacity(frames * MEL_BANDS);
     let mut chroma = vec![0.0_f32; mono.len().div_ceil(SAMPLE_RATE / 10) * 12];
     for frame in 0..frames {
+        if (frame & 63) == 63 {
+            std::thread::yield_now();
+        }
         for (index, sample) in buffer.iter_mut().enumerate() {
             let mut position = ((frame * HOP + index) as isize - (FFT_SIZE / 2) as isize).abs();
             if position >= mono.len() as isize {
                 position = 2 * (mono.len() as isize - 1) - position;
             }
-            *sample = Complex::new(mono[position as usize] * window[index] as f32, 0.0);
+            *sample = Complex::new(mono[position as usize] * cache.mel_window[index], 0.0);
         }
-        fft.process_with_scratch(&mut buffer, &mut scratch);
+        cache.mel_fft.process_with_scratch(&mut buffer, &mut scratch);
         for (bin, value) in magnitude.iter_mut().enumerate() {
-            *value = f64::from(buffer[bin].norm()) / (FFT_SIZE as f64).sqrt();
+            *value = f64::from(buffer[bin].norm()) / mel_norm;
         }
-        for band in &weights {
+        for band in &cache.weights {
             let energy: f64 = band
                 .iter()
                 .map(|(bin, weight)| magnitude[*bin] * weight)
@@ -113,25 +154,24 @@ fn spectral_features(mono: &[f32]) -> (Vec<f32>, Vec<f32>) {
         }
     }
     // 节拍模型的短窗不能分清低音半音，音级证据单独使用较长窗和谱峰插值
-    let fft = FftPlanner::<f32>::new().plan_fft_forward(CHROMA_FFT_SIZE);
     buffer.resize(CHROMA_FFT_SIZE, Complex::new(0.0, 0.0));
-    scratch.resize(fft.get_inplace_scratch_len(), Complex::new(0.0, 0.0));
+    scratch.resize(cache.chroma_fft.get_inplace_scratch_len(), Complex::new(0.0, 0.0));
     magnitude.resize(CHROMA_FFT_SIZE / 2 + 1, 0.0);
-    let window: Vec<f32> = (0..CHROMA_FFT_SIZE)
-        .map(|index| {
-            0.5 * (1.0 - (std::f32::consts::TAU * index as f32 / CHROMA_FFT_SIZE as f32).cos())
-        })
-        .collect();
     for (frame, cell) in chroma.as_chunks_mut::<12>().0.iter_mut().enumerate() {
+        if (frame & 63) == 63 {
+            std::thread::yield_now();
+        }
         let center = frame * (SAMPLE_RATE / 10) + SAMPLE_RATE / 20;
         for (index, sample) in buffer.iter_mut().enumerate() {
             let mut position = ((center + index) as isize - (CHROMA_FFT_SIZE / 2) as isize).abs();
             if position >= mono.len() as isize {
                 position = 2 * (mono.len() as isize - 1) - position;
             }
-            *sample = Complex::new(mono[position as usize] * window[index], 0.0);
+            *sample = Complex::new(mono[position as usize] * cache.chroma_window[index], 0.0);
         }
-        fft.process_with_scratch(&mut buffer, &mut scratch);
+        cache
+            .chroma_fft
+            .process_with_scratch(&mut buffer, &mut scratch);
         for (bin, value) in magnitude.iter_mut().enumerate() {
             *value = f64::from(buffer[bin].norm());
         }
@@ -221,6 +261,7 @@ fn decode_window(
     let mut level_energy = 0.0_f64;
     let mut level_samples = 0;
     let mut decoded_until = 0.0;
+    let mut frame_count: usize = 0;
     loop {
         let frame = match reader.receive_frame() {
             Ok(Some(frame)) => frame,
@@ -267,6 +308,10 @@ fn decode_window(
         }
         if decoded_until >= scan_end {
             break;
+        }
+        frame_count += 1;
+        if (frame_count & 63) == 0 {
+            std::thread::yield_now();
         }
     }
     if level_samples > 0 {
@@ -330,9 +375,14 @@ pub(crate) fn export_stem_window(
     target: &str,
 ) -> Result<u32> {
     let window = decode_window(source, start, end, tail, 44_100, STEM_SECONDS)?;
-    let mut file = std::io::BufWriter::new(File::create(target)?);
-    for sample in &window.pcm {
-        file.write_all(&sample.to_le_bytes())?;
+    let mut file = std::io::BufWriter::with_capacity(64 * 1024, File::create(target)?);
+    let mut bytes = [0u8; 4096];
+    for chunk in window.pcm.chunks(1024) {
+        let len = chunk.len() * 4;
+        for (slot, sample) in bytes[..len].as_chunks_mut::<4>().0.iter_mut().zip(chunk) {
+            slot.copy_from_slice(&sample.to_le_bytes());
+        }
+        file.write_all(&bytes[..len])?;
     }
     file.flush()?;
     Ok((window.pcm.len() / 2) as u32)

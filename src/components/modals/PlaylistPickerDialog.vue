@@ -9,7 +9,7 @@ import IconLucidePlus from "~icons/lucide/plus";
 
 const props = defineProps<{
   open: boolean;
-  /** 本地 / 在线 */
+  /** 默认模式：本地 / 在线 */
   mode: ContentScope;
   /** 要加入的曲目 */
   tracks: Track[];
@@ -20,6 +20,30 @@ const { t } = useI18n();
 const playlistStore = usePlaylistStore();
 const userStore = useUserStore();
 
+/** 允许切换至网易云在线歌单（仅全部为网易云曲目且已登录时显示） */
+const canSwitchOnline = computed(
+  () =>
+    userStore.isLoggedIn &&
+    props.tracks.length > 0 &&
+    props.tracks.every((track) => track.source === "netease"),
+);
+
+const activeScope = ref<ContentScope>(props.mode);
+
+watch(
+  () => [props.open, props.mode, canSwitchOnline.value] as const,
+  ([isOpen, nextMode, allowOnline]) => {
+    if (!isOpen) return;
+    activeScope.value = nextMode === "online" && allowOnline ? "online" : "local";
+  },
+  { immediate: true },
+);
+
+const scopeTabs = computed(() => [
+  { key: "local", label: t("collection.localPlaylist") },
+  { key: "online", label: t("collection.onlinePlaylist") },
+]);
+
 /** 列表项的统一形状 */
 interface PickerEntry {
   id: string;
@@ -28,9 +52,9 @@ interface PickerEntry {
   trackCount: number;
 }
 
-/** 当前 mode 下的歌单 */
+/** 当前 scope 下的歌单 */
 const entries = computed<PickerEntry[]>(() => {
-  if (props.mode === "local") {
+  if (activeScope.value === "local") {
     return playlistStore.localPlaylists.map((pl) => ({
       id: pl.id,
       name: pl.title,
@@ -56,14 +80,14 @@ const submitting = ref(false);
 
 /**
  * 分类型添加歌曲
- * @param playlistId 歌单 ID
+ * @param playlistId - 歌单 ID
  */
 const handlePick = async (playlistId: string): Promise<void> => {
   if (submitting.value) return;
   submitting.value = true;
   try {
     let count = 0;
-    if (props.mode === "local") {
+    if (activeScope.value === "local") {
       count = await playlistStore.addTracks(playlistId, props.tracks);
     } else {
       const ids = props.tracks.map((track) => track.id);
@@ -92,6 +116,9 @@ const handlePick = async (playlistId: string): Promise<void> => {
     width="420px"
     @update:open="(v) => emit('update:open', v)"
   >
+    <div v-if="canSwitchOnline" class="mb-3">
+      <STabs v-model="activeScope" :tabs="scopeTabs" type="segment" round />
+    </div>
     <div class="max-h-96 overflow-y-auto flex flex-col">
       <!-- 新建 -->
       <div
@@ -128,5 +155,5 @@ const handlePick = async (playlistId: string): Promise<void> => {
       <SButton variant="tertiary" @click="close">{{ t("common.cancel") }}</SButton>
     </template>
   </SDialog>
-  <PlaylistCreateDialog v-model:open="createDialogOpen" :mode="mode" />
+  <PlaylistCreateDialog v-model:open="createDialogOpen" :mode="activeScope" />
 </template>

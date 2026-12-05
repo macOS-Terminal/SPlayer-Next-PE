@@ -19,9 +19,12 @@ import { parseMainLines, verifyCandidate } from "./verify";
 /** 支持 AMLL TTML DB 的平台列表 */
 const TTML_PLATFORMS = ["netease", "qqmusic"] as const;
 
-/** 单个平台返回的在线歌词 */
+/**
+ * 单个来源返回的在线歌词
+ * platform 缺省表示该歌词不属于任何可播放平台（Apple Music 歌词、AMLL TTML DB）
+ */
 export interface OnlineResult {
-  source: { source: "online"; format: LyricFormat; platform: Platform; timeShiftMs?: number };
+  source: { source: "online"; format: LyricFormat; platform?: Platform; timeShiftMs?: number };
   input: LyricInput;
 }
 
@@ -58,6 +61,18 @@ const resolvePlatformLyric = async (
 };
 
 /**
+ * 请求 Apple Music 歌词
+ * Apple Music 在本项目里只是歌词来源，没有可播放音源，因此结果不带平台标识
+ * @param track - 歌曲信息
+ * @returns Apple Music 歌词，未命中时返回 null
+ */
+export const resolveAppleMusicLyric = async (track: Track): Promise<OnlineResult | null> => {
+  const text = await requestTTMLSearch(track);
+  if (!text.ok || !text.data?.trim()) return null;
+  return { source: { source: "online", format: "ttml" }, input: { content: text.data } };
+};
+
+/**
  * 请求并解析流媒体服务端歌词
  * @param track - 歌曲信息
  * @returns 服务端歌词，不存在则返回 null
@@ -82,7 +97,6 @@ const PLATFORM_MAIN_FORMATS: Record<Platform, LyricFormat[]> = {
   netease: ["yrc", "lrc"],
   qqmusic: ["qrc", "lrc"],
   kugou: ["krc", "lrc"],
-  applemusic: ["ttml", "lrc"],
 };
 
 /**
@@ -290,7 +304,12 @@ export const resolveOnlineByPreference = async (
   if (preference === "self") {
     return isPlatform(track.source) ? resolvePlatformLyric(track.source, track) : null;
   }
-  if (preference !== "auto") {
+  if (preference === "am") {
+    const apple = await resolveAppleMusicLyric(track);
+    if (!isCurrent()) return null;
+    if (apple) return apple;
+  }
+  if (preference !== "auto" && preference !== "am") {
     const preferred = await resolvePlatformLyric(preference, track);
     if (!isCurrent()) return null;
     if (preferred) return preferred;
@@ -335,18 +354,25 @@ const shouldTryTTMLByFormat = (mainFormat: LyricFormat | null): boolean => {
   return mainIdx === -1 || ttmlIdx < mainIdx;
 };
 
+/** 用于校验 TTML 覆盖的基准歌词，即当前展示的主歌词 */
+export interface LyricBaseline {
+  format: LyricFormat;
+  content: string;
+}
+
 /**
- * 获取歌曲的 TTML 覆盖版本，优先按平台 ID，未命中时按元数据搜索
+ * 获取歌曲的 TTML 覆盖版本，优先按平台 ID 直取，未命中时按元数据搜索
+ * ID 直取是精确匹配，直接采用；搜索是模糊匹配，有基准歌词时需比对版本
  * @param track - 歌曲信息
- * @param mainFormat - 当前主歌词格式，没有歌词时为 null
+ * @param baseline - 当前展示的主歌词，没有歌词时为 null
  * @returns 可用的 TTML 歌词，无覆盖版本时为 null
  */
 export const resolveTTMLOverlay = async (
   track: Track,
-  mainFormat: LyricFormat | null,
+  baseline: LyricBaseline | null,
 ): Promise<ResolvedLyric | null> => {
   if (track.source === "plugin") return null;
-  if (!shouldTryTTMLByFormat(mainFormat)) return null;
+  if (!shouldTryTTMLByFormat(baseline?.format ?? null)) return null;
   const candidates = await Promise.all(
     TTML_PLATFORMS.map(async (platform) => ({
       platform,
@@ -365,7 +391,14 @@ export const resolveTTMLOverlay = async (
   }
   const searched = await requestTTMLSearch(track);
   if (!searched.ok || !searched.data) return null;
-  return { source: { source: "online", format: "ttml" }, input: { content: searched.data } };
+  const lyric: ResolvedLyric = {
+    source: { source: "online", format: "ttml" },
+    input: { content: searched.data },
+  };
+  const baselineLines = baseline ? parseMainLines(baseline.format, baseline.content) : [];
+  // 无基准时无从比较，与平台搜索的处理保持一致
+  if (baselineLines.length === 0) return lyric;
+  return verifyCandidate(baselineLines, parseMainLines("ttml", searched.data), lyric, track);
 };
 
 /**
@@ -400,21 +433,22 @@ export const resolveStreamingByPreference = async (
 };
 
 /**
- * 从本地 TTML 仓库解析歌词
+ * 从本地歌词库解析歌词
  * @param track - 歌曲信息
  * @returns 本地仓库歌词，不存在则返回 null
  */
 const resolveLocalRepoLyric = async (track: Track): Promise<ResolvedLyric | null> => {
   const settings = useSettingsStore();
-  if (
-    !settings.system.localLyric?.enableLocalTTMLOverride ||
-    !settings.system.localLyric?.repoDir
-  ) {
+  const localLyric = settings.system.localLyric;
+  if (!localLyric?.enableLocalLyricOverride || localLyric.repoDirs.length === 0) {
     return null;
   }
-  const resp = await window.api.lyrics.matchLocalTTML(track);
+  const resp = await window.api.lyrics.matchLocalLyric(track, [...settings.lyric.lyricFormatOrder]);
   if (!resp.ok || !resp.data) return null;
-  return { source: { source: "external", format: "ttml" }, input: { content: resp.data } };
+  return {
+    source: { source: "external", format: detectFormat(resp.data) },
+    input: { content: resp.data },
+  };
 };
 
 /**
@@ -449,7 +483,8 @@ export const requestManualLyric = async (
   track: Track,
   match: LyricManualMatch,
 ): Promise<ResolvedLyric | null> => {
-  if (match.platform === "ttml") {
+  // Apple Music 与旧版 ttML 来源都存 AMLL 条目 id，共用同一取词接口
+  if (match.platform === "ttml" || match.platform === "am") {
     const ttml = await window.api.lyrics.fetchTTMLById(match.id);
     if (!ttml.ok || !ttml.data) return null;
     return { source: { source: "online", format: "ttml" }, input: { content: ttml.data } };

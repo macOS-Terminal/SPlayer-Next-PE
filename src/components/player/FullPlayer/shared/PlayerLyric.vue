@@ -8,10 +8,20 @@ import Lyrics from "@/components/player/Lyrics/index.vue";
 import * as player from "@/core/player";
 import { useFullPlayer } from "../context";
 
-const props = defineProps<{
-  /** 当前布局下歌词区域是否可见 */
-  visible: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    /** 当前布局下歌词区域是否可见 */
+    visible: boolean;
+    /** 覆盖逐行模糊开关 */
+    enableBlur?: boolean;
+    /** 竖屏紧凑排版，按视口宽度自适应歌词字号 */
+    portrait?: boolean;
+  }>(),
+  {
+    enableBlur: undefined,
+    portrait: false,
+  },
+);
 
 const status = useStatusStore();
 const media = useMediaStore();
@@ -94,18 +104,40 @@ const handleLyricSeek = async (timeMs: number): Promise<void> => {
   if (!status.isPlaying) await player.play();
 };
 
-const lyricFontSize = computed(() =>
-  settings.lyric.adaptiveFontSize
-    ? `calc(${settings.lyric.fontSize} / 1080 * 100vh)`
-    : `${settings.lyric.fontSize}px`,
-);
+const lyricFontSize = computed(() => {
+  const mainSize =
+    props.portrait && !settings.lyric.mergePortraitFontSize
+      ? settings.lyric.portraitFontSize
+      : settings.lyric.fontSize;
+  if (props.portrait) {
+    return settings.lyric.adaptiveFontSize
+      ? `clamp(16px, calc(${mainSize} * 0.72px + 1.8vw), 72px)`
+      : `${mainSize}px`;
+  }
+  return settings.lyric.adaptiveFontSize
+    ? `clamp(24px, calc(${mainSize} / 860 * 100vh), ${Math.round(mainSize * 1.15)}px)`
+    : `${mainSize}px`;
+});
 
 const lyricSubFontSize = computed(() => {
-  if (settings.lyric.translationFontSizeFollowMain) return "max(0.5em, 12px)";
+  if (settings.lyric.translationFontSizeFollowMain) {
+    return props.portrait ? "max(0.52em, 13px)" : "max(0.5em, 12px)";
+  }
+  const subSize =
+    props.portrait && !settings.lyric.mergePortraitFontSize
+      ? settings.lyric.portraitTranslationFontSize
+      : settings.lyric.translationFontSize;
+  if (props.portrait) {
+    return settings.lyric.adaptiveFontSize
+      ? `clamp(12px, calc(${subSize} * 0.85px + 0.8vw), 42px)`
+      : `${subSize}px`;
+  }
   return settings.lyric.adaptiveFontSize
-    ? `max(12px, calc(${settings.lyric.translationFontSize} / 1080 * 100vh))`
-    : `${settings.lyric.translationFontSize}px`;
+    ? `max(12px, calc(${subSize} / 860 * 100vh))`
+    : `${subSize}px`;
 });
+
+const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
 </script>
 
 <template>
@@ -114,17 +146,25 @@ const lyricSubFontSize = computed(() => {
     <slot name="header" />
     <div
       data-player-layout="lyric"
+      :data-lyric-blend="settings.lyric.lyricBlendMode"
       class="lyric-area relative flex-1 min-h-0"
       :style="{
         '--lp-credit-opacity': '1',
         '--lp-sub-font-size': lyricSubFontSize,
-        fontWeight: String(settings.lyric.fontWeight),
+        '--lp-color': settings.lyric.lyricBlendMode === 'apple-music' ? '#ffffff' : undefined,
+        '--lp-sub-opacity': settings.lyric.lyricBlendMode === 'apple-music' ? '0.36' : undefined,
+        '--amll-lp-color': settings.lyric.lyricBlendMode === 'apple-music' ? '#ffffff' : undefined,
+        fontWeight: String(effectiveFontWeight),
+        lineHeight: props.portrait ? '1.22' : undefined,
         fontFamily: settings.lyric.fontFamily || undefined,
         '--lyric-font-zh': settings.lyric.fontFamilyChinese || undefined,
         '--lyric-font-ja': settings.lyric.fontFamilyJapanese || undefined,
         '--lyric-font-ko': settings.lyric.fontFamilyKorean || undefined,
         '--lyric-font-latin': settings.lyric.fontFamilyLatin || undefined,
-        mixBlendMode: settings.lyric.lyricBlendMode,
+        mixBlendMode:
+          settings.lyric.lyricBlendMode === 'apple-music'
+            ? 'normal'
+            : settings.lyric.lyricBlendMode,
       }"
     >
       <Lyrics
@@ -133,6 +173,7 @@ const lyricSubFontSize = computed(() => {
         :lyric-lines="media.parsedLyric"
         :initial-time="initialLyricTimeMs"
         :playing="status.isPlaying"
+        :enable-blur="props.enableBlur"
         @seek="handleLyricSeek"
         @ready="onReady"
       />
@@ -148,7 +189,7 @@ const lyricSubFontSize = computed(() => {
 
 <style scoped>
 .lyric-area {
-  filter: drop-shadow(0px 4px 6px rgba(0, 0, 0, 0.2));
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
   mask: linear-gradient(
     180deg,
     hsla(0, 0%, 100%, 0) 0,
@@ -158,5 +199,18 @@ const lyricSubFontSize = computed(() => {
     hsla(0, 0%, 100%, 0.6) 85%,
     hsla(0, 0%, 100%, 0)
   );
+}
+
+.lyric-area[data-lyric-blend="apple-music"] {
+  text-shadow: none !important;
+  isolation: auto;
+}
+
+.lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line) {
+  mix-blend-mode: plus-lighter;
+}
+
+.lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line.is-active) {
+  mix-blend-mode: normal;
 }
 </style>

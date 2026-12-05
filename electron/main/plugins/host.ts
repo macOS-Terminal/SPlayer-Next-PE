@@ -16,7 +16,6 @@ import {
   pluginStorageSet,
 } from "./storage";
 import { playerControl } from "@main/services/playerControl";
-import { appleMusicProxy } from "@main/services/appleMusic";
 import { z } from "zod/v4";
 import { searchOnline, searchLibrary, trackSchema } from "@main/services/music";
 import { callPlatformApi } from "@main/services/platformApi";
@@ -66,10 +65,7 @@ export const dispatchHostCall = async (
     if (!isActive()) return;
     // 权限门控
     const requiredGrant =
-      method === "request" ||
-      method === "music.searchOnline" ||
-      method === "appleMusic.getStreamUrl" ||
-      method === "appleMusic.prewarm"
+      method === "request" || method === "music.searchOnline"
         ? "network"
         : method === "music.searchLibrary"
           ? "library"
@@ -144,23 +140,6 @@ export const dispatchHostCall = async (
       case "player.getPosition":
         data = playerControl.getPosition();
         break;
-      case "appleMusic.getStreamUrl": {
-        const adamId = String(args[0]);
-        const m3u8Url = String(args[1]);
-        const upstreamUrl = String(args[2]);
-        const token = args[3] !== undefined && args[3] !== null ? String(args[3]) : undefined;
-        data = await appleMusicProxy.getStreamUrl(adamId, m3u8Url, upstreamUrl, token);
-        break;
-      }
-      case "appleMusic.prewarm": {
-        const adamId = String(args[0]);
-        const m3u8Url = String(args[1]);
-        const upstreamUrl = String(args[2]);
-        const token = args[3] !== undefined && args[3] !== null ? String(args[3]) : undefined;
-        await appleMusicProxy.prewarm(adamId, m3u8Url, upstreamUrl, token);
-        data = undefined;
-        break;
-      }
       case "player.stop":
         playerControl.stop();
         break;
@@ -205,7 +184,7 @@ export const dispatchHostCall = async (
         data = searchLibrary(args[0] as string, args[1] as number | undefined);
         break;
       case "api.call": {
-        const platform = z.enum(["netease", "qqmusic", "kugou", "applemusic"]).parse(args[0]);
+        const platform = z.enum(["netease", "qqmusic", "kugou"]).parse(args[0]);
         const name = z.string().min(1).max(256).parse(args[1]);
         const params = z.record(z.string(), z.unknown()).parse(args[2] ?? {});
         // 业务接口完整复用，但不能把宿主登录态发送到插件指定的服务器。

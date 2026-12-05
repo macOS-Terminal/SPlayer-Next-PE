@@ -17,6 +17,7 @@ import { formatArtists } from "@shared/utils/track";
 import { isLinux } from "@/utils/config";
 
 const config = reactive<DesktopLyricSettings>({
+  orientation: "horizontal",
   fontSize: 24,
   fontWeight: 600,
   fontFamily: "",
@@ -85,7 +86,7 @@ const displayItems = computed<DisplayItem[]>(() => {
   const lines = lyric.value;
   const cur = track.value;
   // 无曲目
-  if (!cur) return placeholder("ph-idle", "SPlayer Next Desktop Lyric");
+  if (!cur) return placeholder("ph-idle", "SPlayer Next Pro Desktop Lyric");
   // 占位歌曲信息
   const trackKey = cur.id ?? cur.title;
   const subText = artistsText.value || undefined;
@@ -97,19 +98,24 @@ const displayItems = computed<DisplayItem[]>(() => {
   if (primary < 0) {
     return placeholder(`ph-title-${trackKey}`, cur.title, subText);
   }
+  // 显示翻译时，两端对齐模式改为居中成对展示，避免每句左右/上下跳动
+  const current = lines[primary];
+  const hasTranslation = config.showTranslation && !!current.translatedLyric;
+  const lineAlign =
+    hasTranslation && config.align === "justify" ? "center" : resolveAlign(primary, config.align);
+
   // 显示主行
   const items: DisplayItem[] = [
     {
       key: `m-${primary}`,
       index: primary,
-      line: lines[primary],
-      align: resolveAlign(primary, config.align),
+      line: current,
+      align: lineAlign,
       scrollEnabled: true,
     },
   ];
   // 显示翻译行
-  const current = lines[primary];
-  if (config.showTranslation && current.translatedLyric) {
+  if (hasTranslation) {
     items.push({
       key: `t-${primary}`,
       index: primary,
@@ -118,10 +124,11 @@ const displayItems = computed<DisplayItem[]>(() => {
         startTime: current.startTime,
         endTime: current.endTime,
       },
-      align: resolveAlign(primary, config.align),
+      align: lineAlign,
       scrollEnabled: true,
       isPlaceholder: true,
       isNext: true,
+      isTranslation: true,
       timingLine: current,
     });
     return items;
@@ -160,16 +167,25 @@ const persistentTextAlign = computed<"left" | "center" | "right">(() =>
   config.align === "justify" ? "center" : config.align,
 );
 
-/** 窗口高度锁定到当前字号对应值 */
-const pushWindowHeight = (): void => {
+const isVertical = computed(() => config.orientation === "vertical");
+
+/** 窗口锁定边尺寸同步到当前方向与字号 */
+const pushWindowLayout = async (): Promise<void> => {
   const target = computeWindowHeight(config.fontSize);
-  window.api.desktopLyric.setHeight(target).catch((error) => {
-    console.error("[desktop-lyric] setHeight failed", error);
-  });
+  try {
+    await window.api.desktopLyric.setLayout(config.orientation, target);
+    await nextTick();
+    reportUnlockButtonBounds();
+  } catch (error) {
+    console.error("[desktop-lyric] setLayout failed", error);
+  }
 };
 
-// 监听字体大小变化，更新窗口高度
-watch(() => config.fontSize, pushWindowHeight);
+// 监听字号或排列方向变化，更新窗口尺寸与布局
+watch(
+  () => [config.fontSize, config.orientation],
+  () => void pushWindowLayout(),
+);
 
 /** 顶栏按钮 */
 const onHeaderAction = (
@@ -222,7 +238,7 @@ onMounted(async () => {
   } catch (error) {
     console.error("[desktop-lyric] load config failed", error);
   }
-  pushWindowHeight();
+  await pushWindowLayout();
   unsubConfig = window.api.desktopLyric.onConfigChange((next) => Object.assign(config, next));
   await nextTick();
   reportUnlockButtonBounds();
@@ -239,7 +255,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="root"
-    :class="{ hovered: isHovered, locked: config.locked }"
+    :class="{ hovered: isHovered, locked: config.locked, vertical: isVertical }"
     :style="rootStyle"
     @pointerdown="onRootPointerDown"
   >
@@ -258,22 +274,50 @@ onBeforeUnmount(() => {
       <div class="header-section header-left">
         <button class="header-btn logo-btn" @click="onHeaderAction('focus-main')">
           <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-            <path
-              class="logo-primary"
-              d="M511.764091 131.708086a446.145957 446.145957 0 1 0 446.145957 446.145957 446.145957 446.145957 0 0 0-446.145957-446.145957z m0 519.76004A71.829499 71.829499 0 1 1 583.59359 580.530919 72.275645 72.275645 0 0 1 511.764091 651.468126z"
-            />
-            <path
+            <defs>
+              <mask id="dl-pe-disc">
+                <rect width="1024" height="1024" fill="white" />
+                <circle cx="502" cy="542" r="74" fill="black" />
+                <rect
+                  x="590"
+                  y="674"
+                  width="346"
+                  height="214"
+                  rx="58"
+                  fill="black"
+                  stroke="black"
+                  stroke-width="26"
+                />
+              </mask>
+              <mask id="dl-pe-badge">
+                <rect x="590" y="674" width="346" height="214" rx="58" fill="white" />
+                <path
+                  fill="black"
+                  d="M648 724h58c34 0 56 18 56 47 0 29-22 47-56 47h-25v34h-33V724zm33 67h22c16 0 26-8 26-20 0-13-10-20-26-20h-22v40z"
+                />
+                <path fill="black" d="M784 724h92v28h-59v22h52v27h-52v23h61v28h-94V724z" />
+              </mask>
+            </defs>
+            <g mask="url(#dl-pe-disc)">
+              <circle class="logo-primary" cx="502" cy="542" r="406" />
+              <path
+                class="logo-secondary"
+                d="M786 44l-166 37a66 66 0 0 0-52 65v282a186 186 0 1 0 112 114V250h98a28 28 0 0 0 28-28V70a28 28 0 0 0-20-26z"
+              />
+            </g>
+            <rect
               class="logo-secondary"
-              d="M802.205109 0.541175l-168.197026 37.030114a67.814185 67.814185 0 0 0-53.091369 66.029602V223.614153l3.569168 349.778431h114.213365V223.614153h108.859613a26.322611 26.322611 0 0 0 26.768758-26.322611V26.863786a26.768757 26.768757 0 0 0-32.122509-26.322611z"
-            />
-            <path
-              class="logo-secondary"
-              d="M511.764091 386.457428a186.935156 186.935156 0 1 0 186.935156 186.48901A186.935156 186.935156 0 0 0 511.764091 386.457428z m0 264.564552a71.383353 71.383353 0 1 1 71.383353-71.383353 71.383353 71.383353 0 0 1-71.383353 71.383353z"
+              x="590"
+              y="674"
+              width="346"
+              height="214"
+              rx="58"
+              mask="url(#dl-pe-badge)"
             />
           </svg>
         </button>
         <div class="song-info">
-          <div class="song-title">{{ track?.title ?? "SPlayer Next Desktop Lyric" }}</div>
+          <div class="song-title">{{ track?.title ?? "SPlayer Next Pro Desktop Lyric" }}</div>
           <div v-if="track" class="song-artist">{{ artistsText || "未知艺术家" }}</div>
         </div>
       </div>
@@ -324,9 +368,16 @@ onBeforeUnmount(() => {
         :timing-line="item.timingLine"
         :is-next="!!item.isNext"
         :background-mask="config.backgroundMask"
+        :vertical="isVertical"
+        :justify="config.align === 'justify'"
         :style="{
-          '--dl-y': getLineTop(index, config.fontSize),
-          '--dl-scale': item.isNext ? 0.8 : 1,
+          '--dl-y': isVertical ? '0px' : getLineTop(index, config.fontSize),
+          '--dl-x': isVertical
+            ? config.align === 'justify'
+              ? getLineTop(index, config.fontSize)
+              : `-${getLineTop(index, config.fontSize)}`
+            : '0px',
+          '--dl-scale': item.isNext && (item.isTranslation || config.align !== 'justify') ? 0.8 : 1,
         }"
       />
     </component>
@@ -533,5 +584,58 @@ onBeforeUnmount(() => {
 .dl-line-leave-to {
   opacity: 0;
   transform: translate3d(0, var(--dl-y, 0px), 0) translateY(-100%) scale(var(--dl-scale, 1));
+}
+.root.vertical {
+  flex-direction: row;
+
+  .header {
+    flex: 0 0 48px;
+    width: 48px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 12px 0;
+  }
+
+  .header-section {
+    flex-direction: column;
+  }
+
+  .song-info {
+    display: none;
+  }
+
+  .persistent-info {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: 48px;
+    height: 100%;
+    line-height: 48px;
+    padding: 24px 0;
+    writing-mode: vertical-rl;
+  }
+
+  .info-box.has-mask {
+    padding: var(--dl-mask-pad-x, 10px) 4px;
+  }
+
+  .stage {
+    height: 100%;
+    min-width: 0;
+    min-height: auto;
+  }
+
+  .dl-line-enter-from {
+    opacity: 0;
+    transform: translate3d(var(--dl-x, 0px), 0, 0) translateX(100%) scale(var(--dl-scale, 1));
+  }
+
+  .dl-line-leave-to {
+    opacity: 0;
+    transform: translate3d(var(--dl-x, 0px), 0, 0) translateX(-100%) scale(var(--dl-scale, 1));
+  }
 }
 </style>

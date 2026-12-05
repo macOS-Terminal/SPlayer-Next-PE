@@ -59,4 +59,10 @@ export interface BottomLine extends HasElement, Disposable {
 	 * @param delta 距离上一次调用的时长
 	 */
 	update(delta?: Duration): void;
+
+	/**
+	 * 判断底栏是否仍有未完成的位移动画或待提交样式
+	 * @returns 是否仍有待处理动画
+	 */
+	hasPendingMotion(): boolean;
 }

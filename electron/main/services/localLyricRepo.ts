@@ -1,59 +1,46 @@
 /**
- * 本地 TTML 歌词库
+ * 本地歌词库
  *
- * 用户指定一个目录作为 TTML 歌词仓库。按需扫描目录下所有 .ttml，解析 AMLL
- * `<amll:meta>` 头建立索引：
- * - 平台标识（Apple Music / 网易云 / QQ）→ 文件路径（精确命中）
- * - ISRC 录音编码 → 候选列表（同一录音可有多个专辑版本）
- * - 归一化标题（支持多语种别名）→ 候选列表
- * 命中返回文件原文，交由渲染层 parseTTML 解析。
- *
- * 索引以（目录, 目录 mtime）为缓存边界：目录或其 mtime 变化（增删文件）时重建。
- * 仅保留路径与小键，不驻留文件内容；命中时按需读盘。
+ * 支持多个目录与多种格式（.ttml / .lrc / .lys / .ass / .srt）：
+ * - 按 Apple Music ID / 网易云 ID / QQ ID / 文件名纯数字 ID / ISRC / 多语种标题建索引
+ * - 结合用户配置的 matchLevel（strict | standard | loose）与歌词格式顺序挑选最佳候选
+ * - 通过 FSWatcher 监听目录增删改，目录移除或停用时主动释放监听
  */
 
-import { readdir, stat } from "node:fs/promises";
-import { join, extname } from "node:path";
-import { readFileAutoEncoding } from "@main/utils/encoding";
-import { store } from "@main/store";
+import { watch, type FSWatcher } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { extname, join } from "node:path";
+import type { LyricFormat } from "lyric-kit";
 import {
-  normalize,
-  normalizeTrackArtists,
   artistMatches,
   bothContains,
+  normalize,
+  normalizeTrackArtists,
 } from "@main/apis/common/lyric/utils";
 import { buildFingerprint, getMatchedId } from "@main/database/lyricMatchCache";
-import { coreLog } from "@main/utils/logger";
+import { store } from "@main/store";
+import { readFileAutoEncoding } from "@main/utils/encoding";
+import { DEFAULT_LYRIC_FORMAT_ORDER } from "@shared/types/lyrics";
 import type { Track } from "@shared/types/player";
 import type { LocalLyricMatchLevel } from "@shared/types/settings";
 
-/** 同名候选 */
-interface NameCandidate {
-  /** 候选艺术家列表（支持多语种别名），供拆分比对 */
-  artists: string[];
-  /** 候选专辑列表（支持多专辑收录），供比对 */
-  albums: string[];
+const formats: Record<string, LyricFormat> = {
+  ".ttml": "ttml",
+  ".lrc": "lrc",
+  ".lys": "lys",
+  ".ass": "ass",
+  ".srt": "srt",
+};
+
+interface Candidate {
   file: string;
+  format: LyricFormat;
+  artists: string[];
+  albums: string[];
 }
 
-interface RepoIndex {
-  byNcm: Map<string, string>;
-  byQq: Map<string, string>;
-  byAppleMusic: Map<string, string>;
-  /** 同一录音可收录于多张专辑，保留全部发行版本 */
-  byIsrc: Map<string, NameCandidate[]>;
-  /** 归一化标题 → 同名候选 */
-  byTitle: Map<string, NameCandidate[]>;
-}
-
-interface IndexCache {
-  dir: string;
-  mtimeMs: number;
-  index: RepoIndex;
-}
-
-let cache: IndexCache | null = null;
-let building: Promise<RepoIndex | null> | null = null;
+type RepoIndex = Map<string, Candidate[]>;
+const repositories = new Map<string, { watcher: FSWatcher; index: Promise<RepoIndex> }>();
 
 interface ExtractedMeta {
   names: string[];
@@ -65,8 +52,27 @@ interface ExtractedMeta {
   isrcs: string[];
 }
 
-/** 从 TTML 文本头部提取 AMLL 元信息，支持多别名、Apple Music ID 与 ISRC */
-const extractMeta = (text: string): ExtractedMeta => {
+/**
+ * 解码 TTML 属性值中的常见 XML 实体
+ * @param raw - 属性原始值
+ * @returns 解码后的文本
+ */
+const decodeXmlEntities = (raw: string): string =>
+  raw
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+
+/**
+ * 从 TTML 文本头部提取 AMLL 元信息
+ * @param text - TTML 文本
+ * @returns 提取的歌曲名、歌手、专辑与平台 ID 集合
+ */
+const extractTtmlMeta = (text: string): ExtractedMeta => {
   const bodyAt = text.indexOf("<body");
   const head = bodyAt > 0 ? text.slice(0, bodyAt) : text.slice(0, 8000);
   const meta: ExtractedMeta = {
@@ -80,357 +86,368 @@ const extractMeta = (text: string): ExtractedMeta => {
   };
 
   for (const tag of head.matchAll(/<amll:meta\b[^>]*>/gi)) {
-    const key = tag[0].match(/\bkey="([^"]*)"/)?.[1];
-    const rawVal = tag[0].match(/\bvalue="([^"]*)"/)?.[1];
-    if (!key || !rawVal) continue;
-    const value = rawVal.trim();
+    const key = tag[0].match(/\bkey=(?:"([^"]*)"|'([^']*)')/);
+    const val = tag[0].match(/\bvalue=(?:"([^"]*)"|'([^']*)')/);
+    const k = key?.[1] ?? key?.[2];
+    const rawVal = val?.[1] ?? val?.[2];
+    if (!k || !rawVal) continue;
+    const value = decodeXmlEntities(rawVal).trim();
     if (!value) continue;
 
-    if (key === "musicName" || key === "title") {
+    if (k === "musicName" || k === "title") {
       if (!meta.names.includes(value)) meta.names.push(value);
-    } else if (key === "artists" || key === "artist") {
+    } else if (k === "artists" || k === "artist") {
       if (!meta.artists.includes(value)) meta.artists.push(value);
-    } else if (key === "album" || key === "albumName" || key === "albumTitle") {
+    } else if (k === "album" || k === "albumName" || k === "albumTitle") {
       if (!meta.albums.includes(value)) meta.albums.push(value);
-    } else if (key === "ncmMusicId" || key === "ncmId") {
+    } else if (k === "ncmMusicId" || k === "ncmId") {
       if (!meta.ncmIds.includes(value)) meta.ncmIds.push(value);
-    } else if (key === "qqMusicId" || key === "qqId") {
+    } else if (k === "qqMusicId" || k === "qqId") {
       if (!meta.qqIds.includes(value)) meta.qqIds.push(value);
-    } else if (
-      key === "appleMusicId" ||
-      key === "appleMusicTrackId" ||
-      key === "itunesId" ||
-      key === "adamId"
-    ) {
+    } else if (k === "appleMusicId" || k === "amMusicId" || k === "itunesId") {
       if (!meta.appleMusicIds.includes(value)) meta.appleMusicIds.push(value);
-    } else if (key === "isrc") {
-      const isrcNorm = value.toUpperCase();
-      if (!meta.isrcs.includes(isrcNorm)) meta.isrcs.push(isrcNorm);
+    } else if (k === "isrc") {
+      const upper = value.toUpperCase();
+      if (!meta.isrcs.includes(upper)) meta.isrcs.push(upper);
     }
   }
-
   return meta;
 };
 
-/** 递归收集目录下所有 .ttml 文件 */
-const collectTtml = async (dir: string): Promise<string[]> => {
-  const out: string[] = [];
-  const walk = async (current: string): Promise<void> => {
-    let entries;
-    try {
-      entries = await readdir(current, { withFileTypes: true });
-    } catch {
-      return;
-    }
+/**
+ * 递归索引单个歌词目录
+ * @param root - 歌词库根目录
+ * @returns 索引映射
+ */
+const buildIndex = async (root: string): Promise<RepoIndex> => {
+  const index: RepoIndex = new Map();
+  const push = (key: string, candidate: Candidate) => {
+    const list = index.get(key);
+    if (list) list.push(candidate);
+    else index.set(key, [candidate]);
+  };
+
+  const visit = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && extname(entry.name).toLowerCase() === ".ttml") out.push(full);
-    }
-  };
-  await walk(dir);
-  return out;
-};
-
-/** 扫描目录建立索引 */
-const buildIndex = async (dir: string): Promise<RepoIndex> => {
-  const index: RepoIndex = {
-    byNcm: new Map(),
-    byQq: new Map(),
-    byAppleMusic: new Map(),
-    byIsrc: new Map(),
-    byTitle: new Map(),
-  };
-  const files = await collectTtml(dir);
-  for (const file of files) {
-    let text: string;
-    try {
-      text = await readFileAutoEncoding(file);
-    } catch {
-      continue;
-    }
-    const meta = extractMeta(text);
-    const candidate: NameCandidate = {
-      artists: meta.artists,
-      albums: meta.albums,
-      file,
-    };
-    for (const ncmId of meta.ncmIds) {
-      if (!index.byNcm.has(ncmId)) index.byNcm.set(ncmId, file);
-    }
-    for (const qqId of meta.qqIds) {
-      if (!index.byQq.has(qqId)) index.byQq.set(qqId, file);
-    }
-    for (const amId of meta.appleMusicIds) {
-      if (!index.byAppleMusic.has(amId)) index.byAppleMusic.set(amId, file);
-    }
-    for (const isrc of meta.isrcs) {
-      const list = index.byIsrc.get(isrc);
-      if (list) list.push(candidate);
-      else index.byIsrc.set(isrc, [candidate]);
-    }
-
-    if (meta.names.length > 0) {
-      const seenTitles = new Set<string>();
-      for (const name of meta.names) {
-        const titleKey = normalize(name);
-        if (!titleKey || seenTitles.has(titleKey)) continue;
-        seenTitles.add(titleKey);
-        const list = index.byTitle.get(titleKey);
-        if (list) list.push(candidate);
-        else index.byTitle.set(titleKey, [candidate]);
+      const file = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await visit(file);
+        continue;
       }
+      const format = formats[extname(entry.name).toLowerCase()];
+      if (!entry.isFile() || !format) continue;
+
+      const keys: string[] = [];
+      const names: string[] = [];
+      const artists: string[] = [];
+      const albums: string[] = [];
+      let hasExplicitPlatformId = false;
+
+      if (format === "ttml" || format === "lrc" || format === "lys") {
+        const text = await readFileAutoEncoding(file).catch(() => "");
+        if (format === "ttml") {
+          const meta = extractTtmlMeta(text);
+          names.push(...meta.names);
+          artists.push(...meta.artists);
+          albums.push(...meta.albums);
+          for (const id of meta.ncmIds) {
+            keys.push(`netease:${id}`);
+            hasExplicitPlatformId = true;
+          }
+          for (const id of meta.qqIds) {
+            keys.push(`qqmusic:${id}`);
+            hasExplicitPlatformId = true;
+          }
+          for (const id of meta.appleMusicIds) {
+            keys.push(`applemusic:${id}`);
+            hasExplicitPlatformId = true;
+          }
+          for (const isrc of meta.isrcs) keys.push(`isrc:${isrc}`);
+        } else {
+          const tags = text.slice(0, 4096).matchAll(/^[ \t]*\[(ti|ar|al):(.+?)\][ \t]*\r?$/gim);
+          for (const [, key, value] of tags) {
+            const trimmed = value.trim();
+            if (!trimmed) continue;
+            const lower = key.toLowerCase();
+            if (lower === "ti") names.push(trimmed);
+            else if (lower === "ar") artists.push(trimmed);
+            else albums.push(trimmed);
+          }
+        }
+      }
+
+      // 带平台 ID 的 TTML 只按其声明的 ID 建索引，避免不同平台的数字 ID 串歌
+      const fileId = entry.name.match(/(?:^|\.)(\d+)\.[^.]+$/)?.[1];
+      if (fileId && !hasExplicitPlatformId) keys.push(`file:${fileId}`);
+
+      const seenTitle = new Set<string>();
+      for (const rawName of names) {
+        const titleKey = normalize(rawName);
+        if (titleKey && !seenTitle.has(titleKey)) {
+          seenTitle.add(titleKey);
+          keys.push(`title:${titleKey}`);
+        }
+      }
+
+      const candidate: Candidate = { file, format, artists, albums };
+      for (const key of keys) push(key, candidate);
     }
-  }
-  coreLog.info(`[localLyric] 索引完成：${files.length} 个文件 @ ${dir}`);
+  };
+
+  await visit(root);
   return index;
 };
 
-/** 取当前生效索引；目录或 mtime 变化时懒重建 */
-const getIndex = async (): Promise<RepoIndex | null> => {
-  const dir = store.get("localLyric.repoDir") || "";
-  if (!dir) return null;
-  let mtimeMs: number;
-  try {
-    mtimeMs = (await stat(dir)).mtimeMs;
-  } catch {
-    return null;
-  }
-  if (cache && cache.dir === dir && cache.mtimeMs === mtimeMs) return cache.index;
-  if (building) return building;
-  building = (async () => {
-    try {
-      const index = await buildIndex(dir);
-      cache = { dir, mtimeMs, index };
-      return index;
-    } catch (err) {
-      coreLog.warn("[localLyric] 索引构建失败：", err);
-      return null;
-    } finally {
-      building = null;
-    }
-  })();
-  return building;
-};
-
-/** 读取文件，失败返回 null */
-const tryRead = async (file: string | undefined): Promise<string | null> => {
-  if (!file) return null;
-  try {
-    return await readFileAutoEncoding(file);
-  } catch {
-    return null;
+/** 释放已移除或停用目录的监听器与索引 */
+export const pruneLocalLyricRepos = (): void => {
+  const dirs = store.get("localLyric.enableLocalLyricOverride")
+    ? (store.get("localLyric.repoDirs") ?? [])
+    : [];
+  for (const [dir, repo] of repositories) {
+    if (dirs.includes(dir)) continue;
+    repo.watcher.close();
+    repositories.delete(dir);
   }
 };
 
 /**
- * 根据匹配强度从同名候选列表中挑选最匹配的文件
- * @param candidates - 同一标题下的候选列表
- * @param track - 目标歌曲
- * @param level - 匹配强度 (strict | standard | loose)
- * @returns 命中文件路径，未命中返回 null
+ * 复用目录索引及进行中的扫描，文件变化后交给下次匹配重建
+ * @param dir - 歌词库根目录
+ * @returns 目录索引
  */
-const pickCandidate = (
-  candidates: NameCandidate[],
-  track: Track,
+const getIndex = (dir: string): Promise<RepoIndex> => {
+  const cached = repositories.get(dir);
+  if (cached) return cached.index;
+
+  let watcher: FSWatcher;
+  const invalidate = (): void => {
+    if (repositories.get(dir)?.watcher === watcher) repositories.delete(dir);
+    watcher.close();
+  };
+  try {
+    watcher = watch(dir, { recursive: true, persistent: false }, (event, name) => {
+      if (event === "rename" || !name || formats[extname(name).toLowerCase()]) invalidate();
+    });
+    watcher.once("error", invalidate);
+  } catch {
+    return buildIndex(dir);
+  }
+  const index = buildIndex(dir).catch((error) => {
+    invalidate();
+    throw error;
+  });
+  repositories.set(dir, { watcher, index });
+  return index;
+};
+
+/**
+ * 计算候选文件的歌手与专辑匹配分，null 表示在当前强度下拒绝该候选
+ * @param candidate - 候选歌词条目
+ * @param trackArtists - 目标歌曲归一化歌手列表
+ * @param trackAlbum - 目标歌曲归一化专辑名
+ * @param level - 当前匹配强度
+ * @returns 匹配分或 null
+ */
+const scoreCandidate = (
+  candidate: Candidate,
+  trackArtists: readonly string[],
+  trackAlbum: string,
   level: LocalLyricMatchLevel,
-): string | null => {
+): number | null => {
+  let matchExact = false;
+  let matchContains = false;
+  for (const candArtist of candidate.artists) {
+    const res = artistMatches(candArtist, trackArtists);
+    if (res.exact) matchExact = true;
+    if (res.contains) matchContains = true;
+  }
+
+  let albumExact = false;
+  let albumContains = false;
+  if (trackAlbum) {
+    for (const rawAlbum of candidate.albums) {
+      const candAlbum = normalize(rawAlbum);
+      if (!candAlbum) continue;
+      if (candAlbum === trackAlbum) {
+        albumExact = true;
+        break;
+      }
+      if (bothContains(candAlbum, trackAlbum)) albumContains = true;
+    }
+  }
+
+  if (level === "strict") {
+    if (trackArtists.length === 0 || !trackAlbum || !matchExact || !albumExact) return null;
+    return 130;
+  }
+
+  if (level === "loose") {
+    let score = matchExact ? 100 : matchContains ? 50 : 0;
+    if (albumExact) score += 20;
+    else if (albumContains) score += 10;
+    return score;
+  }
+
+  let score: number;
+  if (trackArtists.length > 0) {
+    if (matchExact) score = 100;
+    else if (matchContains) score = 60;
+    else if (candidate.artists.length === 0) score = 20;
+    else return null;
+  } else {
+    score = 20;
+  }
+  if (trackAlbum && candidate.albums.length > 0) {
+    score += albumExact ? 30 : albumContains ? 15 : -10;
+  }
+  return score;
+};
+
+interface MatchedLocalLyric {
+  filePath: string;
+  format: LyricFormat;
+  content: string;
+}
+
+/**
+ * 内部共享匹配：按平台 ID、ISRC、标题和指纹缓存顺序解析最佳本地歌词文件路径与正文
+ * @param track - 当前歌曲
+ * @param order - 用户设置的歌词格式顺序
+ * @returns 命中的文件、格式与内容，未命中返回 null
+ */
+const resolveMatchedLocalLyric = async (
+  track: Track,
+  order: readonly LyricFormat[] = DEFAULT_LYRIC_FORMAT_ORDER,
+): Promise<MatchedLocalLyric | null> => {
+  const dirs = store.get("localLyric.repoDirs") ?? [];
+  if (!store.get("localLyric.enableLocalLyricOverride") || dirs.length === 0) return null;
+  const indexes = await Promise.all(dirs.map(getIndex));
+  if (indexes.every((index) => index.size === 0)) return null;
+
+  const matchLevel = (store.get("localLyric.matchLevel") as LocalLyricMatchLevel) || "standard";
+  const ranks = order.length > 0 ? order : DEFAULT_LYRIC_FORMAT_ORDER;
   const trackArtists = normalizeTrackArtists(track);
   const trackAlbum = normalize(track.album?.name);
+  const attempted = new Set<string>();
 
-  // 宽松模式：保持原有容错，多候选时按艺术家和专辑打分挑最优；都无匹配兜底首个
-  if (level === "loose") {
-    if (candidates.length === 1 || trackArtists.length === 0) return candidates[0].file;
-    let best = candidates[0];
-    let bestScore = -1;
-    for (const candidate of candidates) {
-      let score = 0;
-      let matchExact = false;
-      let matchContains = false;
-      for (const candArtist of candidate.artists) {
-        const artist = artistMatches(candArtist, trackArtists);
-        if (artist.exact) matchExact = true;
-        if (artist.contains) matchContains = true;
-      }
-      if (matchExact) score += 100;
-      else if (matchContains) score += 50;
-
-      if (trackAlbum && candidate.albums.length > 0) {
-        for (const candAlbumRaw of candidate.albums) {
-          const candAlbum = normalize(candAlbumRaw);
-          if (!candAlbum) continue;
-          if (candAlbum === trackAlbum) {
-            score += 20;
-            break;
-          }
-          if (bothContains(candAlbum, trackAlbum)) {
-            score += 10;
-          }
+  const readMatch = async (
+    keys: string[],
+    verifyMetadata: boolean,
+  ): Promise<MatchedLocalLyric | null> => {
+    const scored: { file: string; format: LyricFormat; formatRank: number; score: number }[] = [];
+    for (const index of indexes) {
+      for (const key of keys) {
+        const list = index.get(key);
+        if (!list) continue;
+        for (const candidate of list) {
+          const score = verifyMetadata
+            ? scoreCandidate(candidate, trackArtists, trackAlbum, matchLevel)
+            : 0;
+          if (score === null) continue;
+          const idx = ranks.indexOf(candidate.format);
+          scored.push({
+            file: candidate.file,
+            format: candidate.format,
+            formatRank: idx < 0 ? ranks.length : idx,
+            score,
+          });
         }
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = candidate;
-      }
     }
-    return best.file;
-  }
-
-  // 严格模式：无真实平台 ID 时，艺术家与专辑都必须有明确的完全匹配
-  if (level === "strict") {
-    if (trackArtists.length === 0 || !trackAlbum) return null;
-    for (const candidate of candidates) {
-      const matchExact = candidate.artists.some(
-        (artist) => artistMatches(artist, trackArtists).exact,
-      );
-      if (!matchExact) continue;
-      if (candidate.albums.some((album) => normalize(album) === trackAlbum)) {
-        return candidate.file;
-      }
+    scored.sort((a, b) => b.score - a.score || a.formatRank - b.formatRank);
+    for (const { file, format } of scored) {
+      if (attempted.has(file)) continue;
+      attempted.add(file);
+      const text = await readFileAutoEncoding(file).catch(() => "");
+      if (text.trim()) return { filePath: file, format, content: text };
     }
     return null;
-  }
+  };
 
-  // 标准模式 (standard，默认)：必须艺术家匹配；多候选根据艺术家与专辑匹配度综合择优
-  let best: NameCandidate | null = null;
-  let bestScore = -1;
-
-  for (const candidate of candidates) {
-    let matchExact = false;
-    let matchContains = false;
-    for (const candArtist of candidate.artists) {
-      const artist = artistMatches(candArtist, trackArtists);
-      if (artist.exact) matchExact = true;
-      if (artist.contains) matchContains = true;
+  const readById = (
+    platform: "netease" | "qqmusic" | "applemusic",
+    id: string,
+    extraId?: string,
+  ): Promise<MatchedLocalLyric | null> => {
+    const keys = [`${platform}:${id}`];
+    if (extraId) keys.push(`${platform}:${extraId}`);
+    if (platform !== "applemusic") {
+      const numericId = platform === "qqmusic" && extraId && /^\d+$/.test(extraId) ? extraId : id;
+      if (/^\d+$/.test(numericId)) keys.push(`file:${numericId}`);
     }
+    return readMatch(keys, false);
+  };
 
-    let score = 0;
-    if (trackArtists.length > 0) {
-      if (matchExact) score = 100;
-      else if (matchContains) score = 60;
-      else if (candidate.artists.length === 0)
-        score = 20; // 候选缺少艺术家，容错
-      else continue; // 双方均有艺术家且不匹配，坚决拒绝兜底
-    } else {
-      score = 20; // 目标歌曲无艺术家，容错
-    }
-
-    if (trackAlbum && candidate.albums.length > 0) {
-      let matchedAlbumScore = -10;
-      for (const candAlbumRaw of candidate.albums) {
-        const candAlbum = normalize(candAlbumRaw);
-        if (!candAlbum) continue;
-        if (candAlbum === trackAlbum) {
-          matchedAlbumScore = Math.max(matchedAlbumScore, 30);
-          break;
-        }
-        if (bothContains(candAlbum, trackAlbum)) {
-          matchedAlbumScore = Math.max(matchedAlbumScore, 15);
-        }
-      }
-      score += matchedAlbumScore;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = candidate;
-    }
-  }
-
-  return best ? best.file : null;
-};
-
-/**
- * 用匹配缓存里在线模糊搜索解析出的平台 id 回查本地库
- * 本地歌首播时没有平台 id、标题也可能对不上，靠在线搜索事后写入的 id 兜底命中
- * @param track - 歌曲信息
- * @param index - 当前索引
- * @returns 命中的 TTML 原文，未命中返回 null
- */
-const matchByCachedId = async (track: Track, index: RepoIndex): Promise<string | null> => {
-  const fingerprint = buildFingerprint(track);
-  const ncm = getMatchedId(fingerprint, "netease");
-  if (ncm) {
-    const hit = await tryRead(index.byNcm.get(ncm.platformId));
+  const isAppleMusic =
+    (track.source as string) === "appleMusic" || (track.source as string) === "applemusic";
+  if (isAppleMusic && track.id) {
+    const hit = await readById("applemusic", track.id, track.extId);
     if (hit) return hit;
   }
-  const qq = getMatchedId(fingerprint, "qqmusic");
-  if (qq) {
-    for (const idCandidate of [qq.extra?.mid, qq.platformId]) {
-      if (!idCandidate) continue;
-      const hit = await tryRead(index.byQq.get(idCandidate));
-      if (hit) return hit;
-    }
+  const amId = (track as { appleMusicId?: string }).appleMusicId;
+  if (amId) {
+    const hit = await readById("applemusic", amId);
+    if (hit) return hit;
+  }
+
+  if (track.source === "netease" || track.source === "qqmusic") {
+    const hit = await readById(
+      track.source,
+      track.id,
+      track.source === "qqmusic" ? track.extId : undefined,
+    );
+    if (hit) return hit;
+  }
+
+  if (track.isrc) {
+    const hit = await readMatch([`isrc:${track.isrc.trim().toUpperCase()}`], true);
+    if (hit) return hit;
+  }
+
+  const titleKey = normalize(track.title);
+  if (titleKey) {
+    const titleHit = await readMatch([`title:${titleKey}`], true);
+    if (titleHit) return titleHit;
+  }
+
+  if (matchLevel === "strict") return null;
+
+  const fingerprint = buildFingerprint(track);
+  for (const platform of ["netease", "qqmusic"] as const) {
+    const match = getMatchedId(fingerprint, platform);
+    if (!match) continue;
+    const hit = await readById(platform, match.platformId, match.extra?.mid);
+    if (hit) return hit;
   }
   return null;
 };
 
 /**
- * 在本地 TTML 歌词库中匹配当前歌曲
- * @param track - 歌曲信息
- * @returns 命中的 TTML 原文，未命中返回 null
+ * 按平台 ID、ISRC、标题和指纹缓存顺序在本地歌词库中查找歌词
+ * @param track - 当前歌曲
+ * @param order - 用户设置的歌词格式顺序
+ * @returns 首份可用歌词原文，未命中返回 null
  */
-export const matchLocalTTML = async (track: Track): Promise<string | null> => {
-  if (!store.get("localLyric.enableLocalTTMLOverride")) return null;
-  const index = await getIndex();
-  if (!index) return null;
+export const matchLocalLyric = async (
+  track: Track,
+  order: readonly LyricFormat[] = DEFAULT_LYRIC_FORMAT_ORDER,
+): Promise<string | null> => {
+  const hit = await resolveMatchedLocalLyric(track, order);
+  return hit?.content ?? null;
+};
 
-  const matchLevel = (store.get("localLyric.matchLevel") as LocalLyricMatchLevel) || "standard";
-
-  // Apple Music ID 精确命中
-  const isAppleMusic =
-    (track.source as string) === "appleMusic" || (track.source as string) === "applemusic";
-  if (isAppleMusic) {
-    for (const idCandidate of [track.id, track.extId]) {
-      if (!idCandidate) continue;
-      const hit = await tryRead(index.byAppleMusic.get(idCandidate));
-      if (hit) return hit;
-    }
-  }
-  const amId = (track as { appleMusicId?: string }).appleMusicId;
-  if (amId) {
-    const hit = await tryRead(index.byAppleMusic.get(amId));
-    if (hit) return hit;
-  }
-
-  // 网易云平台 ID 精确命中（在线歌曲）
-  if (track.source === "netease") {
-    const hit = await tryRead(index.byNcm.get(track.id));
-    if (hit) return hit;
-  }
-
-  // QQ 音乐平台 ID 精确命中（在线歌曲）
-  if (track.source === "qqmusic") {
-    for (const idCandidate of [track.extId, track.id]) {
-      if (!idCandidate) continue;
-      const hit = await tryRead(index.byQq.get(idCandidate));
-      if (hit) return hit;
-    }
-  }
-
-  // ISRC 只标识录音，不能区分原专辑与精选集；平台 ID 优先，再按专辑筛选同录音候选
-  if (track.isrc) {
-    const candidates = index.byIsrc.get(track.isrc.trim().toUpperCase());
-    if (candidates?.length) {
-      const picked = pickCandidate(candidates, track, matchLevel);
-      const hit = await tryRead(picked ?? undefined);
-      if (hit) return hit;
-    }
-  }
-
-  // 标题命中：按匹配强度筛选候选（支持多语种别名标题、艺术家与专辑）
-  const candidates = index.byTitle.get(normalize(track.title));
-  if (candidates && candidates.length > 0) {
-    const picked = pickCandidate(candidates, track, matchLevel);
-    if (picked) {
-      const hit = await tryRead(picked);
-      if (hit) return hit;
-    }
-  }
-
-  // 在线模糊搜索得到的 ID 不是当前歌曲的真实平台 ID，不能绕过严格匹配
-  if (matchLevel === "strict") return null;
-
-  // 兜底：平台 ID 指纹缓存回查
-  return matchByCachedId(track, index);
+/**
+ * 在本地歌词库中查找与曲目匹配的歌词文件磁盘路径（供歌单导出打包使用）
+ * @param track - 目标曲目
+ * @param order - 歌词格式优先级顺序
+ * @returns 命中的磁盘路径与格式，未命中返回 null
+ */
+export const matchLocalLyricFile = async (
+  track: Track,
+  order: readonly LyricFormat[] = DEFAULT_LYRIC_FORMAT_ORDER,
+): Promise<{ filePath: string; format: LyricFormat } | null> => {
+  const hit = await resolveMatchedLocalLyric(track, order);
+  return hit ? { filePath: hit.filePath, format: hit.format } : null;
 };

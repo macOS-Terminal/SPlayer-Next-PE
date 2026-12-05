@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { Ref } from "vue";
 import type { SettingItem } from "@/types/settings-schema";
 import { useSettingModel } from "@/settings/useSettingModel";
 import { dialog } from "@/composables/useDialog";
@@ -9,6 +10,13 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const isCompact = inject<Ref<boolean>>(
+  "settings-compact",
+  computed(() => false),
+);
+const isInlineControl = computed(
+  () => props.item.type === "switch" || props.item.type === "button" || props.item.type === "color",
+);
 
 const model = props.item.binding ? useSettingModel(props.item.binding) : ref<any>();
 
@@ -60,11 +68,18 @@ const descriptionText = computed(() =>
     />
     <div
       v-else
-      class="flex items-center justify-between gap-4 rounded-xl bg-surface-panel border border-solid border-outline-variant/15 px-4 py-3.5 transition-all duration-300"
-      :class="highlightKey === item.key ? 'animate-highlight-pulse' : ''"
+      class="flex rounded-xl bg-surface-panel border border-solid border-outline-variant/15 transition-all duration-300"
+      :class="[
+        isCompact && !isInlineControl
+          ? 'flex-col items-stretch gap-2.5 px-3.5 py-3'
+          : isCompact
+            ? 'items-center justify-between gap-3 px-3.5 py-3'
+            : 'items-center justify-between gap-4 px-4 py-3.5',
+        highlightKey === item.key ? 'animate-highlight-pulse' : '',
+      ]"
     >
       <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2 text-base">
+        <div class="flex flex-wrap items-center gap-2 text-base">
           <span>{{ t(`settings.${item.key}.label`) }}</span>
           <STag v-if="item.tag" :type="item.tag.type ?? 'primary'">
             {{ item.tag.text }}
@@ -75,7 +90,16 @@ const descriptionText = computed(() =>
         </div>
       </div>
 
-      <div class="shrink-0 w-50 flex justify-end">
+      <div
+        class="flex"
+        :class="
+          isCompact && !isInlineControl
+            ? 'w-full justify-stretch'
+            : isCompact
+              ? 'shrink-0 justify-end'
+              : 'shrink-0 w-50 justify-end'
+        "
+      >
         <SSwitch
           v-if="item.type === 'switch'"
           :model-value="model"
@@ -158,7 +182,7 @@ const descriptionText = computed(() =>
     <div
       v-if="item.children?.length && (!item.hideChildren || isChildrenActive)"
       class="mt-2.5 flex flex-col gap-2.5 transition-opacity duration-200"
-      :class="isChildrenActive ? '' : 'opacity-50 pointer-events-none'"
+      :class="[isChildrenActive ? '' : 'opacity-50 pointer-events-none']"
     >
       <SettingsItem
         v-for="child in item.children"

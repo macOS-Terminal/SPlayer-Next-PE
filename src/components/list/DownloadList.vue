@@ -205,6 +205,10 @@ defineExpose({ playAll });
                 >
                   {{ item.track.title }}
                 </span>
+                <ExplicitTag
+                  :explicit="item.track.explicit"
+                  :content-rating="item.track.contentRating"
+                />
                 <IconLucideTriangleAlert
                   v-if="item.tagWarning"
                   class="size-3.5 shrink-0 self-center text-amber-500"

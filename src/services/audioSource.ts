@@ -1,4 +1,4 @@
-import type { Track, TrackSource } from "@shared/types/player";
+import type { AudioQuality, Track, TrackSource } from "@shared/types/player";
 import type { Platform } from "@shared/types/platform";
 import type { QualityLevel } from "@/utils/quality";
 import { streamingSourceForTrack } from "@shared/utils/streamingSource";
@@ -8,6 +8,7 @@ import { useUserStore } from "@/stores/user";
 import { resolveNeteaseUrl } from "@/apis/song/netease";
 import { resolveQQMusicUrl } from "@/apis/song/qqmusic";
 import { resolveKugouUrl } from "@/apis/song/kugou";
+import { normalizeCloudLevel } from "@/utils/format/netease";
 import { ErrorCode } from "@shared/types/errors";
 import { handleError } from "@/utils/errors";
 
@@ -16,11 +17,12 @@ const PLATFORM_TO_PLUGIN_SOURCE: Record<Platform, string> = {
   netease: "wy",
   qqmusic: "tx",
   kugou: "kg",
-  applemusic: "am",
 };
 
 /** 解析选项 */
 export interface ResolveTrackSourceOptions {
+  /** 当前磁盘缓存已读失败，恢复时直接选择其他源 */
+  skipCache?: boolean;
   /** 已下载文件加载失败时跳过，继续解析缓存或在线音源 */
   skipDownloaded?: boolean;
   /** 将解析失败原因交给播放流程，供提示和跳曲决策使用 */
@@ -38,7 +40,7 @@ export interface ResolveTrackSourceOptions {
  * @param source - 要检查的 source
  */
 const isOnlinePlatform = (source: TrackSource): source is Platform =>
-  source === "netease" || source === "qqmusic" || source === "kugou" || source === "applemusic";
+  source === "netease" || source === "qqmusic" || source === "kugou";
 
 /**
  * 派生缓存键
@@ -66,10 +68,75 @@ export type OnlineResolveResult =
       ok: true;
       url: string;
       isTrial: boolean;
+      refreshAt?: number;
       provider: "official" | "plugin" | "trial";
       pluginId?: string;
     }
   | { ok: false; errorCode: ErrorCode };
+
+/** 音质档位从低到高排序，用于缓存回放时约束档位上限 */
+const QUALITY_RANK: Record<QualityLevel, number> = {
+  lq: 0,
+  sq: 1,
+  hq: 2,
+  lossless: 3,
+  "hi-res": 4,
+  dolby: 5,
+};
+
+/**
+ * 用服务端实际返回的档位校准曲目的音质标注
+ *
+ * 云端元数据只代表曲库理论最高档位，账号权限不足或该档下线时服务端会返回实际档位；
+ * 播放时以实际拉取的档位为准，界面才会如实显示 SQ（无损）或 Hi-Res（高解析度无损）
+ * @param track - 正在解析的曲目
+ * @param level - 服务端实际返回的音质档位
+ */
+const applyResolvedStreamLevel = (track: Track, level: AudioQuality["level"]): void => {
+  if (!level) return;
+  if (track.quality) {
+    if (track.quality.level === level) return;
+    track.quality = { ...track.quality, level };
+    return;
+  }
+  const codec =
+    level === "dolby" ? "eac3" : level === "hi-res" || level === "lossless" ? "flac" : "mp3";
+  track.quality = {
+    codec,
+    sampleRate: 44_100,
+    bitsPerSample: level === "hi-res" ? 24 : 16,
+    bitRate: 0,
+    channels: level === "dolby" ? 6 : 2,
+    level,
+  };
+};
+
+/**
+ * 采纳插件回报的实测档位
+ *
+ * 插件会按解密后的真实采样率/位深判定档位，比云端标称更准；但只接受上调，
+ * 免得只按请求参数原样回传档位的老插件把界面档位拉低。
+ * @param track - 正在解析的曲目
+ * @param quality - 插件回报的档位
+ */
+const adoptPluginQuality = (track: Track, quality: QualityLevel | undefined): void => {
+  if (!quality) return;
+  const current = track.quality?.level;
+  if (current && QUALITY_RANK[quality] <= QUALITY_RANK[current]) return;
+  applyResolvedStreamLevel(track, quality);
+};
+
+/**
+ * 官方实际档位是否低于偏好档位
+ * @param track - 已由官方接口解析出的曲目
+ * @param songLevel - 用户偏好的档位
+ * @returns 是否仍有提升空间
+ */
+const isQualityShortfall = (track: Track, songLevel: QualityLevel): boolean => {
+  const actual = track.quality?.level;
+  if (!actual) return false;
+  return QUALITY_RANK[actual] < QUALITY_RANK[songLevel];
+};
 
 /**
  * 判定插件解析异常是否为可静默重试的网络或超时异常
@@ -131,15 +198,18 @@ export const resolveByPlugin = async (
         ) {
           return fail(ErrorCode.NO_PLUGIN_AVAILABLE);
         }
-        return res?.url
-          ? {
-              ok: true,
-              url: res.url,
-              isTrial: false,
-              provider: "plugin",
-              pluginId: origin.pluginId,
-            }
-          : fail(ErrorCode.URL_RESOLVE_FAILED);
+        // 需要解密或补请求头的音频已由主进程换成 127.0.0.1 回环地址，这里直接用
+        if (res?.url) {
+          adoptPluginQuality(track, res.quality);
+          return {
+            ok: true,
+            url: res.url,
+            isTrial: false,
+            provider: "plugin",
+            pluginId: origin.pluginId,
+          };
+        }
+        return fail(ErrorCode.URL_RESOLVE_FAILED);
       } catch (err) {
         if (attempt === 0 && isRetryableResolveError(err)) {
           console.info(`[plugin] ${origin.pluginId} 解析遇瞬态超时/网络波动，500ms 后静默重试`);
@@ -176,11 +246,6 @@ export const resolveByPlugin = async (
   const isHash =
     typeof songId === "string" && songId.length === 32 && /^[0-9a-fA-F]{32}$/.test(songId);
   const hash = isHash || track.source === "kugou" ? songId : undefined;
-  const settings = useSettingsStore();
-  const amStorefront =
-    settings.system.system?.amStorefront ??
-    (settings.system as unknown as { amStorefront?: string }).amStorefront ??
-    "cn";
   const musicInfo = {
     id: songId,
     songmid: songId,
@@ -190,7 +255,6 @@ export const resolveByPlugin = async (
     source: pluginSource,
     interval,
     img: track.cover ?? null,
-    storefront: track.source === "applemusic" ? amStorefront : undefined,
     ...(hash ? { hash } : {}),
     albumId: track.album?.id ?? "",
     albumName: track.album?.name ?? "",
@@ -200,7 +264,6 @@ export const resolveByPlugin = async (
       albumId: track.album?.id ?? "",
       picUrl: track.cover ?? null,
       ...(track.isrc ? { isrc: track.isrc } : {}),
-      ...(track.source === "applemusic" ? { storefront: amStorefront } : {}),
       ...(hash ? { hash } : {}),
     },
   };
@@ -214,8 +277,10 @@ export const resolveByPlugin = async (
           musicInfo,
         });
         if (res?.url) {
+          adoptPluginQuality(track, res.quality);
           return {
             ok: true,
+            // 需要 Referer 或 QMC 解密的地址已由主进程换成 127.0.0.1 回环地址
             url: res.url,
             isTrial: false,
             provider: "plugin",
@@ -242,7 +307,7 @@ export const resolveByPlugin = async (
  */
 interface OfficialResolveOutcome {
   resolved: OnlineResolveResult | null;
-  trialUrl: string | null;
+  trial: { url: string; refreshAt?: number } | null;
   officialErrorCode: ErrorCode | null;
 }
 
@@ -254,7 +319,7 @@ const resolveOfficialOnlineUrl = async (
   songLevel: QualityLevel,
   options: ResolveTrackSourceOptions,
 ): Promise<OfficialResolveOutcome> => {
-  let trialUrl: string | null = null;
+  let trial: { url: string; refreshAt?: number } | null = null;
   let officialErrorCode: ErrorCode | null = null;
 
   if (track.source === "netease" && !options.skipOfficialOnline) {
@@ -267,13 +332,20 @@ const resolveOfficialOnlineUrl = async (
       if (!resolved.available) {
         officialErrorCode = resolved.errorCode;
       } else if (!resolved.isTrial) {
+        applyResolvedStreamLevel(track, normalizeCloudLevel(resolved.level));
         return {
-          resolved: { ok: true, url: resolved.url, isTrial: false, provider: "official" },
-          trialUrl: null,
+          resolved: {
+            ok: true,
+            url: resolved.url,
+            refreshAt: resolved.refreshAt,
+            isTrial: false,
+            provider: "official",
+          },
+          trial: null,
           officialErrorCode: null,
         };
       } else {
-        trialUrl = resolved.url;
+        trial = resolved;
       }
     } catch (err) {
       console.warn("[audio-source] official URL resolve failed:", err);
@@ -285,9 +357,10 @@ const resolveOfficialOnlineUrl = async (
     try {
       const resolved = await resolveQQMusicUrl(track, songLevel);
       if (resolved.available) {
+        applyResolvedStreamLevel(track, resolved.level);
         return {
           resolved: { ok: true, url: resolved.url, isTrial: false, provider: "official" },
-          trialUrl: null,
+          trial: null,
           officialErrorCode: null,
         };
       }
@@ -302,9 +375,10 @@ const resolveOfficialOnlineUrl = async (
     try {
       const resolved = await resolveKugouUrl(track, songLevel);
       if (resolved.available) {
+        applyResolvedStreamLevel(track, resolved.level);
         return {
           resolved: { ok: true, url: resolved.url, isTrial: false, provider: "official" },
-          trialUrl: null,
+          trial: null,
           officialErrorCode: null,
         };
       }
@@ -315,7 +389,7 @@ const resolveOfficialOnlineUrl = async (
     }
   }
 
-  return { resolved: null, trialUrl, officialErrorCode };
+  return { resolved: null, trial, officialErrorCode };
 };
 
 /**
@@ -329,7 +403,10 @@ const resolveOnlineUrl = async (
   options: ResolveTrackSourceOptions = {},
 ): Promise<OnlineResolveResult> => {
   const settings = useSettingsStore();
-  const preferPlugin = settings.player.preferPluginSource;
+  // 杜比全景声必须由宿主账号（或平台原生接口）提供，才能拿到真正的 E-AC-3 / JOC 码流；
+  // 插件解密出来的流是立体声或 5.1 PCM 封装，冒充全景声会让渲染器走错分支，
+  // 因此该档位无视「插件优先」设置，一律先走官方接口。
+  const preferPlugin = settings.player.preferPluginSource && songLevel !== "dolby";
 
   // 若开启插件音源优先，先尝试音源插件
   if (preferPlugin) {
@@ -342,10 +419,22 @@ const resolveOnlineUrl = async (
   // 尝试官方内置在线接口
   const {
     resolved: officialResolved,
-    trialUrl,
+    trial,
     officialErrorCode,
   } = await resolveOfficialOnlineUrl(track, songLevel, options);
   if (officialResolved) {
+    // 提升音质：服务端声明了高阶档位、实际给流却降档时，再向音源插件要一次更高档。
+    // 杜比全景声不走这条——该档优先由宿主账号提供，避免用解密出来的立体声冒充全景声。
+    if (
+      officialResolved.ok &&
+      !officialResolved.isTrial &&
+      settings.player.autoUpgradeQuality &&
+      songLevel !== "dolby" &&
+      isQualityShortfall(track, songLevel)
+    ) {
+      const upgraded = await resolveByPlugin(track, songLevel, options.skipPluginIds ?? []);
+      if (upgraded.ok && !upgraded.isTrial) return upgraded;
+    }
     return officialResolved;
   }
 
@@ -357,10 +446,16 @@ const resolveOnlineUrl = async (
   }
 
   // 试听及错误回退处理
-  if (trialUrl && settings.player.allowTrialPlay) {
-    return { ok: true, url: trialUrl, isTrial: true, provider: "trial" };
+  if (trial && settings.player.allowTrialPlay) {
+    return {
+      ok: true,
+      url: trial.url,
+      refreshAt: trial.refreshAt,
+      isTrial: true,
+      provider: "trial",
+    };
   }
-  if (trialUrl) return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
+  if (trial) return { ok: false, errorCode: ErrorCode.NETEASE_TRIAL_DISABLED };
   if (officialErrorCode) return { ok: false, errorCode: officialErrorCode };
   if (pluginResolved) return pluginResolved;
 
@@ -374,6 +469,8 @@ const resolveOnlineUrl = async (
  */
 export interface ResolvedTrackSource {
   source: string;
+  /** 下次打开网络音源前应当重新取址的时间戳，单位为毫秒 */
+  refreshAt?: number;
   fromCache: boolean;
   provider: "local" | "download" | "cache" | "streaming" | "official" | "plugin" | "trial";
   pluginId?: string;
@@ -447,9 +544,14 @@ export const resolveTrackSource = async (
   }
   const cacheKey = cacheKeyForTrack(track, songLevel);
   const cacheEnabled = settings.system.cache?.songCache?.enabled === true && cacheKey !== null;
-  if (cacheEnabled) {
+  if (cacheEnabled && !options.skipCache) {
     const cached = await window.api.cache.song.lookup(cacheKey!);
-    if (cached) return { source: cached, fromCache: true, provider: "cache" };
+    if (cached) {
+      if (track.quality?.level && QUALITY_RANK[track.quality.level] > QUALITY_RANK[songLevel]) {
+        track.quality = { ...track.quality, level: songLevel };
+      }
+      return { source: cached, fromCache: true, provider: "cache" };
+    }
   }
   // 流媒体
   if (track.source === "streaming") {
@@ -489,6 +591,7 @@ export const resolveTrackSource = async (
       const url = resolved.url;
       const result: ResolvedTrackSource = {
         source: url,
+        refreshAt: resolved.refreshAt,
         fromCache: false,
         provider: resolved.provider,
         pluginId: resolved.pluginId,
@@ -496,6 +599,7 @@ export const resolveTrackSource = async (
       if (cacheEnabled && !resolved.isTrial) {
         result.cacheRequest = async (preloadId, signal) => {
           if (signal?.aborted) return null;
+          if (resolved.refreshAt != null && resolved.refreshAt <= Date.now()) return null;
           return window.api.cache.song.fetch(cacheKey, track.source, url, preloadId);
         };
       }

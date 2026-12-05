@@ -19,6 +19,7 @@ export class Spring {
 	private currentSolver: (t: Seconds) => number;
 	private getV: (t: Seconds) => number;
 	private getV2: (t: Seconds) => number;
+	private isSettled = true;
 	private queueParams:
 		| (Partial<SpringParams> & {
 				time: Seconds;
@@ -36,6 +37,7 @@ export class Spring {
 		this.currentSolver = () => this.targetPosition;
 		this.getV = () => 0;
 		this.getV2 = () => 0;
+		this.isSettled = true;
 	}
 	private resetSolver() {
 		const curV = this.getV(this.currentTime);
@@ -49,8 +51,10 @@ export class Spring {
 		);
 		this.getV = getVelocity(this.currentSolver);
 		this.getV2 = getVelocity(this.getV);
+		this.isSettled = false;
 	}
 	arrived(): boolean {
+		if (this.isSettled) return true;
 		return (
 			Math.abs(this.targetPosition - this.currentPosition) < 0.01 &&
 			Math.abs(this.getV(this.currentTime)) < 0.01 &&
@@ -65,17 +69,21 @@ export class Spring {
 		this.currentSolver = () => this.targetPosition;
 		this.getV = () => 0;
 		this.getV2 = () => 0;
+		this.queuePosition = undefined;
+		this.queueParams = undefined;
+		this.isSettled = true;
 	}
 	update(delta: Duration = Duration.ZERO): void {
+		if (this.isSettled) return;
 		const dt = Duration.asSecsF64(delta);
 		this.currentTime += dt;
 		this.currentPosition = this.currentSolver(this.currentTime);
 		if (this.queueParams) {
 			this.queueParams.time -= dt;
 			if (this.queueParams.time <= 0) {
-				this.updateParams({
-					...this.queueParams,
-				});
+				const pending = this.queueParams;
+				this.queueParams = undefined;
+				this.updateParams(pending);
 			}
 		}
 		if (this.queuePosition) {
@@ -94,13 +102,14 @@ export class Spring {
 	): void {
 		const delaySecs = Duration.asSecsF64(delay);
 		if (delaySecs > 0) {
+			this.isSettled = false;
 			this.queueParams = {
 				...(this.queuePosition ?? {}),
 				...params,
 				time: delaySecs,
 			};
 		} else {
-			this.queuePosition = undefined;
+			this.queueParams = undefined;
 			this.params = {
 				...this.params,
 				...params,
@@ -122,6 +131,7 @@ export class Spring {
 		}
 
 		if (delaySecs > 0) {
+			this.isSettled = false;
 			this.queuePosition = {
 				...(this.queuePosition ?? {}),
 				position: targetPosition,

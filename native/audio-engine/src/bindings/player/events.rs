@@ -8,8 +8,8 @@ impl AudioPlayer {
         let tsfn = callback.build_threadsafe_function().build()?;
 
         // 用闭包包裹 tsfn，在内部做 PlayerEvent → JsPlayerEvent 转换
-        let emitter: player::EventEmitter = Arc::new(move |event: PlayerEvent| {
-            let js_event = match event {
+        let emitter: player::EventEmitter = Arc::new(move |event: PlayerEvent, generation| {
+            let mut js_event = match event {
                 PlayerEvent::JocStateChanged { active } => JsPlayerEvent {
                     event_type: "jocStateChanged".into(),
                     joc_active: Some(active),
@@ -24,13 +24,10 @@ impl AudioPlayer {
                     event_type: "ended".into(),
                     ..Default::default()
                 },
-                PlayerEvent::SourceError {
-                    source,
-                    source_generation,
-                } => JsPlayerEvent {
+                PlayerEvent::SourceError { reason, position } => JsPlayerEvent {
                     event_type: "sourceError".into(),
-                    source,
-                    source_generation: Some(source_generation as f64),
+                    reason: Some(reason),
+                    position: Some(position),
                     ..Default::default()
                 },
                 PlayerEvent::Position { position, duration } => JsPlayerEvent {
@@ -74,6 +71,7 @@ impl AudioPlayer {
                     ..Default::default()
                 },
             };
+            js_event.generation = generation as f64;
             tsfn.call(js_event, ThreadsafeFunctionCallMode::NonBlocking);
         });
 
@@ -81,10 +79,10 @@ impl AudioPlayer {
         Ok(())
     }
 
-    /// 当前音源操作代次，用于 JS 丢弃已排队但被 load/stop/seek 取代的失败事件
+    /// 获取当前播放代次，校验原生队列里等待推送的事件
     #[napi]
-    pub fn get_source_generation(&self) -> f64 {
-        self.inner.lock().source_generation() as f64
+    pub fn get_playback_generation(&self) -> f64 {
+        self.inner.lock().playback_generation() as f64
     }
 
     /// 当前平台是否支持原生音频设备监听

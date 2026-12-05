@@ -222,9 +222,11 @@ export class LyricLineEl extends LyricLineBase {
 
 	private rebuildStyle(): void {
 		const style = this.element.style;
-		const currentScale = this.lineTransforms.scale.getCurrentPosition() / 100;
+		const currentScale =
+			Math.round((this.lineTransforms.scale.getCurrentPosition() / 100) * 500) /
+			500;
 
-		if (Math.abs(currentScale - this.lastScaleNum) >= 0.0001) {
+		if (Math.abs(currentScale - this.lastScaleNum) >= 0.002) {
 			this.lastScaleNum = currentScale;
 			style.transform = `scale(${currentScale.toFixed(3)})`;
 		}

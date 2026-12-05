@@ -4,7 +4,10 @@ import type { QualityLevel } from "@/utils/quality";
 import { qqmusicCall } from "@/apis/qqmusic";
 
 export type QQMusicPlayUrlResult =
-  { available: true; url: string; isTrial: boolean } | { available: false; errorCode: ErrorCode };
+  | { available: true; url: string; isTrial: boolean; level?: QualityLevel }
+  | { available: false; errorCode: ErrorCode };
+
+const VALID_LEVELS = new Set<QualityLevel>(["hi-res", "lossless", "hq", "sq", "lq", "dolby"]);
 
 interface SongUrlData {
   id: string;
@@ -38,10 +41,15 @@ export const resolveQQMusicUrl = async (
 
     const item = body?.data?.[0];
     if (item?.url) {
+      const level =
+        item.level && VALID_LEVELS.has(item.level as QualityLevel)
+          ? (item.level as QualityLevel)
+          : undefined;
       return {
         available: true,
         url: item.url,
         isTrial: false,
+        level,
       };
     }
 

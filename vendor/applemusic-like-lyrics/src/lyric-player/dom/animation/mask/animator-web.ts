@@ -304,28 +304,54 @@ export class WebMaskAnimator implements LineMaskAnimator {
 		// 穿越左侧不可见边界进入有效视野时，插值一个折点
 		if (cursor.curPos > minOffset && cursor.lastPos < minOffset) {
 			const staticTime = Math.abs(cursor.lastPos - minOffset) * msPerPixel;
-			cursor.frames.push({
-				offset: cursor.lastTime + staticTime,
-				maskPosition: `${Math.min(Math.max(cursor.lastPos, minOffset), 0)}px 0`,
-			});
+			this.pushUniqueFrame(
+				cursor.frames,
+				cursor.lastTime + staticTime,
+				`${Math.min(Math.max(cursor.lastPos, minOffset), 0)}px 0`,
+			);
 		}
 
 		// 穿越右侧越界边界时，插值一个折点
 		if (cursor.curPos > 0 && cursor.lastPos < 0) {
 			const staticTime = Math.abs(cursor.lastPos) * msPerPixel;
-			cursor.frames.push({
-				offset: cursor.lastTime + staticTime,
-				maskPosition: `${Math.min(Math.max(cursor.curPos, minOffset), 0)}px 0`,
-			});
+			this.pushUniqueFrame(
+				cursor.frames,
+				cursor.lastTime + staticTime,
+				`${Math.min(Math.max(cursor.curPos, minOffset), 0)}px 0`,
+			);
 		}
 
-		cursor.frames.push({
-			offset: time,
-			maskPosition: `${Math.min(Math.max(cursor.curPos, minOffset), 0)}px 0`,
-		});
+		this.pushUniqueFrame(
+			cursor.frames,
+			time,
+			`${Math.min(Math.max(cursor.curPos, minOffset), 0)}px 0`,
+		);
 
 		cursor.lastPos = cursor.curPos;
 		cursor.lastTime = time;
+	}
+
+	/**
+	 * 合并连续静止平台期的重复 maskPosition 关键帧，减少 WAAPI 关键帧数
+	 * @param frames 目标关键帧列表
+	 * @param offset 归一化时间点
+	 * @param maskPosition 计算出的遮罩位置
+	 */
+	private pushUniqueFrame(
+		frames: Keyframe[],
+		offset: number,
+		maskPosition: string,
+	): void {
+		const len = frames.length;
+		if (
+			len >= 2 &&
+			frames[len - 1].maskPosition === maskPosition &&
+			frames[len - 2].maskPosition === maskPosition
+		) {
+			frames[len - 1].offset = offset;
+			return;
+		}
+		frames.push({ offset, maskPosition });
 	}
 
 	private getAnimationEndTime(animation: Animation): number {

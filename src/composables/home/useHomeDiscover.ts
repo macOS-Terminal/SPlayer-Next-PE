@@ -1,5 +1,6 @@
 import type { CoverItem } from "@/types/artist";
 import { useUserStore } from "@/stores/user";
+import { useSettingsStore } from "@/stores/settings";
 import {
   fetchRecommendPlaylists,
   fetchRadarPlaylists,
@@ -14,6 +15,7 @@ const CACHE_TTL = 30 * 60 * 1000;
 interface DiscoverCache {
   at: number;
   loggedIn: boolean;
+  cookieFree: boolean;
   recommend: CoverItem[];
   radar: CoverItem[];
   artists: CoverItem[];
@@ -34,11 +36,12 @@ const safe = (label: string, task: Promise<CoverItem[]>): Promise<CoverItem[]> =
  * 首页推荐内容
  *
  * 聚合「推荐歌单 / 雷达 / 歌手 / 新碟」四个区块，统一拉取与缓存
- * 命中缓存（30 分钟内、登录态一致）直接复用，避免重新挂载首页时重复请求
+ * 命中缓存（30 分钟内、登录态与无 Cookie 模式一致）直接复用，避免重新挂载首页时重复请求
  */
 export const useHomeDiscover = () => {
   const { t } = useI18n();
   const user = useUserStore();
+  const settings = useSettingsStore();
 
   /** 推荐歌单 / 专属歌单 */
   const recommendPlaylists = shallowRef<CoverItem[]>([]);
@@ -49,13 +52,20 @@ export const useHomeDiscover = () => {
   /** 新碟上架 */
   const newAlbums = shallowRef<CoverItem[]>([]);
 
+  /** 是否强制走无 Cookie 推荐 */
+  const useCookieFree = computed(() => Boolean(settings.general.cookieFreeRecommend));
+
   /** 推荐歌单标题 */
   const recommendTitle = computed(() =>
-    user.isLoggedIn ? t("home.recommend.title") : t("home.recommend.titleGuest"),
+    user.isLoggedIn && !useCookieFree.value
+      ? t("home.recommend.title")
+      : t("home.recommend.titleGuest"),
   );
   /** 推荐歌单副标题 */
   const recommendSubtitle = computed(() =>
-    user.isLoggedIn ? t("home.recommend.subtitle") : t("home.recommend.subtitleGuest"),
+    user.isLoggedIn && !useCookieFree.value
+      ? t("home.recommend.subtitle")
+      : t("home.recommend.subtitleGuest"),
   );
 
   /** 用缓存填充各区块 */
@@ -69,7 +79,13 @@ export const useHomeDiscover = () => {
   /** 拉取首页推荐内容 */
   const load = async (): Promise<void> => {
     const loggedIn = user.isLoggedIn;
-    if (cache && cache.loggedIn === loggedIn && Date.now() - cache.at < CACHE_TTL) {
+    const cookieFree = useCookieFree.value;
+    if (
+      cache &&
+      cache.loggedIn === loggedIn &&
+      cache.cookieFree === cookieFree &&
+      Date.now() - cache.at < CACHE_TTL
+    ) {
       apply(cache);
       return;
     }
@@ -79,17 +95,22 @@ export const useHomeDiscover = () => {
       safe("artists", fetchArtists()),
       safe("new albums", fetchNewAlbums()),
     ]);
-    cache = { at: Date.now(), loggedIn, recommend, radar, artists: artistList, albums };
+    cache = {
+      at: Date.now(),
+      loggedIn,
+      cookieFree,
+      recommend,
+      radar,
+      artists: artistList,
+      albums,
+    };
     apply(cache);
   };
 
-  // 登录态变化
-  watch(
-    () => user.isLoggedIn,
-    () => {
-      void load();
-    },
-  );
+  // 登录态或无 Cookie 推荐开关变化时立即刷新推荐歌单
+  watch([() => user.isLoggedIn, useCookieFree], () => {
+    void load();
+  });
 
   return {
     recommendPlaylists,

@@ -4,6 +4,14 @@ import { useSettingsStore } from "@/stores/settings";
 import { useWindowControls } from "@/composables/useWindowControls";
 import { useFullPlayer } from "../context";
 
+withDefaults(
+  defineProps<{
+    /** 竖屏窄窗口紧凑尺寸，避免与居中把手重叠 */
+    compact?: boolean;
+  }>(),
+  { compact: false },
+);
+
 /** 可快速切换的播放器布局 */
 const LAYOUT_OPTIONS: { value: PlayerLayout; labelKey: string }[] = [
   { value: "classic", labelKey: "settings.playerLayout.classic" },
@@ -33,8 +41,11 @@ const selectLayout = (layout: PlayerLayout): void => {
 <template>
   <div
     data-player-layout="top-bar"
-    class="absolute top-0 inset-x-0 h-14 z-10 app-drag-region transition-opacity duration-400 flex items-center justify-between px-3"
-    :class="immersive && !layoutPopoverOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'"
+    class="absolute top-0 inset-x-0 z-20 app-drag-region transition-opacity duration-400 flex items-center justify-between"
+    :class="[
+      compact ? 'h-10 px-2' : 'h-14 px-3',
+      immersive && !layoutPopoverOpen ? 'opacity-0 pointer-events-none' : 'opacity-100',
+    ]"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -42,7 +53,7 @@ const selectLayout = (layout: PlayerLayout): void => {
       <!-- 左侧内容 -->
       <slot name="left" />
     </div>
-    <div class="app-no-drag flex items-center gap-3">
+    <div class="app-no-drag flex items-center" :class="compact ? 'gap-0.5' : 'gap-3'">
       <SPopover
         v-model:open="layoutPopoverOpen"
         trigger="click"
@@ -52,7 +63,13 @@ const selectLayout = (layout: PlayerLayout): void => {
         cover
       >
         <template #trigger>
-          <SButton type="cover" variant="ghost" circle :size="40">
+          <SButton
+            type="cover"
+            variant="ghost"
+            circle
+            :size="compact ? 28 : 40"
+            :icon-size="compact ? 14 : undefined"
+          >
             <template #icon><IconLucideLayoutTemplate /></template>
           </SButton>
         </template>
@@ -118,13 +135,20 @@ const selectLayout = (layout: PlayerLayout): void => {
           </div>
         </div>
       </SPopover>
-      <SButton type="cover" variant="ghost" circle :size="40" @click="toggleFullscreen">
+      <SButton
+        type="cover"
+        variant="ghost"
+        circle
+        :size="compact ? 28 : 40"
+        :icon-size="compact ? 14 : undefined"
+        @click="toggleFullscreen"
+      >
         <template #icon>
           <IconLucideMinimize v-if="isFullscreen" />
           <IconLucideMaximize v-else />
         </template>
       </SButton>
-      <WindowControls cover />
+      <WindowControls cover :compact="compact" />
     </div>
   </div>
 </template>

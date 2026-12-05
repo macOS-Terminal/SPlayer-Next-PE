@@ -1,7 +1,9 @@
 import type {
   PlayerSettings,
+  GeneralSettings,
   LyricSettings,
   AppearanceSettings,
+  ImmersiveCoverMode,
   SidebarNavGroup,
   SidebarPlaylistOrder,
   SpringPreset,
@@ -103,13 +105,25 @@ export const useSettingsStore = defineStore(
     /** 界面语言 */
     const locale = ref<LocaleCode>("zh-CN");
 
+    /** 常规 */
+    const general = reactive<GeneralSettings>({
+      cookieFreeRecommend: false,
+      excludeLocalAudioOnPlaylistExport: false,
+      excludeCloudAudioOnPlaylistExport: false,
+    });
+
     /** 外观 */
     const appearance = reactive<AppearanceSettings>({
+      uiStyle: "native",
+      liquidGlassOpacity: 0.5,
+      liquidGlassFollowThemeColor: true,
+      liquidGlassAccentColor: "multicolor",
       layoutMode: "default",
       songListStyle: "comfortable",
       routeTransition: "fade",
       seamlessTransition: false,
       reduceMotion: false,
+      marqueeScroll: true,
       sidebarCollapsed: false,
       sidebarPlaylistCover: false,
       sidebarNavGroups: DEFAULT_SIDEBAR_NAV_GROUPS.map((group) => ({
@@ -121,6 +135,7 @@ export const useSettingsStore = defineStore(
       sidebarNameWithDivider: false,
       sidebarPlaylistOrder: { myLocal: [], myOnline: [], subscribed: [] },
       showQualitySwitch: false,
+      hideSpatialScene: true,
       closeAction: "hide",
       rememberCloseChoice: false,
       fontFamily: "",
@@ -142,6 +157,11 @@ export const useSettingsStore = defineStore(
       playerBgFreezeOnPause: false,
       playerBgBeat: false,
       layout: "classic",
+      portraitImmersiveCover: "always",
+      landscapeImmersiveCover: "dynamic",
+      portraitHideSpectrum: true,
+      karaokeEnabled: false,
+      karaokeVocalGain: 0.12,
       coverLyricRatio: 0.45,
       autoCenterCover: true,
       showPlaybackSource: false,
@@ -157,6 +177,7 @@ export const useSettingsStore = defineStore(
       songLevel: "hq",
       allowTrialPlay: false,
       preferPluginSource: false,
+      autoUpgradeQuality: false,
       timeFormat: "current-total",
       showProgressTooltip: true,
       showProgressLyric: false,
@@ -177,6 +198,7 @@ export const useSettingsStore = defineStore(
       skipTrackKeywords: [...DEFAULT_SKIP_TRACK_KEYWORDS],
       hideVipTag: false,
       hideQualityTag: false,
+      hideExplicitTag: false,
       showSubtitle: true,
       noPinyin: false,
     });
@@ -195,6 +217,9 @@ export const useSettingsStore = defineStore(
       fontSize: 48,
       translationFontSizeFollowMain: true,
       translationFontSize: 24,
+      mergePortraitFontSize: true,
+      portraitFontSize: 32,
+      portraitTranslationFontSize: 18,
       fontWeight: 700,
       lyricBlendMode: "normal",
       fontFamily: "",
@@ -212,7 +237,7 @@ export const useSettingsStore = defineStore(
       enableWordHighlight: true,
       enableFloatAnimation: false,
       enableEmphasizeEffect: false,
-      enableBlur: false,
+      enableBlur: true,
       hidePassedLines: false,
       springPreset: "default",
       springMass: 0.9,
@@ -248,6 +273,7 @@ export const useSettingsStore = defineStore(
 
     // 在持久化插件恢复存档前捕获默认值，重置时保留现有响应式对象引用。
     const localDefaults = structuredClone({
+      general: toRaw(general),
       appearance: toRaw(appearance),
       player: toRaw(player),
       preset: toRaw(preset),
@@ -283,7 +309,11 @@ export const useSettingsStore = defineStore(
           !Array.isArray(cur)
         ) {
           deepAssign(cur as Record<string, unknown>, next as Record<string, unknown>);
-        } else if (cur !== next) {
+        } else if (
+          Array.isArray(next) && Array.isArray(cur)
+            ? JSON.stringify(cur) !== JSON.stringify(next)
+            : cur !== next
+        ) {
           target[key] = next;
         }
       }
@@ -381,6 +411,7 @@ export const useSettingsStore = defineStore(
       locale.value = "zh-CN";
       const defaults = structuredClone(localDefaults);
       for (const [target, source] of [
+        [general, defaults.general],
         [appearance, defaults.appearance],
         [player, defaults.player],
         [preset, defaults.preset],
@@ -399,6 +430,7 @@ export const useSettingsStore = defineStore(
 
     return {
       locale,
+      general,
       appearance,
       reducedMotion,
       player,
@@ -422,7 +454,10 @@ export const useSettingsStore = defineStore(
         serialize: JSON.stringify,
         deserialize: (value) => {
           const saved = JSON.parse(value) as {
-            player?: Partial<PlayerSettings> & { dynamicCover?: boolean };
+            player?: Partial<Omit<PlayerSettings, "portraitImmersiveCover">> & {
+              dynamicCover?: boolean;
+              portraitImmersiveCover?: ImmersiveCoverMode | boolean;
+            };
           };
           // 先于默认值合并迁移，避免默认 off 掩盖旧开关；显式的新来源设置优先。
           if (saved.player) {
@@ -430,17 +465,56 @@ export const useSettingsStore = defineStore(
               saved.player.motionCoverSource = "ncm";
             }
             delete saved.player.dynamicCover;
+            // 旧版布尔竖屏沉浸封面迁移为三档枚举
+            if (typeof saved.player.portraitImmersiveCover === "boolean") {
+              saved.player.portraitImmersiveCover = saved.player.portraitImmersiveCover
+                ? "always"
+                : "off";
+            }
           }
           return saved;
         },
       },
       afterHydrate: ({ store }) => {
-        const { player, preset, lyric, appearance } = store as unknown as {
+        const { player, preset, lyric, appearance, general } = store as unknown as {
           player: PlayerSettings;
           preset: PresetSettings;
           lyric: LyricSettings;
           appearance: AppearanceSettings;
+          general: GeneralSettings;
         };
+        if (typeof general.cookieFreeRecommend !== "boolean") {
+          general.cookieFreeRecommend = false;
+        }
+        if (
+          typeof appearance.liquidGlassOpacity !== "number" ||
+          !Number.isFinite(appearance.liquidGlassOpacity)
+        ) {
+          appearance.liquidGlassOpacity = 0.5;
+        } else {
+          appearance.liquidGlassOpacity = Math.min(1, Math.max(0, appearance.liquidGlassOpacity));
+        }
+        if (typeof appearance.liquidGlassFollowThemeColor !== "boolean") {
+          appearance.liquidGlassFollowThemeColor = true;
+        }
+        if (
+          typeof appearance.liquidGlassAccentColor !== "string" ||
+          !appearance.liquidGlassAccentColor.trim()
+        ) {
+          appearance.liquidGlassAccentColor = "multicolor";
+        }
+        if ((player.playerBgRenderer as string) === "fambl") {
+          player.playerBgType = "apple-music";
+          player.playerBgRenderer = "mesh";
+        }
+        const isImmersiveMode = (val: unknown): val is ImmersiveCoverMode =>
+          val === "always" || val === "dynamic" || val === "off";
+        if (!isImmersiveMode(player.portraitImmersiveCover)) {
+          player.portraitImmersiveCover = "always";
+        }
+        if (!isImmersiveMode(player.landscapeImmersiveCover)) {
+          player.landscapeImmersiveCover = "dynamic";
+        }
         if (player.transitionMode !== "crossfade" && player.transitionMode !== "automix") {
           player.transitionMode = "none";
         }
@@ -453,11 +527,32 @@ export const useSettingsStore = defineStore(
         if (typeof lyric.detectBackgroundLyrics !== "boolean") {
           lyric.detectBackgroundLyrics = true;
         }
+        if (typeof lyric.mergePortraitFontSize !== "boolean") {
+          lyric.mergePortraitFontSize = true;
+        }
+        if (
+          typeof lyric.portraitFontSize !== "number" ||
+          !Number.isFinite(lyric.portraitFontSize)
+        ) {
+          lyric.portraitFontSize = 32;
+        }
+        if (
+          typeof lyric.portraitTranslationFontSize !== "number" ||
+          !Number.isFinite(lyric.portraitTranslationFontSize)
+        ) {
+          lyric.portraitTranslationFontSize = 18;
+        }
         if (typeof preset?.noPinyin !== "boolean") {
           preset.noPinyin = false;
         }
         if (!Array.isArray(preset.skipTrackKeywords)) {
           preset.skipTrackKeywords = [...DEFAULT_SKIP_TRACK_KEYWORDS];
+        }
+        if (typeof appearance.hideSpatialScene !== "boolean") {
+          appearance.hideSpatialScene = true;
+        }
+        if (typeof appearance.marqueeScroll !== "boolean") {
+          appearance.marqueeScroll = true;
         }
         lyric.lyricSourceOrder = reconcileOrder(lyric.lyricSourceOrder, ALL_PLATFORMS);
         lyric.lyricFormatOrder = reconcileOrder(lyric.lyricFormatOrder, DEFAULT_LYRIC_FORMAT_ORDER);

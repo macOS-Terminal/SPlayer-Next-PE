@@ -2,7 +2,13 @@
 export const bootstrap = async (): Promise<void> => {
   const splash = document.getElementById("app-loading")!;
   const root = document.getElementById("app")!;
-  const logo = splash.querySelector<HTMLImageElement>(".splash-logo")!;
+  const logo = splash.querySelector<Element>(".splash-logo");
+  /** 仅当启动图标为图片元素时执行预解码，避免内联矢量触发运行时异常 */
+  const decodeLogo = async (): Promise<void> => {
+    if (logo instanceof HTMLImageElement) {
+      await logo.decode();
+    }
+  };
   /** 跟随页面可见性暂停启动动画 */
   const syncVisibility = (): void => {
     splash.classList.toggle("paused", document.hidden);
@@ -11,7 +17,7 @@ export const bootstrap = async (): Promise<void> => {
   syncVisibility();
 
   try {
-    await Promise.allSettled([document.fonts.load('36px "logo"'), logo.decode()]);
+    await Promise.allSettled([document.fonts.load('36px "logo"'), decodeLogo()]);
     await window.api.window.ready();
     splash.classList.add("started");
     // 只等待有限入场动画，循环圆点不参与就绪判定。

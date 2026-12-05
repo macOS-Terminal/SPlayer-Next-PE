@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useStatusStore } from "@/stores/status";
+import ExplicitTag from "@/components/list/ExplicitTag.vue";
 import { useMediaStore } from "@/stores/media";
 import { useFavorite } from "@/composables/useFavorite";
 import { useTimeFormat } from "@/composables/useTimeFormat";
@@ -7,13 +8,30 @@ import { useProgressLyric } from "@/composables/useProgressLyric";
 import * as player from "@/core/player";
 import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
-import { getQualityLabel, isLosslessQuality } from "@/utils/quality";
+import {
+  getPlayerQualityLabel,
+  isDolbyAtmosQuality,
+  isLosslessQuality,
+  shouldShowPlayerQualityBadge,
+} from "@/utils/quality";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useDownload } from "@/composables/useDownload";
 import { useTrackMenu } from "@/composables/useTrackMenu";
 import { useSettingsStore } from "@/stores/settings";
 import { usePlayerResources } from "@/components/player/usePlayerResources";
 import { canNavigateToResource, type ResourceNavigationTarget } from "@/utils/navigate";
+
+const props = withDefaults(
+  defineProps<{
+    /** 竖屏布局：采用 Apple Music iPhone 三键播控与紧致间距 */
+    portrait?: boolean;
+    /** 仅渲染曲目头部信息与收藏/菜单按钮（用于竖屏歌词顶部栏） */
+    headerOnly?: boolean;
+    /** 仅渲染进度与播放控制（用于竖屏歌词底栏） */
+    controlsOnly?: boolean;
+  }>(),
+  { portrait: false, headerOnly: false, controlsOnly: false },
+);
 
 const { t } = useI18n();
 const status = useStatusStore();
@@ -27,12 +45,26 @@ const { snapToNearestLyric } = useProgressLyric();
 
 /** 加载中的歌曲使用队列当前项兜底 */
 const displayTrack = computed(() => media.track ?? status.currentTrack);
-const hasTrack = computed(() => !!displayTrack.value);
+const hasTrack = computed(() => Boolean(displayTrack.value));
+
+/** 曲名与歌手跑马灯的统一启动时间戳，切歌后等字体与布局稳定再同时开始 */
+const marqueeStartAt = ref(0);
+const APPLE_MARQUEE_PAUSE_MS = 5500;
+
+watch(
+  () => displayTrack.value?.id,
+  async () => {
+    marqueeStartAt.value = 0;
+    await nextTick();
+    await document.fonts?.ready.catch(() => {});
+    marqueeStartAt.value = Date.now();
+  },
+  { immediate: true },
+);
 
 const artists = computed(() => getValidArtists(displayTrack.value?.artists));
 
-const { artistTarget, albumTarget, isArtistLinkable, isAlbumLinkable, goToResource } =
-  usePlayerResources(displayTrack, true);
+const { artistTarget, isArtistLinkable, goToResource } = usePlayerResources(displayTrack, true);
 
 const playbackSourceTarget = computed<ResourceNavigationTarget | null>(() => {
   const context = media.playbackContext;
@@ -50,6 +82,10 @@ const playbackSourceTarget = computed<ResourceNavigationTarget | null>(() => {
 });
 
 const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
+/** 当前是否为杜比全景声（以实际音源为准） */
+const isDolby = computed(() => isDolbyAtmosQuality(quality.value));
+/** 仅展示杜比全景声、无损与高解析度无损 */
+const showQualityBadge = computed(() => shouldShowPlayerQualityBadge(quality.value));
 
 const volumePosition = computed(() => volumeGainToPosition(status.volume));
 
@@ -65,7 +101,11 @@ const {
 } = usePlaylistPicker();
 
 const { enqueue: enqueueDownload } = useDownload();
-const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(media, "track"), {
+const {
+  items: menuItems,
+  quickActions: menuQuickActions,
+  handleSelect: onMenuSelect,
+} = useTrackMenu(toRef(media, "track"), {
   hidePlayActions: true,
   onAddToPlaylist: (track) => openPicker([track]),
   onDownload: (track, quality) => void enqueueDownload(track, { quality }),
@@ -73,20 +113,69 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
 </script>
 
 <template>
-  <div class="w-full flex flex-col gap-[1.6vh] text-[max(2vh,14px)]">
+  <div
+    class="w-full flex flex-col"
+    :class="
+      props.headerOnly
+        ? 'gap-0 text-[15px]'
+        : props.portrait
+          ? props.controlsOnly
+            ? 'gap-[clamp(12px,1.8vh,20px)] text-[clamp(16px,4.2vw,20px)]'
+            : 'flex-1 flex flex-col justify-evenly gap-[clamp(10px,1.4vh,18px)] text-[clamp(17px,4.4vw,22px)]'
+          : 'gap-[1.6vh] text-[max(2vh,14px)]'
+    "
+  >
     <!-- 标题与歌手 -->
-    <div class="flex items-center gap-3 leading-[1.25em]">
+    <div
+      v-if="!props.controlsOnly"
+      class="flex items-center leading-[1.38]"
+      :class="props.headerOnly ? 'gap-3.5 min-w-0' : 'gap-3'"
+    >
+      <slot name="leading" />
       <div class="flex-1 min-w-0">
-        <SMarquee fit class="max-w-full font-medium tracking-[0.4px] text-cover/90">
+        <SMarquee
+          fit
+          :start-at="marqueeStartAt"
+          :pause="APPLE_MARQUEE_PAUSE_MS"
+          curve="apple"
+          class="max-w-full py-0.5 font-semibold tracking-[0.2px] leading-[1.32] text-cover/95"
+          :class="
+            props.headerOnly
+              ? 'text-[clamp(18px,4.8vw,24px)]'
+              : props.portrait
+                ? 'text-[clamp(21px,5.4vw,28px)]'
+                : ''
+          "
+        >
           {{ displayTrack?.title }}
+          <ExplicitTag
+            :explicit="
+              Boolean(displayTrack?.explicit || displayTrack?.contentRating === 'explicit')
+            "
+            tinted
+            class="ml-1 text-[0.85em]"
+          />
         </SMarquee>
-        <div class="truncate tracking-[0.4px] text-cover/45">
+        <SMarquee
+          fit
+          :start-at="marqueeStartAt"
+          :pause="APPLE_MARQUEE_PAUSE_MS"
+          curve="apple"
+          class="w-full min-w-0 leading-[1.35] tracking-[0.2px]"
+          :class="
+            props.headerOnly
+              ? 'text-[clamp(15px,4vw,20px)] text-cover/60'
+              : props.portrait
+                ? 'text-[clamp(17px,4.4vw,23px)] text-cover/60'
+                : 'text-cover/55'
+          "
+        >
           <template v-if="artists.length">
             <template v-for="(artist, index) in artists" :key="artist.id ?? index">
               <span
                 :class="
                   isArtistLinkable(artist)
-                    ? 'cursor-pointer transition-colors hover:text-cover/80'
+                    ? 'cursor-pointer transition-colors hover:text-cover/85'
                     : ''
                 "
                 @click="goToResource(artistTarget(artist))"
@@ -97,67 +186,65 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
             </template>
           </template>
           <template v-else>{{ t("playlist.unknownArtist") }}</template>
-        </div>
+        </SMarquee>
       </div>
       <SButton
         v-if="displayTrack?.source !== 'plugin'"
         type="cover"
-        variant="secondary"
-        circle
-        :size="32"
+        variant="text"
+        size="auto"
+        class="p-1.5 rounded-full text-cover/90 hover:bg-white/10 transition-transform duration-150 active:scale-90"
         :disabled="!hasTrack || !fav.isSupported(displayTrack)"
         @click="fav.toggle(displayTrack)"
       >
-        <template #icon>
-          <SIconSwap :active="fav.isLiked(displayTrack)">
-            <template #on><IconSpAmStarFilled /></template>
-            <template #off><IconSpAmStar /></template>
-          </SIconSwap>
-        </template>
+        <SIconSwap
+          :active="fav.isLiked(displayTrack)"
+          :class="props.portrait ? 'size-[clamp(23px,5.8vw,30px)]' : 'size-[22px]'"
+        >
+          <template #on><IconSpAmStarFilled class="text-cover" /></template>
+          <template #off><IconSpAmStar /></template>
+        </SIconSwap>
       </SButton>
       <SDropdownMenu
         v-if="media.track"
         :items="menuItems"
+        :quick-actions="menuQuickActions"
         cover
-        side="top"
+        :side="props.headerOnly ? 'bottom' : 'top'"
         align="end"
         @select="onMenuSelect"
       >
         <template #trigger>
-          <SButton type="cover" variant="secondary" circle :size="32">
-            <template #icon><IconLucideEllipsis /></template>
+          <SButton
+            type="cover"
+            variant="text"
+            size="auto"
+            class="p-1.5 rounded-full text-cover/90 hover:bg-white/10 transition-transform duration-150 active:scale-90"
+          >
+            <IconLucideEllipsis
+              :class="props.portrait ? 'size-[clamp(23px,5.8vw,30px)]' : 'size-[22px]'"
+            />
           </SButton>
         </template>
       </SDropdownMenu>
     </div>
+
     <div
-      v-if="displayTrack"
-      class="flex flex-wrap items-center gap-1.5 text-[0.65em] text-cover/60"
+      v-if="
+        !props.headerOnly &&
+        !props.controlsOnly &&
+        displayTrack &&
+        (displayTrack.contentRating === 'clean' ||
+          (settings.player.showPlaybackSource && playbackSourceTarget))
+      "
+      class="flex flex-wrap items-center gap-1.5 text-[0.72em] text-cover/60"
     >
-      <span class="px-1.5 py-0.5 rounded border border-solid border-cover/30">
-        {{ displayTrack.cloud ? "CLOUD" : displayTrack.source.toUpperCase() }}
-      </span>
       <span
-        v-if="displayTrack.contentRating === 'explicit' || displayTrack.explicit"
-        class="px-1.5 py-0.5 rounded border border-solid border-cover/30"
-        title="Explicit"
-      >
-        EXPLICIT
-      </span>
-      <span
-        v-else-if="displayTrack.contentRating === 'clean'"
+        v-if="displayTrack.contentRating === 'clean'"
         class="px-1.5 py-0.5 rounded border border-solid border-cover/30"
         title="Clean"
       >
         CLEAN
-      </span>
-      <span
-        v-if="displayTrack.album?.name"
-        class="truncate max-w-full"
-        :class="isAlbumLinkable ? 'cursor-pointer hover:text-cover' : ''"
-        @click="goToResource(albumTarget)"
-      >
-        {{ displayTrack.album.name }}
       </span>
       <span
         v-if="settings.player.showPlaybackSource && playbackSourceTarget"
@@ -170,40 +257,62 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         {{ playbackSourceTarget.name }}
       </span>
     </div>
+
     <!-- 进度与音质 -->
-    <div>
+    <div v-if="!props.headerOnly">
       <SSlider
         :model-value="position"
         :glow="status.transitioning"
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="8"
-        :hover-track-height="20"
+        :track-height="props.portrait ? 8 : 8"
+        :hover-track-height="props.portrait ? 16 : 20"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
       <div
-        class="mt-1.5 h-[1.5em] grid grid-cols-[1fr_auto_1fr] items-center text-[max(1.5vh,13px)] font-medium tabular-nums"
+        class="min-h-[1.8em] grid grid-cols-[1fr_auto_1fr] items-center font-medium tabular-nums"
+        :class="
+          props.portrait ? 'mt-2 text-[clamp(12px,3.2vw,16px)]' : 'mt-1.5 text-[max(1.5vh,13px)]'
+        "
       >
-        <span class="text-cover/50 cursor-pointer select-none" @click="toggleTimeFormat">
+        <span class="text-cover/55 cursor-pointer select-none" @click="toggleTimeFormat">
           {{ timeDisplay[0] }}
         </span>
         <span
-          v-if="quality || status.transitioning"
-          class="inline-grid place-items-center overflow-hidden px-1.5 py-0.5 rounded-[4px] text-[max(1.5vh,13px)] leading-none text-cover/80 transition-colors duration-200"
-          :class="status.transitioning ? 'cursor-default' : 'cursor-pointer bg-cover/15'"
+          v-if="(showQualityBadge && !props.controlsOnly) || status.transitioning"
+          class="inline-grid place-items-center leading-none text-cover/85 transition-colors duration-200 font-medium tracking-[0.01em]"
+          :class="[
+            props.portrait ? 'text-[clamp(12px,3vw,15px)]' : 'text-[max(1.35vh,12px)]',
+            status.transitioning
+              ? 'overflow-hidden cursor-default px-2 py-1 rounded-[5px]'
+              : isDolby
+                ? 'cursor-pointer py-0.5'
+                : 'overflow-hidden cursor-pointer px-2 py-[3px] rounded-[5px] bg-cover/14',
+          ]"
           @click="!status.transitioning && (status.audioInfoOpen = true)"
         >
           <span
-            class="[grid-area:1/1] flex items-center gap-1 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
+            class="[grid-area:1/1] inline-flex items-center gap-[0.35em] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
             :class="status.transitioning ? 'opacity-0 -translate-y-1' : 'opacity-100 translate-y-0'"
             :aria-hidden="status.transitioning"
           >
-            <template v-if="quality">
-              <IconSpLossless v-if="isLosslessQuality(quality)" class="text-[1.2em]" />
-              {{ getQualityLabel(quality) }}
+            <template v-if="showQualityBadge">
+              <template v-if="isDolby">
+                <IconSpDolbyAtmos
+                  class="h-[1.15em] w-[7.88em] shrink-0 opacity-95"
+                  aria-label="Dolby Atmos"
+                />
+              </template>
+              <template v-else>
+                <IconSpLossless
+                  v-if="isLosslessQuality(quality)"
+                  class="shrink-0 h-[0.92em] w-[1.66em]"
+                />
+                <span class="leading-none">{{ getPlayerQualityLabel(quality) }}</span>
+              </template>
             </template>
           </span>
           <Transition
@@ -226,19 +335,61 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
           </Transition>
         </span>
         <span v-else />
-        <span class="text-right text-cover/50 cursor-pointer select-none" @click="toggleTimeFormat">
+        <span class="text-right text-cover/55 cursor-pointer select-none" @click="toggleTimeFormat">
           {{ timeDisplay[1] }}
         </span>
       </div>
     </div>
-    <!-- 播放控制 -->
-    <div class="flex items-center justify-between text-cover">
+
+    <!-- 竖屏播放控制（iPhone Apple Music：纯三键） -->
+    <div
+      v-if="!props.headerOnly && props.portrait"
+      class="flex items-center justify-center gap-[clamp(36px,12vw,68px)] text-cover py-[clamp(4px,0.8vh,10px)]"
+    >
+      <SButton
+        type="cover"
+        variant="text"
+        size="auto"
+        class="p-2 transition-transform duration-150 active:scale-90"
+        :disabled="!hasTrack || fmMode"
+        @click="player.prevTrack()"
+      >
+        <IconSpAmRewind class="size-[clamp(44px,11.5vw,58px)]" />
+      </SButton>
+      <SButton
+        type="cover"
+        variant="text"
+        size="auto"
+        class="p-2 transition-transform duration-150 active:scale-90"
+        :disabled="!hasTrack && !isLoading"
+        @click="player.togglePlay()"
+      >
+        <SLoading v-if="isLoading" class="size-[clamp(44px,11.5vw,58px)]" />
+        <SIconSwap v-else :active="isPlaying" class="size-[clamp(44px,11.5vw,58px)]">
+          <template #on><IconSpAmPause /></template>
+          <template #off><IconSpAmPlay /></template>
+        </SIconSwap>
+      </SButton>
+      <SButton
+        type="cover"
+        variant="text"
+        size="auto"
+        class="p-2 transition-transform duration-150 active:scale-90"
+        :disabled="!hasTrack"
+        @click="player.nextTrack()"
+      >
+        <IconSpAmForward class="size-[clamp(44px,11.5vw,58px)]" />
+      </SButton>
+    </div>
+
+    <!-- 横屏播放控制（iPadOS / 桌面） -->
+    <div v-else-if="!props.headerOnly" class="flex items-center justify-between text-cover">
       <SButton
         type="cover"
         variant="ghost"
         circle
         size="auto"
-        class="w-[18%] aspect-square"
+        class="w-[18%] aspect-square transition-transform duration-150 active:scale-90"
         @click="
           fmMode
             ? player.dislikeFmTrack()
@@ -257,47 +408,44 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
       </SButton>
       <SButton
         type="cover"
-        variant="ghost"
-        circle
+        variant="text"
         size="auto"
-        class="w-[18%] aspect-square"
+        class="w-[18%] aspect-square justify-center transition-transform duration-150 active:scale-90"
         :disabled="!hasTrack || fmMode"
         @click="player.prevTrack()"
       >
-        <IconSpAmRewind class="size-[clamp(40px,6.4vh,80px)]" />
+        <IconSpAmRewind class="size-[clamp(36px,5.8vh,74px)]" />
       </SButton>
       <SButton
         type="cover"
-        variant="ghost"
-        circle
+        variant="text"
         size="auto"
-        class="w-[18%] aspect-square"
+        class="w-[18%] aspect-square justify-center transition-transform duration-150 active:scale-90"
         :disabled="!hasTrack && !isLoading"
         @click="player.togglePlay()"
       >
-        <SLoading v-if="isLoading" class="size-[clamp(28px,4.4vh,56px)]" />
-        <SIconSwap v-else :active="isPlaying" class="size-[clamp(28px,4.4vh,56px)]">
+        <SLoading v-if="isLoading" class="size-[clamp(28px,4.4vh,54px)]" />
+        <SIconSwap v-else :active="isPlaying" class="size-[clamp(28px,4.4vh,54px)]">
           <template #on><IconSpAmPause /></template>
           <template #off><IconSpAmPlay /></template>
         </SIconSwap>
       </SButton>
       <SButton
         type="cover"
-        variant="ghost"
-        circle
+        variant="text"
         size="auto"
-        class="w-[18%] aspect-square"
+        class="w-[18%] aspect-square justify-center transition-transform duration-150 active:scale-90"
         :disabled="!hasTrack"
         @click="player.nextTrack()"
       >
-        <IconSpAmForward class="size-[clamp(40px,6.4vh,80px)]" />
+        <IconSpAmForward class="size-[clamp(36px,5.8vh,74px)]" />
       </SButton>
       <SButton
         type="cover"
         variant="ghost"
         circle
         size="auto"
-        class="w-[18%] aspect-square"
+        class="w-[18%] aspect-square transition-transform duration-150 active:scale-90"
         :disabled="fmMode"
         @click="player.cycleRepeatMode()"
       >
@@ -306,22 +454,39 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         <IconSpAmRepeatActive v-else class="size-[clamp(26px,4vh,48px)]" />
       </SButton>
     </div>
+
     <!-- 音量 -->
-    <div class="flex items-center gap-1 text-cover/50">
-      <IconSpAmSpeaker class="shrink-0 w-8 h-10" />
+    <div
+      v-if="!props.headerOnly"
+      class="flex items-center text-cover/55"
+      :class="props.portrait ? 'gap-3' : 'gap-2'"
+    >
+      <IconSpAmSpeaker
+        :class="
+          props.portrait
+            ? 'shrink-0 w-[clamp(18px,4.6vw,24px)] h-[clamp(20px,5.2vw,26px)]'
+            : 'shrink-0 w-6 h-7'
+        "
+      />
       <SSlider
         :model-value="volumePosition"
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="8"
-        :hover-track-height="20"
+        :track-height="props.portrait ? 8 : 8"
+        :hover-track-height="props.portrait ? 16 : 20"
         hide-thumb
         cover
         class="flex-1"
         @change="player.setVolume(volumePositionToGain($event))"
       />
-      <IconSpAmSpeakerMax class="shrink-0 w-[43px] h-10" />
+      <IconSpAmSpeakerMax
+        :class="
+          props.portrait
+            ? 'shrink-0 w-[clamp(24px,6.2vw,32px)] h-[clamp(20px,5.2vw,26px)]'
+            : 'shrink-0 w-8 h-7'
+        "
+      />
     </div>
   </div>
   <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />

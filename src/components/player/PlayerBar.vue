@@ -8,6 +8,8 @@ import { useTrackMenu } from "@/composables/useTrackMenu";
 import { useDownload } from "@/composables/useDownload";
 import { useProgressLyric } from "@/composables/useProgressLyric";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
+import { usePortraitMode } from "@/composables/usePortraitMode";
+import { setPlayerExpanded } from "@/services/playerTransition";
 import * as player from "@/core/player";
 
 const status = useStatusStore();
@@ -18,6 +20,12 @@ const { position, duration } = storeToRefs(status);
 const { formatTooltip, snapToNearestLyric } = useProgressLyric();
 
 const { isCompact } = useResponsiveLayout();
+const { isPortrait } = usePortraitMode();
+/** 竖屏迷你胶囊进度百分比 */
+const portraitProgressPercent = computed(() => {
+  if (!duration.value || duration.value <= 0) return "0%";
+  return `${Math.min(100, Math.max(0, (position.value / duration.value) * 100))}%`;
+});
 /** 浮动模式或窄窗口统一使用紧凑布局 */
 const useCompactLayout = computed(
   () => settings.appearance.layoutMode === "floating" || isCompact.value,
@@ -40,7 +48,11 @@ const {
 
 /** 歌曲菜单 */
 const { enqueue: enqueueDownload } = useDownload();
-const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(media, "track"), {
+const {
+  items: menuItems,
+  quickActions: menuQuickActions,
+  handleSelect: onMenuSelect,
+} = useTrackMenu(toRef(media, "track"), {
   hidePlayActions: true,
   onAddToPlaylist: (track) => openPicker([track]),
   onDownload: (track, quality) => void enqueueDownload(track, { quality }),
@@ -48,8 +60,48 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
 </script>
 
 <template>
+  <!-- 竖屏模式：Apple Music 风格悬浮迷你播放器胶囊 -->
+  <div
+    v-if="isPortrait && media.track"
+    class="relative flex items-center gap-3 px-3 overflow-hidden cursor-pointer select-none active:scale-[0.99] transition-transform duration-150"
+    :class="settings.appearance.uiStyle === 'liquidGlass' ? 'h-[54px] px-2.5' : 'h-14'"
+    @click="setPlayerExpanded(true)"
+  >
+    <div class="size-10 overflow-hidden shrink-0 shadow-sm bg-on-surface/8 rounded-[10px]">
+      <SImg :src="media.track.cover" :alt="media.track.title" class="size-full object-cover" />
+    </div>
+    <div class="flex-1 min-w-0">
+      <div class="text-sm font-semibold text-on-surface truncate leading-tight">
+        {{ media.track.title }}
+      </div>
+      <div class="text-xs text-on-surface-variant/70 truncate mt-0.5 leading-tight">
+        {{ media.track.artists?.map((a) => a.name).join(" / ") || "" }}
+      </div>
+    </div>
+    <div class="flex items-center gap-1 shrink-0" @click.stop>
+      <SButton variant="text" circle :size="38" :icon-size="22" @click="player.togglePlay()">
+        <template #icon>
+          <IconMaterialSymbolsPauseRounded v-if="status.isPlaying" />
+          <IconMaterialSymbolsPlayArrowRounded v-else />
+        </template>
+      </SButton>
+      <SButton variant="text" circle :size="38" :icon-size="22" @click="player.nextTrack()">
+        <template #icon><IconMaterialSymbolsSkipNextRounded /></template>
+      </SButton>
+    </div>
+    <div
+      class="pointer-events-none absolute bottom-0 h-[2px] rounded-full bg-on-surface/10 overflow-hidden"
+      :class="settings.appearance.uiStyle === 'liquidGlass' ? 'inset-x-6' : 'inset-x-3'"
+    >
+      <div
+        class="h-full transition-[width] duration-200"
+        :class="settings.appearance.uiStyle === 'liquidGlass' ? 'bg-on-surface/75' : 'bg-primary'"
+        :style="{ width: portraitProgressPercent }"
+      />
+    </div>
+  </div>
   <!-- 浮动模式与窄窗口紧凑布局 -->
-  <div v-if="useCompactLayout" class="relative flex items-center h-full px-4 gap-4 min-w-0">
+  <div v-else-if="useCompactLayout" class="relative flex items-center h-full px-4 gap-4 min-w-0">
     <PlayerControls compact />
     <div class="flex flex-col flex-1 min-w-0 gap-1 pt-2 pb-1">
       <div class="flex items-center gap-2 min-w-0">
@@ -77,6 +129,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
               <SDropdownMenu
                 v-if="media.track"
                 :items="menuItems"
+                :quick-actions="menuQuickActions"
                 side="top"
                 align="start"
                 @select="onMenuSelect"
@@ -107,8 +160,10 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="3"
+        :track-height="settings.appearance.uiStyle === 'liquidGlass' ? 4 : 3"
+        :hover-track-height="settings.appearance.uiStyle === 'liquidGlass' ? 7 : undefined"
         :thumb-size="10"
+        :hide-thumb="settings.appearance.uiStyle === 'liquidGlass'"
         :always-show-thumb="false"
         :show-popover="showTooltip"
         @drag-end="onSeekDragEnd"
@@ -129,8 +184,10 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="3"
+        :track-height="settings.appearance.uiStyle === 'liquidGlass' ? 4 : 3"
+        :hover-track-height="settings.appearance.uiStyle === 'liquidGlass' ? 7 : undefined"
         :thumb-size="12"
+        :hide-thumb="settings.appearance.uiStyle === 'liquidGlass'"
         :always-show-thumb="false"
         :show-popover="showTooltip"
         @drag-end="onSeekDragEnd"
@@ -163,6 +220,7 @@ const { items: menuItems, handleSelect: onMenuSelect } = useTrackMenu(toRef(medi
             <SDropdownMenu
               v-if="media.track"
               :items="menuItems"
+              :quick-actions="menuQuickActions"
               side="top"
               align="start"
               @select="onMenuSelect"

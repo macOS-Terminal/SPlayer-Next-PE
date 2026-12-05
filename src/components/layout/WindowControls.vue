@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useWindowControls } from "@/composables/useWindowControls";
+import { isAndroidEnvironment } from "@/platform/android/detect";
 import IconMinus from "~icons/lucide/minus";
 import IconSquare from "~icons/lucide/square";
 import IconCopy from "~icons/lucide/copy";
@@ -10,9 +11,12 @@ const props = defineProps<{
   cover?: boolean;
   /** 直接退出 */
   directQuit?: boolean;
+  /** 竖屏窄窗口紧凑模式 */
+  compact?: boolean;
 }>();
 
 const { isMaximized, isBorderless, minimize, toggleMaximize, close, quit } = useWindowControls();
+const isAndroid = isAndroidEnvironment();
 
 const onClose = (): void => {
   props.directQuit ? quit() : close();
@@ -20,14 +24,18 @@ const onClose = (): void => {
 </script>
 
 <template>
-  <div v-if="isBorderless" class="flex items-center gap-3 shrink-0">
+  <div
+    v-if="isBorderless && !isAndroid"
+    class="flex items-center shrink-0"
+    :class="compact ? 'gap-0.5' : 'gap-3'"
+  >
     <SButton
       class="window-control-button app-no-drag"
       :type="cover ? 'cover' : undefined"
       :variant="cover ? 'ghost' : 'tertiary'"
       circle
-      :size="40"
-      :icon-size="16"
+      :size="compact ? 28 : 40"
+      :icon-size="compact ? 14 : 16"
       @click="minimize"
     >
       <template #icon><IconMinus /></template>
@@ -37,8 +45,8 @@ const onClose = (): void => {
       :type="cover ? 'cover' : undefined"
       :variant="cover ? 'ghost' : 'tertiary'"
       circle
-      :size="40"
-      :icon-size="16"
+      :size="compact ? 28 : 40"
+      :icon-size="compact ? 14 : 16"
       @click="toggleMaximize"
     >
       <template #icon>
@@ -50,7 +58,8 @@ const onClose = (): void => {
       :type="cover ? 'cover' : undefined"
       :variant="cover ? 'ghost' : 'tertiary'"
       circle
-      :size="40"
+      :size="compact ? 28 : 40"
+      :icon-size="compact ? 14 : 16"
       @click="onClose"
     >
       <template #icon><IconX /></template>

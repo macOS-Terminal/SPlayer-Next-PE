@@ -11,3 +11,6 @@ native/*/index.d.ts
 
 vendor/applemusic-like-lyrics/
 vendor/lyric-kit/
+src/vendor/liquid-glass-ui/liquid-glass-ui.js
+src/vendor/liquid-glass-ui/liquid-glass-ui.css
+src/vendor/liquid-glass-ui/liquid-glass-ui.d.ts

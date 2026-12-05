@@ -1,12 +1,11 @@
-use super::input::AudioInput;
+use super::input::{AudioInput, ObservedInput};
 use super::*;
-use ffmpeg_audio::AudioReaderOptions;
 
 impl DecoderData {
     /// 定位并清空重采样历史，JOC 模式先预滚再裁去目标前输出
     /// @param position_secs - 目标秒数
-    /// @returns 是否成功复用当前解码器
-    pub fn seek(&mut self, position_secs: f64) -> bool {
+    /// @returns 定位成功返回 Ok，输入故障交由调用方按原因处理
+    pub fn seek(&mut self, position_secs: f64) -> Result<()> {
         if let Some(handle) = &self.cancel_handle {
             handle.reset();
         }
@@ -14,20 +13,15 @@ impl DecoderData {
             .joc
             .as_ref()
             .is_some_and(|joc| joc.settings.lock().mode != "off");
-        let target = Duration::from_secs_f64(if preroll {
+        let target_secs = if preroll {
             (position_secs - 64.0 * 1536.0 / 48_000.0).max(0.0)
         } else {
             position_secs
-        });
-        let mode = if preroll {
-            SeekMode::Coarse
-        } else {
-            SeekMode::Accurate
         };
-        if self.reader.seek(target, mode).is_err()
-            && self.reader.seek(target, SeekMode::Coarse).is_err()
-        {
-            return false;
+        if preroll {
+            seek_reader_coarse(&mut self.reader, &self.input_failure, target_secs)?;
+        } else {
+            seek_reader(&mut self.reader, &self.input_failure, target_secs)?;
         }
         let _ = self.player_resampler.flush();
         let _ = self.fft_resampler.flush();
@@ -35,7 +29,7 @@ impl DecoderData {
             joc.reset();
         }
         self.discard_until = preroll.then(|| Duration::from_secs_f64(position_secs));
-        true
+        Ok(())
     }
 
     /// 获取网络中断句柄，恢复解码时绑定到新的共享状态
@@ -62,8 +56,8 @@ impl DecoderData {
 
 use std::io::{Read, Seek, SeekFrom};
 
-/// 网络音频代理策略，由主进程按应用代理设置同步，不读取系统代理
-pub(crate) static HTTP_PROXY: RwLock<HttpProxy> = RwLock::new(HttpProxy::Direct);
+/// 网络音频代理策略，由主进程按应用与系统代理设置同步，默认跟随系统/环境变量代理
+pub(crate) static HTTP_PROXY: RwLock<HttpProxy> = RwLock::new(HttpProxy::System);
 
 /// 对网络流进行延迟 Seek 包装，消除 AVSEEK_SIZE 探测触发的断网与重连。
 ///
@@ -172,41 +166,90 @@ pub(crate) fn extract_stream_duration(url: &str) -> Option<f64> {
     None
 }
 
-/// 仅本地 AM 代理输出按需解密的 fMP4，普通远端文件不改变索引行为。
-fn is_am_stream(source: &str) -> bool {
-    let Some(address) = source.strip_prefix("http://127.0.0.1:") else {
-        return false;
-    };
-    let Some((_, path)) = address.split_once('/') else {
-        return false;
-    };
-    path.split('?').next() == Some("am-stream")
+/// 格式无法精确定位时尝试粗略定位，输入故障交由调用方按原因处理
+pub(super) fn seek_reader(
+    reader: &mut AudioReader,
+    failure: &Mutex<Option<AudioErrorKind>>,
+    position: f64,
+) -> Result<()> {
+    let target = Duration::try_from_secs_f64(position)?;
+    failure.lock().take();
+    let first = reader.seek(target, SeekMode::Accurate);
+    if first.is_ok() {
+        return Ok(());
+    }
+    if let Some(kind) = failure.lock().take() {
+        return first.map_err(Into::into).with_audio_kind(kind);
+    }
+    let second = reader.seek(target, SeekMode::Coarse);
+    let kind = failure
+        .lock()
+        .take()
+        .unwrap_or(AudioErrorKind::DecodeFailed);
+    second.map_err(Into::into).with_audio_kind(kind)
+}
+
+/// JOC 预滚定位直接使用粗略定位并透传输入故障类型
+fn seek_reader_coarse(
+    reader: &mut AudioReader,
+    failure: &Mutex<Option<AudioErrorKind>>,
+    position: f64,
+) -> Result<()> {
+    let target = Duration::try_from_secs_f64(position)?;
+    failure.lock().take();
+    let result = reader.seek(target, SeekMode::Coarse);
+    if result.is_ok() {
+        return Ok(());
+    }
+    let kind = failure
+        .lock()
+        .take()
+        .unwrap_or(AudioErrorKind::DecodeFailed);
+    result.map_err(Into::into).with_audio_kind(kind)
 }
 
 /// 根据 source 协议打开音频：http(s) 走延迟 Range 源，其他走本地 File
 pub(super) fn open_source(
     source: &str,
     cancel_handle: HttpCancelHandle,
-) -> Result<(AudioReader, Option<HttpCancelHandle>)> {
-    let (reader, cancel) = if source.starts_with("http://") || source.starts_with("https://") {
+) -> Result<(
+    AudioReader,
+    Option<HttpCancelHandle>,
+    Arc<Mutex<Option<AudioErrorKind>>>,
+)> {
+    let failure = Arc::new(Mutex::new(None));
+    let remote = source.starts_with("http://") || source.starts_with("https://");
+    let (reader, cancel) = if remote {
         let proxy = HTTP_PROXY.read().clone();
         let http = HttpAudioSource::new_with_proxy(source, &cancel_handle, &proxy)?;
         let total_size = extract_stream_size(source);
         let lazy_http = LazySeekHttpSource::new(http, total_size);
-        let options = AudioReaderOptions {
-            ignore_index: is_am_stream(source),
+        let input = ObservedInput {
+            inner: lazy_http,
+            failure: Arc::clone(&failure),
+            remote,
         };
-        let reader = AudioReader::with_options(AudioInput::new(lazy_http)?, options)
-            .with_context(|| format!("打开网络音频失败: {source}"))?;
+        let reader = AudioReader::new(AudioInput::new(input)?);
         (reader, Some(cancel_handle))
     } else {
         let file = File::open(source).with_context(|| format!("打开本地文件失败: {source}"))?;
-        let reader = AudioReader::new(AudioInput::new(file)?)
-            .with_context(|| format!("打开本地音频失败: {source}"))?;
+        let input = ObservedInput {
+            inner: file,
+            failure: Arc::clone(&failure),
+            remote,
+        };
+        let reader = AudioReader::new(AudioInput::new(input)?);
         (reader, None)
     };
 
-    Ok((reader, cancel))
+    let reader = reader.context("打开音频失败").or_else(|error| {
+        let kind = failure
+            .lock()
+            .take()
+            .unwrap_or(AudioErrorKind::DecodeFailed);
+        Err(error).with_audio_kind(kind)
+    })?;
+    Ok((reader, cancel, failure))
 }
 
 fn build_player_resampler(
@@ -249,6 +292,11 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
     let has_replay_gain = (shared.normalization_gain() - 1.0).abs() > f32::EPSILON;
     let mut loudness = LoudnessAnalyzer::new(shared.sample_rate(), shared.channels());
     loudness.set_has_replay_gain(has_replay_gain);
+    if data.joc.is_some() {
+        // Dolby Atmos (E-AC-3 JOC) 默认节目基准响度偏低（约 -24~-31 LKFS），启用 Atmos 增益与软限幅
+        loudness.set_atmos_mode(true);
+        loudness.set_initial_gain(2.2);
+    }
 
     // 用于日志诊断：记录是否曾成功解码过帧
     let mut had_success = false;
@@ -261,7 +309,17 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
             return;
         }
 
-        match data.reader.receive_frame() {
+        let frame_result = data.reader.receive_frame();
+        if !matches!(frame_result, Ok(Some(_))) {
+            if shared.is_stopping() {
+                return;
+            }
+            if let Some(kind) = data.input_failure.lock().take() {
+                shared.mark_decode_failure(kind);
+                return;
+            }
+        }
+        match frame_result {
             Ok(Some(mut frame)) => {
                 let packets = frame.take_packets();
                 let (full, offset) = frame.full_frame();
@@ -339,15 +397,23 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
                 let mut normalization_gain = 1.0;
 
                 if shared.is_normalization_enabled() && !player_samples.is_empty() {
-                    let gain = if has_replay_gain {
-                        shared.normalization_gain()
+                    if has_replay_gain {
+                        let gain = shared.normalization_gain();
+                        normalization_gain = gain;
+                        if (gain - 1.0).abs() > f32::EPSILON {
+                            for s in &mut player_samples {
+                                *s *= gain;
+                            }
+                        }
+                    } else if data.joc.is_some() {
+                        normalization_gain = loudness.process_atmos_and_apply(&mut player_samples);
                     } else {
-                        loudness.process(&player_samples)
-                    };
-                    normalization_gain = gain;
-                    if (gain - 1.0).abs() > f32::EPSILON {
-                        for s in &mut player_samples {
-                            *s *= gain;
+                        let gain = loudness.process(&player_samples);
+                        normalization_gain = gain;
+                        if (gain - 1.0).abs() > f32::EPSILON {
+                            for s in &mut player_samples {
+                                *s *= gain;
+                            }
                         }
                     }
                 }
@@ -391,11 +457,6 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
                 return;
             }
             Err(e) => {
-                // stop/切歌触发的 HTTP 取消不是源故障
-                if shared.is_stopping() {
-                    debug!(error = %e, "解码线程因停止信号退出");
-                    return;
-                }
                 // 本地 File 的 io::Error 可能经 ffmpeg_audio read 回调映射为 AVERROR(EIO)
                 let io_failure = match &e {
                     AudioError::Io(_) => true,

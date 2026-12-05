@@ -28,7 +28,7 @@ import {
   pickBestCandidate,
   type LyricCandidate,
 } from "@main/apis/common/lyric/utils";
-import { matchLocalTTML } from "@main/services/localLyricRepo";
+import { matchLocalLyric } from "@main/services/localLyricRepo";
 import {
   buildFingerprint,
   deleteMatchedId,
@@ -42,8 +42,9 @@ import type {
   LyricMatchResponse,
   LyricMatchSource,
   LyricSearchResponse,
-  LyricTTMLResponse,
+  LyricTextResponse,
 } from "@shared/types/lyrics";
+import type { LyricFormat } from "lyric-kit";
 import type { Platform } from "@shared/types/platform";
 import type { Track } from "@shared/types/player";
 
@@ -67,10 +68,10 @@ const dedup = <T>(key: string, run: () => Promise<T>): Promise<T> => {
 
 /**
  * 按 (platform, id) 直取
- * @param platform 平台
- * @param id 平台 id
- * @param track 歌曲信息
- * @param prefetch 是否预热 TTML
+ * @param platform - 平台
+ * @param id - 平台 id
+ * @param track - 歌曲信息
+ * @param prefetch - 是否预热 TTML
  * @returns 歌词匹配结果
  */
 const resolveById = async (
@@ -87,8 +88,6 @@ const resolveById = async (
         return { ok: true, data: await qqmusic.getByPlatformId(id, undefined, prefetch) };
       case "kugou":
         return { ok: true, data: await kugou.getByPlatformId(id, track) };
-      case "applemusic":
-        return { ok: false, error: "applemusic native lyrics not supported, use plugin" };
       default:
         return { ok: false, error: `unsupported platform: ${platform}` };
     }
@@ -108,8 +107,6 @@ const resolveByQuery = async (platform: Platform, track: Track): Promise<LyricMa
         return { ok: true, data: await qqmusic.getByQuery(track) };
       case "kugou":
         return { ok: true, data: await kugou.getByQuery(track) };
-      case "applemusic":
-        return { ok: false, error: "applemusic native lyrics not supported, use plugin" };
       default:
         return { ok: false, error: `unsupported platform: ${platform}` };
     }
@@ -121,9 +118,9 @@ const resolveByQuery = async (platform: Platform, track: Track): Promise<LyricMa
 
 /**
  * 按关键词取某来源的候选，extra 统一为可保存的 id
- * @param source 歌词来源
- * @param keyword 搜索关键词
- * @param track 歌曲信息
+ * @param source - 歌词来源
+ * @param keyword - 搜索关键词
+ * @param track - 歌曲信息
  * @returns 候选列表
  */
 const searchSource = async (
@@ -147,10 +144,10 @@ const searchSource = async (
         ...song,
         extra: song.extra.hash,
       }));
+    // Apple Music 歌词来自 AMLL TTML DB，与旧版 ttml 来源共用同一套检索
+    case "am":
     case "ttml":
       return searchTTMLCandidates(keyword, track);
-    case "applemusic":
-      throw new Error("applemusic native lyrics not supported, use plugin");
   }
 };
 
@@ -169,13 +166,14 @@ const resolveCandidates = async (
   try {
     const candidates = await searchSource(platform, keyword, track);
     const best = pickBestCandidate(candidates, track);
-    const autoIds =
-      platform === "ttml"
-        ? []
-        : [
-            getMatchedId(buildFingerprint(track), platform)?.platformId,
-            ...(track.source === platform ? [track.id, track.extId] : []),
-          ];
+    // AMLL 条目（Apple Music / 旧版 ttml）不参与平台自动匹配缓存，只能靠打分标记
+    const isAmll = platform === "ttml" || platform === "am";
+    const autoIds = isAmll
+      ? []
+      : [
+          getMatchedId(buildFingerprint(track), platform)?.platformId,
+          ...(track.source === platform ? [track.id, track.extId] : []),
+        ];
     return {
       ok: true,
       data: candidates.map((candidate) => {
@@ -187,7 +185,7 @@ const resolveCandidates = async (
           tags: getCandidateTags(candidate, track),
           best: candidate === best,
           // ponytail: 自动 TTML 不记录 AMLL id，按同一打分规则推断，同歌多条目时可能标错
-          autoMatched: platform === "ttml" ? candidate === best : autoIds.includes(extra),
+          autoMatched: isAmll ? candidate === best : autoIds.includes(extra),
         };
       }),
     };
@@ -205,7 +203,7 @@ const resolveCandidates = async (
 const resolveTTMLOverlay = async (
   track: Track,
   platform: "netease" | "qqmusic",
-): Promise<LyricTTMLResponse> => {
+): Promise<LyricTextResponse> => {
   try {
     const ids: string[] = [];
     const push = (v?: string) => {
@@ -249,7 +247,7 @@ export const registerLyricsIpc = (): void => {
         resolveCandidates(platform, keyword, track),
       ),
   );
-  ipcMain.handle("lyrics:fetchTTMLById", async (_evt, id: string): Promise<LyricTTMLResponse> => ({
+  ipcMain.handle("lyrics:fetchTTMLById", async (_evt, id: string): Promise<LyricTextResponse> => ({
     ok: true,
     data: await fetchTTMLById(id),
   }));
@@ -262,7 +260,7 @@ export const registerLyricsIpc = (): void => {
     dedup(`ttml:${platform}:${track.id}`, () => resolveTTMLOverlay(track, platform)),
   );
   ipcMain.handle("lyrics:searchTTML", (_evt, track: Track) =>
-    dedup(`ttmlSearch:${track.id}`, async (): Promise<LyricTTMLResponse> => {
+    dedup(`ttmlSearch:${track.id}`, async (): Promise<LyricTextResponse> => {
       try {
         return { ok: true, data: await searchTTML(track) };
       } catch (err) {
@@ -272,19 +270,19 @@ export const registerLyricsIpc = (): void => {
     }),
   );
   ipcMain.handle(
-    "lyrics:matchLocalTTML",
-    async (_evt, track: Track): Promise<LyricTTMLResponse> => {
+    "lyrics:matchLocalLyric",
+    async (_evt, track: Track, order: LyricFormat[]): Promise<LyricTextResponse> => {
       try {
-        return { ok: true, data: await matchLocalTTML(track) };
+        return { ok: true, data: await matchLocalLyric(track, order) };
       } catch (err) {
-        coreLog.warn(`[lyrics] matchLocalTTML(${track.title}) failed:`, err);
+        coreLog.warn(`[lyrics] matchLocalLyric(${track.title}) failed:`, err);
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
   );
   ipcMain.handle("lyrics:pickLyricRepoDir", async (): Promise<string | null> => {
     const result = await dialog.showOpenDialog({
-      title: "选择本地 TTML 歌词库目录",
+      title: "选择本地歌词库目录",
       properties: ["openDirectory"],
     });
     if (result.canceled || result.filePaths.length === 0) return null;

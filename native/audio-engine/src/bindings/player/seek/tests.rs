@@ -199,6 +199,7 @@ fn load_takeover_discards_old_queue_and_seek_during_load_never_reloads_old_sourc
             replacement.to_str().unwrap().to_owned(),
             Some(false),
             None,
+            None,
         ));
         assert!(poll_once(loading.as_mut()).is_pending());
         load_entered.recv_timeout(Duration::from_secs(10)).unwrap();

@@ -2,6 +2,7 @@ import { z } from "zod/v4";
 import type { Track } from "@shared/types/player";
 import type { PluginSearchArgs, PluginSearchResult } from "@shared/types/plugin";
 import { PluginErrorCodes } from "@shared/defaults/plugin-api";
+import { isPlayablePluginSource } from "@shared/utils/pluginSource";
 import { pluginRegistry } from "./registry";
 import { callMusicSearch } from "./router";
 
@@ -36,7 +37,9 @@ export const searchPluginTracks = async (args: PluginSearchArgs): Promise<Plugin
     });
   }
   const capability = rt.status.sources[source];
-  if (!capability?.actions.includes("musicSearch")) {
+  // 只有真正能产出播放地址的独立曲库来源才允许被当作音源搜索，
+  // 纯歌词/元数据插件（声明 musicSearch + musicLyric 但没有 musicUrl）不在此列。
+  if (!isPlayablePluginSource(capability)) {
     throw Object.assign(new Error("Plugin source does not support searchable tracks"), {
       code: PluginErrorCodes.ACTION_UNSUPPORTED,
     });
@@ -49,7 +52,7 @@ export const searchPluginTracks = async (args: PluginSearchArgs): Promise<Plugin
     hostSession?.signal.aborted ||
     !rt.enabled ||
     rt.status.state !== "ready" ||
-    !rt.status.sources[source]?.actions.includes("musicSearch")
+    !isPlayablePluginSource(rt.status.sources[source])
   ) {
     throw Object.assign(new Error("Plugin search was cancelled"), {
       code: PluginErrorCodes.CANCELLED,

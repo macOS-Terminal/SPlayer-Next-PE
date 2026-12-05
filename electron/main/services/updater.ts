@@ -10,8 +10,80 @@ import type { UpdateEvent, UpdateMeta, UpdateMode, UpdateState } from "@shared/t
 import { UPDATE_CHANNELS, type UpdateChannel } from "@shared/types/settings";
 
 const { autoUpdater } = electronUpdater;
-const RELEASES_URL = "https://github.com/SPlayer-Dev/SPlayer-Next/releases";
+const GITHUB_OWNER = "macOS-Terminal";
+const GITHUB_REPO = "SPlayer-Next-PE";
+const RELEASES_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+const RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+interface GitHubReleaseItem {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  published_at?: string;
+  html_url?: string;
+  assets?: Array<{ size?: number }>;
+}
+
+/** 规范化版本号段，比较 a 与 b 的大小 */
+const compareSemver = (a: string, b: string): number => {
+  const parse = (raw: string) => {
+    const clean = raw.trim().replace(/^v/i, "");
+    const [core, pre = ""] = clean.split("-", 2);
+    const nums = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
+    return { nums, pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  if (!pa.pre && !pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre.localeCompare(pb.pre, undefined, { numeric: true });
+};
+
+/** 从 GitHub Releases 接口按当前更新通道筛选最新发行版作为回退检查 */
+const checkReleaseByGitHubApi = async (channel: UpdateChannel): Promise<UpdateMeta | null> => {
+  const res = await fetch(RELEASES_API_URL, {
+    headers: { Accept: "application/vnd.github+json" },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) return null;
+  const list = (await res.json()) as GitHubReleaseItem[];
+  if (!Array.isArray(list)) return null;
+
+  const isNightlyTag = (tag: string) => /nightly/i.test(tag);
+  const isBetaTag = (tag: string) => /-(beta|rc|alpha)/i.test(tag) || /beta/i.test(tag);
+  const picked = list.find((item) => {
+    if (item.draft) return false;
+    const tag = item.tag_name ?? "";
+    if (channel === "nightly") return isNightlyTag(tag);
+    if (channel === "beta") return Boolean(item.prerelease && !isNightlyTag(tag) && isBetaTag(tag));
+    return !item.prerelease && !isNightlyTag(tag);
+  });
+  if (!picked?.tag_name) return null;
+
+  const currentVersion = app.getVersion();
+  const remoteVersion = picked.tag_name.replace(/^v/i, "");
+  if (channel !== "nightly" && compareSemver(remoteVersion, currentVersion) <= 0) {
+    return null;
+  }
+  if (channel === "nightly" && remoteVersion === currentVersion) {
+    return null;
+  }
+  return {
+    version: remoteVersion,
+    releaseNotes: picked.body ?? "",
+    releaseDate: picked.published_at ?? "",
+    size: Math.max(0, ...(picked.assets ?? []).map((asset) => asset.size ?? 0)),
+    releaseUrl: picked.html_url || `${RELEASES_URL}/tag/${encodeURIComponent(picked.tag_name)}`,
+  };
+};
 
 /** 根据实际安装形式决定能力，解压版和开发环境只允许检查 */
 const getMode = (): UpdateMode => {
@@ -87,7 +159,7 @@ const applyChannel = (): void => {
   autoUpdater.setFeedURL(
     state.channel === "nightly"
       ? { provider: "generic", url: `${RELEASES_URL}/download/nightly` }
-      : { provider: "github", owner: "SPlayer-Dev", repo: "SPlayer-Next" },
+      : { provider: "github", owner: GITHUB_OWNER, repo: GITHUB_REPO },
   );
 };
 
@@ -142,13 +214,20 @@ const runCheck = (manual: boolean): void => {
         publish({ phase: "upToDate", meta: null }, "upToDate", current.manual);
       }
     } catch (error) {
-      if (!disposed && current.generation === generation) {
-        publish(
-          { phase: "error", error: { source: "check", message: String(error) } },
-          "error",
-          current.manual,
-        );
-      }
+      if (disposed || current.generation !== generation) return;
+      try {
+        const fallbackMeta = await checkReleaseByGitHubApi(state.channel);
+        if (disposed || current.generation !== generation) return;
+        if (fallbackMeta) {
+          publish({ phase: "available", meta: fallbackMeta }, "available", current.manual);
+          return;
+        }
+      } catch {}
+      publish(
+        { phase: "error", error: { source: "check", message: String(error) } },
+        "error",
+        current.manual,
+      );
     } finally {
       if (task === current) task = null;
       const pending = pendingCheck;

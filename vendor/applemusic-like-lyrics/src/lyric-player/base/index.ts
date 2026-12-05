@@ -56,7 +56,7 @@ function getEntrySize(entry: ResizeObserverEntry): [number, number] {
 }
 
 /** 活跃窗口向前后两端扩展保留亮度层副本的缓冲行数 */
-const BRIGHTNESS_WINDOW_LINES = 2;
+const BRIGHTNESS_WINDOW_LINES = 1;
 
 /**
  * 播放器布局状态。
@@ -655,11 +655,12 @@ export abstract class LyricPlayerBase
 	 *
 	 * @param time 当前播放进度，单位为毫秒，非有限值会被静默忽略
 	 * @param isSeek 是否强制按跳转处理，默认交由内部推导
+	 * @returns 本次进度同步是否引起时间线或布局变更
 	 * @see {@link setEnableAutoSeekDetection} 自动推导跳转状态的文档
 	 * @see https://amll.dev/guides/component/sequence#播放进度
 	 */
-	setCurrentTime(time: number, isSeek = false): void {
-		if (!Number.isFinite(time)) return;
+	setCurrentTime(time: number, isSeek = false): boolean {
+		if (!Number.isFinite(time)) return false;
 
 		const mediaTime = MediaTime.round(MediaTime.fromMillis(time));
 
@@ -668,15 +669,16 @@ export abstract class LyricPlayerBase
 			? this.seekDetector.detect(mediaTime, this.isPlaying)
 			: false;
 
-		this.syncTime(mediaTime, isSeek || isDetectedSeek);
+		return this.syncTime(mediaTime, isSeek || isDetectedSeek);
 	}
 
 	/**
 	 * 推进时间线并把增量变化应用到视图上
 	 * @param mediaTime 当前播放进度
 	 * @param isSeek 这次进度变化是否为跳转
+	 * @returns 是否触发了歌词高亮或布局更新
 	 */
-	private syncTime(mediaTime: MediaTime, isSeek: boolean): void {
+	private syncTime(mediaTime: MediaTime, isSeek: boolean): boolean {
 		const wasFocusOnInterlude =
 			this.timelineController.getSnapshot().isFocusOnInterlude;
 		const diff = this.timelineController.sync(mediaTime, isSeek);
@@ -687,7 +689,7 @@ export abstract class LyricPlayerBase
 		this.interludeDots.syncClock(mediaTime);
 
 		if (!diff.hasChanged) {
-			return;
+			return false;
 		}
 
 		// 时间轴是否跳跃由时间线统一推导，除了传入的 isSeek 外还包含进度倒退的情况
@@ -739,6 +741,7 @@ export abstract class LyricPlayerBase
 		this.calcLayout(
 			isTimeJumped ? LayoutReason.Seek : LayoutReason.PlaybackTick,
 		);
+		return true;
 	}
 
 	/**
@@ -797,7 +800,9 @@ export abstract class LyricPlayerBase
 			MediaTime.cmp(a.startTime, b.startTime),
 		);
 		for (let i = 0; i < this.currentLyricGroups.length; i++) {
-			this.lyricGroupIndexMap.set(this.currentLyricGroups[i], i);
+			const group = this.currentLyricGroups[i];
+			group.groupIndex = i;
+			this.lyricGroupIndexMap.set(group, i);
 		}
 
 		const bounds = this.currentLyricGroups.map((group) => ({
@@ -1181,6 +1186,18 @@ export abstract class LyricPlayerBase
 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
 		this.bottomLine.update(d);
 		this.interludeDots.update(d);
+	}
+
+	/**
+	 * 判断时间线驱动组件（间奏点、滚动交互、底栏弹簧）是否均已收敛空闲
+	 * @returns 是否处于空闲状态
+	 */
+	protected isTimelineIdle(): boolean {
+		return (
+			!this.interludeDots.isActive &&
+			!this.scrollEngine.isActive &&
+			!this.bottomLine.hasPendingMotion()
+		);
 	}
 
 	protected onResize(): void {}

@@ -160,8 +160,107 @@ const isMetadataLine = (
   return false;
 };
 
+/** 剥离标题/歌手括号版本后缀与常见分隔包装符号，仅保留用于开头「歌名 - 歌手」比对的核心词 */
+const TITLE_ARTIST_SPLIT_RE = /(?:\s+[-–—－/／·•|｜]\s+|(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[-–—－](?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}A-Za-z0-9]))/u;
+
+const normalizeTitleArtistCore = (str: string): string =>
+  str
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[《》「」『』""''【】[\]]/g, " ")
+    .replace(/\([^)]*\)|（[^）]*）/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const stripPunctSpace = (str: string): string =>
+  str.replace(/[\s\-–—－/／·•|｜,:：、&+._~!?！？'"()（）《》「」『』]/g, "");
+
+/** 拆解单个艺人字符串（兼容 `feat.`、`/`、`&`、`、` 及中英文别名括号） */
+const expandArtistTokens = (artists: readonly string[]): string[] => {
+  const tokens = new Set<string>();
+  for (const raw of artists) {
+    if (!raw?.trim()) continue;
+    const nfkc = raw.normalize("NFKC").toLowerCase();
+    // 保留括号前主名与括号内别名
+    for (const part of nfkc.split(/[/&,、]|\b(?:feat|ft)\.?\b/i)) {
+      const parenMatch = part.match(/^(.*?)\(([^)]+)\)$/);
+      if (parenMatch) {
+        const outer = stripPunctSpace(parenMatch[1] ?? "");
+        const inner = stripPunctSpace(parenMatch[2] ?? "");
+        if (outer.length >= 2) tokens.add(outer);
+        if (inner.length >= 2) tokens.add(inner);
+      }
+      const clean = stripPunctSpace(normalizeTitleArtistCore(part));
+      if (clean.length >= 2 || (clean.length >= 1 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(clean))) {
+        tokens.add(clean);
+      }
+    }
+  }
+  return [...tokens];
+};
+
 /**
- * 剥离歌词中的元数据行（词/曲/编曲/制作/版权等）
+ * 判定歌词开头行是否为「歌名 - 歌手」或「歌手 - 歌名」标题说明行
+ * @param text - 行文本
+ * @param startTime - 行起始时间（毫秒）
+ * @param isFirstContent - 是否为清理常规元数据后的首条有效行
+ * @param matchMetadata - 曲目标题与歌手元信息
+ */
+const isOpeningTitleArtistLine = (
+  text: string,
+  startTime: number,
+  isFirstContent: boolean,
+  matchMetadata: { title?: string; artists?: string[] },
+): boolean => {
+  const rawTitle = matchMetadata.title?.trim();
+  if (!rawTitle) return false;
+
+  const titleCore = stripPunctSpace(normalizeTitleArtistCore(rawTitle));
+  const fullTitle = stripPunctSpace(rawTitle.normalize("NFKC").toLowerCase());
+  const titleCandidates = [fullTitle, titleCore].filter((t) => t.length >= 1);
+  if (titleCandidates.length === 0) return false;
+
+  const artistTokens = expandArtistTokens(matchMetadata.artists ?? []);
+  const normLine = stripPunctSpace(normalizeTitleArtistCore(text));
+  const normRawLine = stripPunctSpace(text.normalize("NFKC").toLowerCase());
+
+  // 1. 歌曲名 + 歌手名双向精准命中，且剔除元信息与分隔符后不残留大段正文歌词
+  if (artistTokens.length > 0) {
+    const matchedTitle = titleCandidates.find((t) => normRawLine.includes(t) || normLine.includes(t));
+    if (matchedTitle) {
+      const matchedArtist = artistTokens.find(
+        (artist) => normRawLine.includes(artist) || normLine.includes(artist),
+      );
+      if (matchedArtist) {
+        const remainder = normLine.replace(matchedTitle, "").replace(matchedArtist, "");
+        if (remainder.length <= 16) return true;
+      }
+    }
+  }
+
+  // 2. 开头分隔结构兜底（如「晴天 - 周杰伦」「晴天 - 未知歌手」），限首条有效行且处于前 6 秒，防止误伤正文
+  if (isFirstContent && startTime <= 6000) {
+    const parts = text.trim().split(TITLE_ARTIST_SPLIT_RE).map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 2) {
+      const [left, right] = parts as [string, string];
+      const leftClean = stripPunctSpace(normalizeTitleArtistCore(left));
+      const rightClean = stripPunctSpace(normalizeTitleArtistCore(right));
+      const isTitleSide = (side: string): boolean =>
+        titleCandidates.some(
+          (t) => side === t || ((side.includes(t) || t.includes(side)) && Math.min(side.length, t.length) / Math.max(side.length, t.length) >= 0.65),
+        );
+      if ((isTitleSide(leftClean) && rightClean.length > 0 && rightClean.length <= 24) ||
+          (isTitleSide(rightClean) && leftClean.length > 0 && leftClean.length <= 24)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+/**
+ * 剥离歌词中的元数据行（词/曲/编曲/制作/版权及开头「歌名 - 歌手」等）
  * @param lines - 原始歌词行列表
  * @param options - 清理选项（默认使用内置关键词与正则，并与用户传入合并去重）
  * @returns 剥离元数据后的歌词行列表
@@ -222,26 +321,24 @@ export const stripLyricMetadata = (
     }
   }
 
-  // 歌曲名与歌手匹配：在清理元数据后的前 5 行有效内容内扫描，
-  // 避免元数据行占用扫描窗口导致靠后的标题行漏判
-  if (options.matchMetadata) {
-    const { title, artists } = options.matchMetadata;
-    if (title && artists && artists.length > 0) {
-      const lowerTitle = title.toLowerCase();
-      let scanned = 0;
-      for (let idx = 0; idx < lines.length && scanned < 5; idx++) {
-        if (excludeIndices.has(idx)) continue;
-        const text = lineTexts[idx];
-        if (!text) continue;
-        scanned++;
-        const lowerText = text.toLowerCase();
-        if (lowerText.includes(lowerTitle)) {
-          const hasAnyArtist = artists.some((artist) => lowerText.includes(artist.toLowerCase()));
-          if (hasAnyArtist) {
-            excludeIndices.add(idx);
-          }
-        }
+  // 开头「歌名 - 歌手」匹配：在清理常规元数据后的前 5 行有效内容内扫描
+  if (options.matchMetadata?.title) {
+    let scanned = 0;
+    for (let idx = 0; idx < lines.length && scanned < 5; idx++) {
+      if (excludeIndices.has(idx)) continue;
+      const text = lineTexts[idx];
+      if (!text) continue;
+      if (
+        isOpeningTitleArtistLine(
+          text,
+          lines[idx].startTime,
+          scanned === 0,
+          options.matchMetadata,
+        )
+      ) {
+        excludeIndices.add(idx);
       }
+      scanned++;
     }
   }
 
@@ -266,7 +363,10 @@ export const stripLyricMetadata = (
   }
 
   if (firstContentIdx === -1) {
-    return [];
+    // 避免整首歌全被误判清空时丢失全部文本，回退为仅排除非标题类元数据的有效行
+    const hasAnyRawText = lineTexts.some((t) => t.length > 0);
+    if (!hasAnyRawText) return [];
+    return lines as LyricLine[];
   }
 
   let lastContentIdx = -1;

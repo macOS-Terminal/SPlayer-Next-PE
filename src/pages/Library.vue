@@ -4,6 +4,8 @@ defineOptions({ name: "Library" });
 import type { PlaybackContext } from "@shared/types/player";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
+import { usePortraitMode } from "@/composables/usePortraitMode";
+import { useSettingsStore } from "@/stores/settings";
 import SongList from "@/components/list/SongList.vue";
 import { formatFileSize } from "@/utils/format";
 import IconFolderOpen from "~icons/lucide/folder-open";
@@ -12,6 +14,15 @@ import IconLucideListChecks from "~icons/lucide/list-checks";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
+const { isPortrait } = usePortraitMode();
+const settings = useSettingsStore();
+const isPortraitAppleHub = computed(
+  () => isPortrait.value && settings.appearance.uiStyle === "liquidGlass",
+);
+/** 竖屏 Liquid Glass 下仅当进入 ?view=songs 二级页才展示全部曲目列表 */
+const showSongsView = computed(() => !isPortraitAppleHub.value || route.query.view === "songs");
 const libraryStore = useLibraryStore();
 const { tracks, scanDirs, scanning, scanProgress, initialized } = storeToRefs(libraryStore);
 
@@ -106,118 +117,135 @@ onUnmounted(() => {
 
 <template>
   <div class="flex flex-col h-full">
-    <!-- 顶栏 -->
-    <div class="shrink-0 px-5 pb-2">
-      <div class="flex items-center justify-between mt-2 mb-4">
-        <div class="flex items-baseline gap-4">
-          <h1 class="text-3xl font-bold text-on-surface text-balance">{{ t("library.title") }}</h1>
-          <!-- 统计或进度 -->
-          <Transition name="fade" mode="out-in">
-            <div
-              v-if="scanning && scanProgress"
-              key="progress"
-              class="flex items-center gap-2 text-sm text-on-surface-variant/50"
-            >
-              <SLoading class="size-3.5 text-primary shrink-0" />
-              <span class="tabular-nums">
-                {{
-                  t("library.scanProgress", {
-                    scanned: scanProgress.scanned,
-                    total: scanProgress.total,
-                  })
-                }}
-              </span>
-              <span class="text-on-surface-variant/40">{{ scanPercent }}%</span>
-            </div>
-            <div
-              v-else-if="tracks.length > 0"
-              key="stats"
-              class="flex items-center gap-3 text-sm text-on-surface-variant/50"
-            >
-              <span class="flex items-center gap-1">
-                <IconLucideMusic class="size-3.5" />
-                {{ t("common.totalSongs", { count: tracks.length }) }}
-              </span>
-              <span v-if="totalSize" class="flex items-center gap-1">
-                <IconLucideHardDrive class="size-3.5" />
-                {{ totalSize }}
-              </span>
-            </div>
-          </Transition>
-        </div>
-      </div>
-      <div class="flex items-center justify-between gap-4">
-        <div class="flex items-center gap-3">
-          <SButton
-            type="primary"
-            variant="secondary"
-            round
-            :disabled="tracks.length === 0"
-            @click="handlePlayAll"
-          >
-            <template #icon>
-              <IconLucidePlay />
-            </template>
-            {{ t("common.playAll") }}
-          </SButton>
-          <SButton
-            variant="secondary"
-            circle
-            :disabled="scanning || scanDirs.length === 0"
-            @click="libraryStore.startScan(true)"
-          >
-            <template #icon>
-              <IconLucideRefreshCw :class="{ 'animate-spin': scanning }" />
-            </template>
-          </SButton>
-          <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
-            <template #trigger>
-              <SButton variant="secondary" circle>
-                <template #icon>
-                  <IconLucideEllipsis />
-                </template>
-              </SButton>
-            </template>
-          </SDropdownMenu>
-        </div>
-        <SInput
-          v-model="searchQuery"
-          :placeholder="t('common.search')"
-          clearable
-          round
-          class="w-40 focus-within:w-56"
-          data-search-input
+    <PortraitAppleLibraryHub v-if="!showSongsView" />
+    <template v-else>
+      <!-- 顶栏 -->
+      <div class="shrink-0 px-5 pb-2">
+        <button
+          v-if="isPortraitAppleHub"
+          type="button"
+          class="inline-flex items-center gap-1 -ml-1.5 mt-1 mb-1 px-2 py-1 rounded-full bg-on-surface/6 hover:bg-on-surface/10 border-0 text-xs font-medium text-primary cursor-pointer"
+          @click="router.push('/library')"
         >
-          <template #prefix>
-            <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
-          </template>
-        </SInput>
+          <IconLucideChevronLeft class="size-4" />
+          <span>{{ t("nav.iosLibrary") }}</span>
+        </button>
+        <div class="flex items-center justify-between mt-2 mb-4">
+          <div class="flex items-baseline gap-4">
+            <h1 class="text-3xl font-bold text-on-surface text-balance">
+              {{ t("library.title") }}
+            </h1>
+            <!-- 统计或进度 -->
+            <Transition name="fade" mode="out-in">
+              <div
+                v-if="scanning && scanProgress"
+                key="progress"
+                class="flex items-center gap-2 text-sm text-on-surface-variant/50"
+              >
+                <SLoading class="size-3.5 text-primary shrink-0" />
+                <span class="tabular-nums">
+                  {{
+                    t("library.scanProgress", {
+                      scanned: scanProgress.scanned,
+                      total: scanProgress.total,
+                    })
+                  }}
+                </span>
+                <span class="text-on-surface-variant/40">{{ scanPercent }}%</span>
+              </div>
+              <div
+                v-else-if="tracks.length > 0"
+                key="stats"
+                class="flex items-center gap-3 text-sm text-on-surface-variant/50"
+              >
+                <span class="flex items-center gap-1">
+                  <IconLucideMusic class="size-3.5" />
+                  {{ t("common.totalSongs", { count: tracks.length }) }}
+                </span>
+                <span v-if="totalSize" class="flex items-center gap-1">
+                  <IconLucideHardDrive class="size-3.5" />
+                  {{ totalSize }}
+                </span>
+              </div>
+            </Transition>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3">
+            <SButton
+              type="primary"
+              variant="secondary"
+              :round="!isPortraitAppleHub"
+              :circle="isPortraitAppleHub"
+              :disabled="tracks.length === 0"
+              :aria-label="t('common.playAll')"
+              :title="t('common.playAll')"
+              @click="handlePlayAll"
+            >
+              <template #icon>
+                <IconLucidePlay />
+              </template>
+              <template v-if="!isPortraitAppleHub">{{ t("common.playAll") }}</template>
+            </SButton>
+            <SButton
+              variant="secondary"
+              circle
+              :disabled="scanning || scanDirs.length === 0"
+              @click="libraryStore.startScan(true)"
+            >
+              <template #icon>
+                <IconLucideRefreshCw :class="{ 'animate-spin': scanning }" />
+              </template>
+            </SButton>
+            <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
+              <template #trigger>
+                <SButton variant="secondary" circle>
+                  <template #icon>
+                    <IconLucideEllipsis />
+                  </template>
+                </SButton>
+              </template>
+            </SDropdownMenu>
+          </div>
+          <SInput
+            v-model="searchQuery"
+            :placeholder="t('common.search')"
+            clearable
+            round
+            class="w-40 focus-within:w-56"
+            data-search-input
+          >
+            <template #prefix>
+              <IconLucideSearch class="size-4 text-on-surface-variant/40 shrink-0" />
+            </template>
+          </SInput>
+        </div>
       </div>
-    </div>
-    <!-- 曲目列表 -->
-    <div v-if="tracks.length > 0" class="flex-1 min-h-0">
-      <SongList
-        ref="songListRef"
-        :items="tracks"
-        :search-query="searchQuery"
-        :playback-context="playbackContext"
-        sort-key="library"
-        enable-sort
-        show-size
-      />
-    </div>
-    <!-- 空状态：无目录或无歌曲 -->
-    <div v-else class="flex-1 flex items-center justify-center">
-      <div class="text-center text-on-surface-variant/50">
-        <IconLucideMusic class="size-12 mx-auto mb-3 opacity-30" />
-        <div class="text-sm mb-1">{{ t("library.empty") }}</div>
-        <div class="text-xs mb-4 opacity-70">{{ t("library.emptyHint") }}</div>
-        <SButton type="primary" variant="secondary" @click="handleQuickAddFolder">
-          <template #icon><IconLucideFolderPlus /></template>
-          {{ t("library.addFolder") }}
-        </SButton>
+      <!-- 曲目列表 -->
+      <div v-if="tracks.length > 0" class="flex-1 min-h-0">
+        <SongList
+          ref="songListRef"
+          :items="tracks"
+          :search-query="searchQuery"
+          :playback-context="playbackContext"
+          sort-key="library"
+          enable-sort
+          show-size
+        />
       </div>
-    </div>
+      <!-- 空状态：无目录或无歌曲 -->
+      <div v-else class="flex-1 flex items-center justify-center">
+        <div class="text-center text-on-surface-variant/50">
+          <IconLucideMusic class="size-12 mx-auto mb-3 opacity-30" />
+          <div class="text-sm mb-1">{{ t("library.empty") }}</div>
+          <div class="text-xs mb-4 opacity-70">{{ t("library.emptyHint") }}</div>
+          <SButton type="primary" variant="secondary" @click="handleQuickAddFolder">
+            <template #icon><IconLucideFolderPlus /></template>
+            {{ t("library.addFolder") }}
+          </SButton>
+        </div>
+      </div>
+    </template>
     <!-- 文件夹管理 -->
     <SDialog
       v-model:open="folderDialogOpen"

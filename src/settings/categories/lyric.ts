@@ -8,13 +8,15 @@ import LyricFormatOrderConfig from "@/components/settings/custom/LyricFormatOrde
 import ExcludeLyricsConfig from "@/components/settings/custom/ExcludeLyricsConfig.vue";
 import IconLucideMic2 from "~icons/lucide/mic-2";
 
-/** 来源偏好选项：auto + 全部平台（来自平台总表）+ self */
+/** 来源偏好选项：auto + 全部平台（来自平台总表）+ Apple Music + self */
 const lyricSourcePreferenceOptions = [
   { value: "auto", labelKey: "settings.lyricSourcePreference.auto" },
   ...ALL_PLATFORMS.map((platform) => ({
     value: platform,
     labelKey: `settings.lyricSourcePreference.${platform}`,
   })),
+  // Apple Music 只提供歌词（AMLL TTML DB），不是可播放音源
+  { value: "am", labelKey: "settings.lyricSourcePreference.am" },
   { value: "self", labelKey: "settings.lyricSourcePreference.self" },
 ];
 
@@ -90,7 +92,7 @@ const lyricCategory: SettingCategory = {
       ],
     },
     {
-      id: "lyricTTML",
+      id: "lyricExtensions",
       items: [
         {
           key: "enableOnlineTTMLLyric",
@@ -108,17 +110,17 @@ const lyricCategory: SettingCategory = {
           ],
         },
         {
-          key: "enableLocalTTMLOverride",
+          key: "enableLocalLyricOverride",
           type: "switch",
-          binding: { store: "settings", path: "system.localLyric.enableLocalTTMLOverride" },
+          binding: { store: "settings", path: "system.localLyric.enableLocalLyricOverride" },
           defaultValue: false,
           tag: { text: "Beta" },
           children: [
             {
-              key: "localLyricRepoDir",
+              key: "localLyricRepoDirs",
               type: "custom",
               component: LocalLyricRepoConfig,
-              binding: { store: "settings", path: "system.localLyric.repoDir" },
+              binding: { store: "settings", path: "system.localLyric.repoDirs" },
             },
             {
               key: "localLyricMatchLevel",
@@ -206,6 +208,35 @@ const lyricCategory: SettingCategory = {
           disabled: () => useSettingsStore().lyric.translationFontSizeFollowMain,
         },
         {
+          key: "mergePortraitFontSize",
+          type: "switch",
+          binding: { store: "settings", path: "lyric.mergePortraitFontSize" },
+          defaultValue: true,
+        },
+        {
+          key: "portraitFontSize",
+          type: "slider",
+          binding: { store: "settings", path: "lyric.portraitFontSize" },
+          min: 16,
+          max: 64,
+          step: 1,
+          defaultValue: 32,
+          marks: { 16: "16", 32: "32", 64: "64" },
+          visible: () => !useSettingsStore().lyric.mergePortraitFontSize,
+        },
+        {
+          key: "portraitTranslationFontSize",
+          type: "slider",
+          binding: { store: "settings", path: "lyric.portraitTranslationFontSize" },
+          min: 10,
+          max: 36,
+          step: 1,
+          defaultValue: 18,
+          marks: { 10: "10", 18: "18", 36: "36" },
+          visible: () => !useSettingsStore().lyric.mergePortraitFontSize,
+          disabled: () => useSettingsStore().lyric.translationFontSizeFollowMain,
+        },
+        {
           key: "fontWeight",
           type: "slider",
           binding: { store: "settings", path: "lyric.fontWeight" },
@@ -223,6 +254,7 @@ const lyricCategory: SettingCategory = {
             { value: "normal", labelKey: "settings.lyricBlendMode.normal" },
             { value: "screen", labelKey: "settings.lyricBlendMode.screen" },
             { value: "plus-lighter", labelKey: "settings.lyricBlendMode.plusLighter" },
+            { value: "apple-music", labelKey: "settings.lyricBlendMode.appleMusic" },
           ],
           defaultValue: "normal",
         },

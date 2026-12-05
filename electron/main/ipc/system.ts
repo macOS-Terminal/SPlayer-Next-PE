@@ -1,4 +1,5 @@
-import { app, clipboard, ClipboardItem, dialog, ipcMain, shell } from "electron";
+import * as electron from "electron";
+import { app, clipboard, dialog, ipcMain, shell } from "electron";
 import { stat, writeFile } from "node:fs/promises";
 import { join, basename, extname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -58,7 +59,17 @@ export const registerSystemIpc = (): void => {
 
       // text/uri-list 会被映射为各平台原生文件引用格式（Windows CF_HDROP / macOS NSFilenamesPboardType）
       const url = pathToFileURL(filePath).href;
-      await clipboard.write([new ClipboardItem({ "text/uri-list": `${url}\r\n` })]);
+      // ClipboardItem 自 Electron 40 起才导出，更早的版本退化为 writeBuffer
+      const ClipboardItemCtor = (electron as unknown as Record<string, any>).ClipboardItem;
+      if (ClipboardItemCtor) {
+        await clipboard.write([new ClipboardItemCtor({ "text/uri-list": `${url}\r\n` })]);
+      } else {
+        // Electron 40 移除了 clipboard.writeBuffer 的类型声明，旧版本仍可调用
+        const writeBuffer = (
+          clipboard as unknown as { writeBuffer?: (format: string, data: Buffer) => void }
+        ).writeBuffer;
+        writeBuffer?.call(clipboard, "text/uri-list", Buffer.from(`${url}\r\n`));
+      }
       return true;
     } catch (error) {
       systemLog.error("复制歌曲文件失败", error);

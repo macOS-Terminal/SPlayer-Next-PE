@@ -4,8 +4,9 @@ import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import DEFAULT_COVER from "@/assets/images/song.jpg";
 
-/** 流体渲染器按需加载 */
+/** 流体渲染器与 Apple Music 背景按需加载 */
 const BackgroundRender = defineAsyncComponent(() => import("./BackgroundRender.vue"));
+const AppleMusicBackground = defineAsyncComponent(() => import("./AppleMusicBackground.vue"));
 
 const props = defineProps<{
   /** 保持背景到面板退出动画结束 */
@@ -19,13 +20,27 @@ const settings = useSettingsStore();
 const status = useStatusStore();
 
 const bgType = computed(() => settings.player.playerBgType as string);
+const isAppleBg = computed(
+  () => bgType.value === "apple-music" || bgType.value === "apple-music-classic",
+);
 
 const fluidReady = ref(false);
 const showBlurPreview = ref(true);
 
+let previewHideTimer: ReturnType<typeof setTimeout> | undefined;
+
 watch([() => props.active, bgType, () => settings.player.playerBgRenderer], () => {
+  clearTimeout(previewHideTimer);
   fluidReady.value = false;
   showBlurPreview.value = true;
+});
+
+watch(fluidReady, (ready) => {
+  clearTimeout(previewHideTimer);
+  if (!ready) return;
+  previewHideTimer = setTimeout(() => {
+    if (fluidReady.value) showBlurPreview.value = false;
+  }, 360);
 });
 
 /** 淡入结束后隐藏预览，避免长期叠加两套背景合成层 */
@@ -96,6 +111,7 @@ watch([() => media.track?.cover, () => status.isPlayerExpanded], ([newCover, exp
 });
 
 onBeforeUnmount(() => {
+  clearTimeout(previewHideTimer);
   switchToken++;
   if (preloadImg) {
     preloadImg.src = "";
@@ -111,10 +127,10 @@ onBeforeUnmount(() => {
   <div class="absolute inset-0 overflow-hidden -z-1 bg-solid-wrap">
     <div class="color bg-cover-base" />
   </div>
-  <!-- 流体背景就绪前用缩略图铺底 -->
+  <!-- 模糊模式或流体渲染就绪前用缩略图铺底（Apple Music 模式直出 Canvas，不用模糊遮挡） -->
   <div
     v-if="(bgType === 'blur' || bgType === 'animation') && props.visible"
-    v-show="showBlurPreview"
+    v-show="bgType === 'blur' || showBlurPreview"
     class="absolute inset-0 overflow-hidden -z-1 bg-blur-wrap"
   >
     <img
@@ -126,6 +142,27 @@ onBeforeUnmount(() => {
       alt=""
     />
   </div>
+  <!-- Apple Music / 经典动态背景：直接渲染 WebGL2 画布并支持双向呼吸跳动 -->
+  <Transition name="bg-fade">
+    <div
+      v-if="isAppleBg && props.active"
+      class="bg-apple-wrap pointer-events-none absolute inset-0 overflow-hidden -z-10"
+    >
+      <AppleMusicBackground
+        :key="bgType"
+        :variant="bgType === 'apple-music-classic' ? 'classic' : 'modern'"
+        :album="media.track?.cover || DEFAULT_COVER"
+        :visible="status.isPlayerExpanded && props.visible"
+        :playing="bgPlaying"
+        :audio-playing="status.isPlaying"
+        :fps="settings.player.playerBgFps"
+        :flow-speed="settings.player.playerBgFlowSpeed"
+        :render-scale="settings.player.playerBgRenderScale"
+        :has-lyric="media.parsedLyric.length > 0"
+        :enable-beat="settings.player.playerBgBeat"
+      />
+    </div>
+  </Transition>
   <!-- 流体背景 -->
   <div
     v-if="bgType === 'animation' && props.active"
@@ -150,6 +187,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 纯色模式 */
 .bg-solid-wrap {
+  z-index: -20;
   background-color: rgb(20, 20, 28);
 }
 
@@ -204,5 +242,11 @@ onBeforeUnmount(() => {
 
 .bg-fluid-wrap.ready {
   opacity: 1;
+}
+
+/* 仅真实外围帧已绘制时退出图片层，暂停保留，失效自动回退。 */
+:global(.player-panel:has(.full-cover [data-motion-cover-ambient-ready]) .bg-blur-wrap),
+:global(.player-panel:has(.full-cover [data-motion-cover-ambient-ready]) .bg-fluid-wrap) {
+  visibility: hidden;
 }
 </style>

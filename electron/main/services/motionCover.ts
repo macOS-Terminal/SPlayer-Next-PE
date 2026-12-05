@@ -20,7 +20,13 @@ import {
   pickBestCandidate,
   type LyricCandidate,
 } from "@main/apis/common/lyric/utils";
+import {
+  fetchQmAlbumDynamicCover,
+  fetchQmMotionCoverMp4Url,
+  searchQmAlbumMidCandidates,
+} from "@main/apis/qqmusic/modules/dynamic_cover";
 import { callNetease, getNeteaseCookies } from "@main/apis/netease";
+import { getDeveloperToken, invalidateDeveloperToken } from "./motionCoverToken";
 import { buildFingerprint } from "@main/database/lyricMatchCache";
 import { getMotionCoverRecord, setMotionCoverRecord } from "@main/database/motionCoverCache";
 import { store } from "@main/store";
@@ -28,10 +34,13 @@ import { getMotionCoverCacheDir } from "@main/utils/config";
 import { convertTexts } from "@main/services/opencc";
 import {
   isRelatedAlbum,
+  selectEditorialMotionCoverVideo,
   selectMotionCoverVideo,
+  type EditorialVideoMap,
   type MotionCoverArtwork,
 } from "./motionCoverUtils";
 import { motionCoverLog } from "@main/utils/logger";
+import { defaultCacheDir } from "@main/utils/paths";
 import { toCacheUrl } from "@main/utils/protocol";
 import type {
   MotionCoverResult,
@@ -45,9 +54,13 @@ const STOREFRONTS = ["hk", "tw", "us"];
 /** 变体短边下限（px） */
 const TARGET_SIZE = 768;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-/** iTunes Search 约 20 次/分钟限流 */
-const ITUNES_INTERVAL_MS = 3000;
-const TIMEOUT_MS = 15_000;
+/** 方案 2 备选封面与原封面允许的最大 CIELAB 色差（超出则视为不同视觉体系不采用） */
+export const MAX_FALLBACK_COVER_DELTA_E = 45;
+/** iTunes Search 请求最小间隔，降低等待并兼顾限流重试 */
+const ITUNES_INTERVAL_MS = 400;
+/** AM 优先并发竞争上限，留足多门店检索与方案 2 主色校验耗时，超时后平滑回退到 QM / NCM */
+const AM_RACE_TIMEOUT_MS = 9000;
+const TIMEOUT_MS = 12_000;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
@@ -61,7 +74,115 @@ interface ItunesSong {
   collectionName?: string;
   trackTimeMillis?: number;
   collectionId?: number;
+  artworkUrl100?: string;
 }
+
+type FallbackCandidate = LyricCandidate<number> & { artworkUrl100?: string };
+
+/**
+ * 从 16x16 BGRA 位图提取饱和度加权主色 RGB（抑制黑白灰边框稀释封面主色调）
+ * @param bgra - Electron nativeImage.toBitmap() 输出的 BGRA 像素缓冲区
+ * @returns 主色 [R, G, B]（0..255），无有效不透明像素时返回 null
+ */
+export const extractDominantRgbFromBitmap = (bgra: Uint8Array): [number, number, number] | null => {
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let totalWeight = 0;
+  for (let i = 0; i + 3 < bgra.length; i += 4) {
+    const b = bgra[i]!;
+    const g = bgra[i + 1]!;
+    const r = bgra[i + 2]!;
+    const a = bgra[i + 3]!;
+    if (a < 16) continue;
+    const maxCh = Math.max(r, g, b);
+    const minCh = Math.min(r, g, b);
+    const saturation = maxCh === 0 ? 0 : (maxCh - minCh) / maxCh;
+    const weight = (1 + saturation * 2.5) * (a / 255);
+    sumR += r * weight;
+    sumG += g * weight;
+    sumB += b * weight;
+    totalWeight += weight;
+  }
+  if (totalWeight <= 0) return null;
+  return [
+    Math.round(sumR / totalWeight),
+    Math.round(sumG / totalWeight),
+    Math.round(sumB / totalWeight),
+  ];
+};
+
+/**
+ * 将 sRGB 颜色转换到 CIE L*a*b* 色彩空间（D65 标准光源）
+ * @param rgb - RGB 颜色三元组（0..255）
+ * @returns CIELAB [L, a, b]
+ */
+export const rgbToLab = ([r8, g8, b8]: [number, number, number]): [number, number, number] => {
+  const linearize = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const r = linearize(r8);
+  const g = linearize(g8);
+  const b = linearize(b8);
+  const x = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
+  const y = (r * 0.2126729 + g * 0.7151522 + b * 0.072175) / 1.0;
+  const z = (r * 0.0193339 + g * 0.119192 + b * 0.9503041) / 1.08883;
+  const f = (t: number): number => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+};
+
+/**
+ * 计算两个 RGB 颜色的 CIE76 ΔE 感知色差
+ * @param c1 - 第一组 RGB
+ * @param c2 - 第二组 RGB
+ * @returns CIELAB ΔE 距离
+ */
+export const colorDeltaE = (c1: [number, number, number], c2: [number, number, number]): number => {
+  const [l1, a1, b1] = rgbToLab(c1);
+  const [l2, a2, b2] = rgbToLab(c2);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+};
+
+/**
+ * 加载封面缩略图并计算主色 RGB（仅方案 2 校验使用，读取或解码失败返回 null 不阻断主流程）
+ * @param coverUrl - 封面地址（支持 http/https/file/cover 协议）
+ * @param signal - 中止信号
+ * @returns 主色 [R, G, B] 或 null
+ */
+const loadCoverDominantRgb = async (
+  coverUrl: string | undefined,
+  signal: AbortSignal,
+): Promise<[number, number, number] | null> => {
+  const clean = coverUrl?.trim();
+  if (!clean) return null;
+  try {
+    let buffer: Buffer;
+    if (/^https?:\/\//i.test(clean)) {
+      const res = await request(clean, signal);
+      buffer = Buffer.from(await res.arrayBuffer());
+    } else if (clean.startsWith("file://")) {
+      buffer = await fs.readFile(new URL(clean));
+    } else if (clean.startsWith("cover://")) {
+      const fileName = path.basename(clean.slice("cover://".length).split("?")[0] || "");
+      if (!fileName) return null;
+      buffer = await fs.readFile(path.join(defaultCacheDir, "covers", fileName));
+    } else {
+      return null;
+    }
+    const { nativeImage } = await import("electron");
+    const image = nativeImage.createFromBuffer(buffer);
+    if (image.isEmpty()) return null;
+    const resized = image.resize({ width: 16, height: 16 });
+    return extractDominantRgbFromBitmap(resized.toBitmap());
+  } catch (error) {
+    if ((error as Error)?.name === "AbortError") throw error;
+    return null;
+  }
+};
 
 /** 专辑页数据中用到的部分 */
 interface AlbumPageData {
@@ -75,14 +196,35 @@ interface AlbumPageData {
   }[];
 }
 
-/** 当前曲目的 AM 任务，切到别的曲目时中止 */
-let active: {
-  fingerprint: string;
-  controller: AbortController;
-  task: Promise<MotionCoverResult | null>;
-} | null = null;
+/** 正在进行的动态封面任务池：按来源与画幅分组，仅在切换曲目时中止旧曲目任务 */
+const inflightTasks = new Map<
+  string,
+  {
+    trackFp: string;
+    controller: AbortController;
+    task: Promise<MotionCoverResult | null>;
+  }
+>();
+/** 下一首后台预载任务池：独立于当前播放任务，避免预载打断当前曲目的动态封面解析 */
+const preloadInflightTasks = new Map<
+  string,
+  {
+    trackFp: string;
+    controller: AbortController;
+    task: Promise<MotionCoverResult | null>;
+  }
+>();
 let itunesQueue: Promise<unknown> = Promise.resolve();
 let lastSearchAt = 0;
+
+/**
+ * 判断两个异步信号任意一个触发中止并创建合并信号
+ * @param parent - 外层控制信号
+ * @param timeoutMs - 超时时间（ms）
+ * @returns 组合信号
+ */
+const withTimeoutSignal = (parent: AbortSignal, timeoutMs = TIMEOUT_MS): AbortSignal =>
+  AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
 
 /**
  * 请求远端资源，非 2xx 抛错，避免把网络问题记成未命中
@@ -93,14 +235,14 @@ let lastSearchAt = 0;
 const request = async (url: string, signal: AbortSignal): Promise<Response> => {
   const res = await fetch(url, {
     headers: { "User-Agent": USER_AGENT },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    signal: withTimeoutSignal(signal),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
   return res;
 };
 
 /**
- * 串行排队调用 iTunes Search
+ * 串行排队调用 iTunes Search（含 429 退避单次重试）
  * @param term - 关键词
  * @param storefront - 地区
  * @param signal - 中止信号
@@ -113,21 +255,69 @@ const searchItunes = (
 ): Promise<ItunesSong[]> => {
   const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=10&country=${storefront}`;
   const task = itunesQueue.then(async () => {
-    // 已切走的曲目直接出队，不占限流间隔
     signal.throwIfAborted();
     await sleep(Math.max(0, lastSearchAt + ITUNES_INTERVAL_MS - Date.now()), undefined, {
       signal,
     });
     lastSearchAt = Date.now();
-    const body = (await (await request(url, signal)).json()) as { results?: ItunesSong[] };
-    return body.results ?? [];
+    try {
+      const body = (await (await request(url, signal)).json()) as { results?: ItunesSong[] };
+      return body.results ?? [];
+    } catch (error) {
+      if ((error as Error)?.message?.includes("HTTP 429")) {
+        await sleep(1200, undefined, { signal });
+        lastSearchAt = Date.now();
+        const body = (await (await request(url, signal)).json()) as { results?: ItunesSong[] };
+        return body.results ?? [];
+      }
+      throw error;
+    }
   });
   itunesQueue = task.catch(() => {});
   return task;
 };
 
 /**
- * 读取专辑页中的动态封面主列表
+ * 通过 Apple Music Catalog `amp-api` 获取专辑动态封面（绕过网页端按 IP 重定向首页导致失败的问题）
+ * @param collectionId - 专辑 ID
+ * @param storefront - 地区
+ * @param variant - 优先画幅
+ * @param signal - 中止信号
+ * @returns 主列表地址及实际画幅；无动态封面时为 null
+ */
+const fetchAlbumVideoFromCatalogApi = async (
+  collectionId: number,
+  storefront: string,
+  variant: MotionCoverVariant,
+  signal: AbortSignal,
+  allowRetry = true,
+): Promise<MotionCoverResult | null> => {
+  const token = await getDeveloperToken();
+  const url = `https://amp-api.music.apple.com/v1/catalog/${storefront}/albums/${collectionId}?extend=editorialVideo`;
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Origin: "https://music.apple.com",
+      Referer: "https://music.apple.com/",
+      Accept: "application/json",
+      "User-Agent": USER_AGENT,
+    },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+  });
+  if (res.status === 401 && allowRetry) {
+    invalidateDeveloperToken();
+    return fetchAlbumVideoFromCatalogApi(collectionId, storefront, variant, signal, false);
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`amp-api HTTP ${res.status} ${collectionId}`);
+  const body = (await res.json()) as {
+    data?: Array<{ attributes?: { editorialVideo?: EditorialVideoMap } }>;
+  };
+  return selectEditorialMotionCoverVideo(body.data?.[0]?.attributes?.editorialVideo, variant);
+};
+
+/**
+ * 读取专辑动态封面主列表（优先 amp-api 官方目录接口，必要时回退专辑页提取）
  * @param collectionId - 专辑 ID
  * @param storefront - 地区
  * @param variant - 优先画幅
@@ -140,6 +330,15 @@ const fetchAlbumVideo = async (
   variant: MotionCoverVariant,
   signal: AbortSignal,
 ): Promise<MotionCoverResult | null> => {
+  try {
+    return await fetchAlbumVideoFromCatalogApi(collectionId, storefront, variant, signal);
+  } catch (apiError) {
+    if ((apiError as Error)?.name === "AbortError") throw apiError;
+    motionCoverLog.warn(
+      `AM amp-api 获取失败 (${storefront}/${collectionId})，尝试网页回退`,
+      apiError,
+    );
+  }
   const html = await (
     await request(`https://music.apple.com/${storefront}/album/x/${collectionId}`, signal)
   ).text();
@@ -155,7 +354,7 @@ const fetchAlbumVideo = async (
 };
 
 /**
- * 匹配曲目所属专辑并取动态封面
+ * 匹配曲目并获取 AM 动态封面（方案 1：优先按专辑名匹配；方案 2：失败时按歌名+歌手名回退匹配）
  * @param track - 曲目
  * @param variant - 优先画幅
  * @param signal - 中止信号
@@ -176,49 +375,129 @@ const matchVideoUrl = async (
     ? `album|${variantCachePart(variant)}${normalize(album)}|${normalize(artistNames[0])}`
     : null;
   const albumRecord = albumKey ? getMotionCoverRecord(albumKey) : undefined;
-  if (albumRecord !== undefined) return albumRecord;
+  if (albumRecord) return albumRecord;
+
   const simplified: Track = {
     ...track,
     title,
     album: track.album && { ...track.album, name: album },
     artists: track.artists.map((artist, index) => ({ ...artist, name: artistNames[index] })),
   };
-  for (const storefront of STOREFRONTS) {
-    const songs = (await searchItunes(term, storefront, signal)).filter(
-      (song) => song.collectionId,
-    );
-    const texts = convertTexts(
-      songs.flatMap((song) => [
-        song.trackName ?? "",
-        song.artistName ?? "",
-        song.collectionName ?? "",
-      ]),
-      "t2s",
-    );
-    const candidates: LyricCandidate<number>[] = songs.map((song, index) => ({
-      name: texts[index * 3],
-      artist: texts[index * 3 + 1],
-      album: texts[index * 3 + 2],
-      duration: song.trackTimeMillis,
-      extra: song.collectionId!,
-    }));
-    const relatedCandidates = candidates.filter((candidate) =>
-      isRelatedAlbum(album, candidate.album ?? ""),
-    );
-    const best = pickBestCandidate(relatedCandidates, simplified);
-    if (!best) continue;
-    const collectionKey = `collection|${variantCachePart(variant)}${storefront}|${best.extra}`;
+  const fallbackPool: Array<{ storefront: string; candidates: FallbackCandidate[] }> = [];
+  const triedCollections = new Set<string>();
+  let lastStorefrontError: unknown = null;
+  let succeededStorefronts = 0;
+
+  const fetchCollectionCached = async (
+    storefront: string,
+    collectionId: number,
+  ): Promise<MotionCoverResult | null> => {
+    const collectionKey = `collection|${variantCachePart(variant)}${storefront}|${collectionId}`;
+    triedCollections.add(collectionKey);
     let video = getMotionCoverRecord(collectionKey);
     if (video === undefined) {
-      video = await fetchAlbumVideo(best.extra, storefront, variant, signal);
+      video = await fetchAlbumVideo(collectionId, storefront, variant, signal);
       setMotionCoverRecord(collectionKey, video);
     }
-    // 专辑名一致才共享，避免一首歌的误匹配扩散到整张专辑
-    if (albumKey && normalize(best.album) === normalize(album)) {
-      setMotionCoverRecord(albumKey, video);
-    }
-    if (!video) motionCoverLog.info(`${track.title}：AM 专辑无动态封面`);
     return video;
+  };
+
+  // 方案 1（优先）：按专辑名精确/包含关联匹配
+  for (const storefront of STOREFRONTS) {
+    try {
+      const songs = (await searchItunes(term, storefront, signal)).filter(
+        (song) => song.collectionId,
+      );
+      succeededStorefronts += 1;
+      const texts = convertTexts(
+        songs.flatMap((song) => [
+          song.trackName ?? "",
+          song.artistName ?? "",
+          song.collectionName ?? "",
+        ]),
+        "t2s",
+      );
+      const candidates: FallbackCandidate[] = songs.map((song, index) => ({
+        name: texts[index * 3],
+        artist: texts[index * 3 + 1],
+        album: texts[index * 3 + 2],
+        duration: song.trackTimeMillis,
+        extra: song.collectionId!,
+        artworkUrl100: song.artworkUrl100,
+      }));
+      fallbackPool.push({ storefront, candidates });
+      if (!normalize(album) || albumRecord === null) continue;
+      const relatedCandidates = candidates.filter((candidate) =>
+        isRelatedAlbum(album, candidate.album ?? ""),
+      );
+      const best = pickBestCandidate(relatedCandidates, simplified);
+      if (!best) continue;
+      const video = await fetchCollectionCached(storefront, best.extra);
+      // 专辑名一致才共享，避免一首歌的误匹配扩散到整张专辑
+      if (albumKey && normalize(best.album) === normalize(album)) {
+        setMotionCoverRecord(albumKey, video);
+      }
+      if (video) return video;
+    } catch (error) {
+      if ((error as Error)?.name === "AbortError") throw error;
+      lastStorefrontError = error;
+    }
+  }
+
+  // 方案 2（备选）：按歌名 + 歌手匹配候选专辑（校验原封面与候选封面主色差，避免误采异色封面）
+  const trackNoAlbum: Track = { ...simplified, album: undefined };
+  let originalRgbLoaded = false;
+  let originalRgb: [number, number, number] | null = null;
+  const ensureOriginalRgb = async (): Promise<[number, number, number] | null> => {
+    if (!originalRgbLoaded) {
+      originalRgbLoaded = true;
+      originalRgb = await loadCoverDominantRgb(track.cover, signal);
+    }
+    return originalRgb;
+  };
+
+  for (const { storefront, candidates } of fallbackPool) {
+    const remaining = [...candidates];
+    while (remaining.length > 0) {
+      const bestByTrack = pickBestCandidate(remaining, trackNoAlbum) as
+        FallbackCandidate | undefined;
+      if (!bestByTrack) break;
+      const idx = remaining.indexOf(bestByTrack);
+      if (idx >= 0) remaining.splice(idx, 1);
+
+      const collectionKey = `collection|${variantCachePart(variant)}${storefront}|${bestByTrack.extra}`;
+      if (triedCollections.has(collectionKey)) continue;
+
+      if (bestByTrack.artworkUrl100 && track.cover) {
+        const origRgb = await ensureOriginalRgb();
+        if (origRgb) {
+          const candRgb = await loadCoverDominantRgb(bestByTrack.artworkUrl100, signal);
+          if (candRgb) {
+            const deltaE = colorDeltaE(origRgb, candRgb);
+            if (deltaE > MAX_FALLBACK_COVER_DELTA_E) {
+              motionCoverLog.info(
+                `${track.title}：方案 2 候选专辑 (${bestByTrack.extra}) 主色差 ΔE=${deltaE.toFixed(1)} 过高，跳过`,
+              );
+              continue;
+            }
+          }
+        }
+      }
+
+      try {
+        const video = await fetchCollectionCached(storefront, bestByTrack.extra);
+        if (video) return video;
+      } catch (error) {
+        if ((error as Error)?.name === "AbortError") throw error;
+        lastStorefrontError = error;
+      }
+    }
+  }
+
+  if (lastStorefrontError) {
+    motionCoverLog.warn(`${track.title}：AM 门店查询异常`, lastStorefrontError);
+    // 全部门店均因瞬态网络/超时异常失败时抛出，避免将临时故障负缓存为无动态封面
+    if (succeededStorefronts === 0) throw lastStorefrontError;
   }
   motionCoverLog.info(`${track.title}：AM 未匹配`);
   return null;
@@ -389,32 +668,170 @@ const logFailure =
     return null;
   };
 
+const QM_CACHE_PREFIX = "qm:";
+
+/** 生成带 `qm|` 命名空间隔离的匹配缓存键 */
+const toQmKey = (key: string): string => `qm|${key}`;
+
+/** 生成 QM 动态封面本地共享缓存标识符（同 vid 共用一个文件） */
+const toQmClipKey = (vid: string): string => `${QM_CACHE_PREFIX}${vid}`;
+
 /**
- * 解析 AM 动态封面，同一曲目和画幅的并发请求合并
+ * 读取本地已缓存的 QM 动态封面文件，命中时刷新访问时间以维持 LRU 顺序
+ * @param track - 曲目
+ * @param qmFingerprint - 含 `qm|` 前缀的曲目指纹
+ * @returns cache:// 地址及实际画幅，未缓存时为 null
+ */
+const cachedQm = async (track: Track, qmFingerprint: string): Promise<MotionCoverResult | null> => {
+  const record = getMotionCoverRecord(qmFingerprint);
+  if (!record?.url.startsWith(QM_CACHE_PREFIX)) return null;
+  const file = clipPath(record.url);
+  if (!existsSync(file)) return null;
+  const now = new Date();
+  await fs.utimes(file, now, now);
+  motionCoverLog.info(`${track.title}：QM 已缓存`);
+  const url = toCacheUrl(file);
+  return url ? { url, variant: record.variant } : null;
+};
+
+/**
+ * 通过 QQ 音乐专辑或歌名+歌手回退匹配曲目动态封面 vid（方案 1 专辑名优先，方案 2 歌名+歌手备选）
+ * @param track - 曲目
+ * @param variant - 优先画幅
+ * @param signal - 外部中止信号
+ * @returns `qm:<vid>` 标识及实际画幅，无动态封面或未匹配时为 null
+ */
+const matchQmVideo = async (
+  track: Track,
+  variant: MotionCoverVariant,
+  signal: AbortSignal,
+): Promise<MotionCoverResult | null> => {
+  // 方案 1（直查专辑 MID）：命中即返回；无动态封面时继续走歌名+歌手备选检索
+  const directAlbumMid =
+    track.source === "qqmusic" && track.album?.id && !/^\d+$/.test(track.album.id)
+      ? track.album.id
+      : "";
+  if (directAlbumMid) {
+    const midKey = toQmKey(`albumMid|${variantCachePart(variant)}${directAlbumMid}`);
+    let record = getMotionCoverRecord(midKey);
+    if (record === undefined) {
+      const matched = await fetchQmAlbumDynamicCover(directAlbumMid, variant, signal);
+      record = matched ? { url: toQmClipKey(matched.vid), variant: matched.variant } : null;
+      setMotionCoverRecord(midKey, record);
+    }
+    if (record) return record;
+  }
+
+  const term = buildLyricSearchKeyword(track);
+  const [title, album, ...artistNames] = convertTexts(
+    [track.title, track.album?.name ?? "", ...track.artists.map((artist) => artist.name)],
+    "t2s",
+  );
+  const albumKey = album
+    ? toQmKey(`album|${variantCachePart(variant)}${normalize(album)}|${normalize(artistNames[0])}`)
+    : null;
+  const albumRecord = albumKey ? getMotionCoverRecord(albumKey) : undefined;
+  if (albumRecord) return albumRecord;
+
+  const simplified: Track = {
+    ...track,
+    title,
+    album: track.album && { ...track.album, name: album },
+    artists: track.artists.map((artist, index) => ({ ...artist, name: artistNames[index] })),
+  };
+  const songs = await searchQmAlbumMidCandidates(term, signal);
+  const texts = convertTexts(
+    songs.flatMap((song) => [song.name, song.artist, song.album]),
+    "t2s",
+  );
+  const candidates: LyricCandidate<string>[] = songs.map((song, index) => ({
+    name: texts[index * 3],
+    artist: texts[index * 3 + 1],
+    album: texts[index * 3 + 2],
+    duration: song.duration,
+    extra: song.albumMid,
+  }));
+
+  const fetchMidCached = async (albumMid: string): Promise<MotionCoverResult | null> => {
+    const midKey = toQmKey(`albumMid|${variantCachePart(variant)}${albumMid}`);
+    let record = getMotionCoverRecord(midKey);
+    if (record === undefined) {
+      const matched = await fetchQmAlbumDynamicCover(albumMid, variant, signal);
+      record = matched ? { url: toQmClipKey(matched.vid), variant: matched.variant } : null;
+      setMotionCoverRecord(midKey, record);
+    }
+    return record;
+  };
+
+  let triedAlbumMid = directAlbumMid;
+  if (normalize(album) && albumRecord !== null) {
+    const relatedCandidates = candidates.filter((candidate) =>
+      isRelatedAlbum(album, candidate.album ?? ""),
+    );
+    const best = pickBestCandidate(relatedCandidates, simplified);
+    if (best) {
+      triedAlbumMid = best.extra;
+      const record = await fetchMidCached(best.extra);
+      if (albumKey && normalize(best.album) === normalize(album)) {
+        setMotionCoverRecord(albumKey, record);
+      }
+      if (record) return record;
+    }
+  }
+
+  // 方案 2（备选）：按歌名 + 歌手匹配最佳候选专辑（不污染 albumKey 共享缓存）
+  const trackNoAlbum: Track = { ...simplified, album: undefined };
+  const bestByTrack = pickBestCandidate(candidates, trackNoAlbum);
+  if (bestByTrack && bestByTrack.extra !== triedAlbumMid) {
+    const fallbackRecord = await fetchMidCached(bestByTrack.extra);
+    if (fallbackRecord) return fallbackRecord;
+  }
+
+  motionCoverLog.info(`${track.title}：QM 未匹配`);
+  return null;
+};
+
+/**
+ * 解析 QQ 音乐动态封面并缓存 mp4 至本地目录
  * @param track - 曲目
  * @param fingerprint - 含画幅变体的曲目指纹
  * @param variant - 优先画幅
- * @returns cache:// 地址及实际画幅
+ * @param signal - 外部中止信号
+ * @returns cache:// 地址及实际画幅，无动态封面时为 null
  */
-const resolveAm = (
+const resolveQmUncached = async (
   track: Track,
   fingerprint: string,
   variant: MotionCoverVariant,
+  signal: AbortSignal,
 ): Promise<MotionCoverResult | null> => {
-  if (active?.fingerprint === fingerprint) return active.task;
-  const controller = new AbortController();
-  const task: Promise<MotionCoverResult | null> = resolveAmUncached(
-    track,
-    fingerprint,
-    variant,
-    controller.signal,
-  )
-    .catch(logFailure(track))
-    .finally(() => {
-      if (active?.task === task) active = null;
-    });
-  active = { fingerprint, controller, task };
-  return task;
+  const qmFingerprint = toQmKey(fingerprint);
+  const cached = await cachedQm(track, qmFingerprint);
+  if (cached) return cached;
+  let video = getMotionCoverRecord(qmFingerprint);
+  if (video === null) {
+    motionCoverLog.info(`${track.title}：QM 无动态封面`);
+    return null;
+  }
+  if (video === undefined) {
+    video = await matchQmVideo(track, variant, signal);
+    setMotionCoverRecord(qmFingerprint, video);
+    if (!video) return null;
+    // 同专辑其他曲目可能已下载共享文件
+    const shared = await cachedQm(track, qmFingerprint);
+    if (shared) return shared;
+  }
+  if (!video.url.startsWith(QM_CACHE_PREFIX)) return null;
+  const vid = video.url.slice(QM_CACHE_PREFIX.length);
+  const mp4Url = await fetchQmMotionCoverMp4Url(vid, MAX_FILE_BYTES, signal);
+  if (!mp4Url) return null;
+  const file = clipPath(video.url);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await download(mp4Url, file, signal);
+  motionCoverLog.info(`${track.title}：QM 已下载`);
+  await trimCache(path.dirname(file));
+  const url = toCacheUrl(file);
+  return url ? { url, variant: video.variant } : null;
 };
 
 /** 获取 NCM 动态封面，仅限已登录时的网易云曲目 */
@@ -424,30 +841,160 @@ const resolveNcm = async (track: Track): Promise<MotionCoverResult | null> => {
   const url = body?.data?.videoPlayUrl;
   return url ? { url, variant: "square" } : null;
 };
+
 /**
- * 获取曲目的动态封面
+ * 按 AM > QM > NCM 优先级并发解析动态封面，兼顾本地秒开与超时平滑降级
+ * @param track - 曲目
+ * @param fingerprint - 含画幅变体的曲目指纹
+ * @param variant - 优先画幅
+ * @param signal - 外部中止信号
+ * @returns 动态封面结果或 null
+ */
+const resolveAmFirst = async (
+  track: Track,
+  fingerprint: string,
+  variant: MotionCoverVariant,
+  signal: AbortSignal,
+): Promise<MotionCoverResult | null> => {
+  const cachedHitAm = await cachedAm(track, fingerprint).catch(() => null);
+  if (cachedHitAm || signal.aborted) return cachedHitAm;
+  const cachedHitQm = await cachedQm(track, toQmKey(fingerprint)).catch(() => null);
+  if (cachedHitQm || signal.aborted) return cachedHitQm;
+
+  const amController = new AbortController();
+  const qmController = new AbortController();
+  const onParentAbort = () => {
+    amController.abort();
+    qmController.abort();
+  };
+  signal.addEventListener("abort", onParentAbort, { once: true });
+
+  const amPromise = resolveAmUncached(track, fingerprint, variant, amController.signal).catch(
+    logFailure(track),
+  );
+  const qmPromise = resolveQmUncached(track, fingerprint, variant, qmController.signal).catch(
+    logFailure(track),
+  );
+  const ncmPromise = resolveNcm(track).catch(logFailure(track));
+
+  try {
+    const timedRace = new AbortController();
+    const amTimed = await Promise.race([
+      amPromise.then((res) => ({ done: true as const, res })),
+      sleep(
+        AM_RACE_TIMEOUT_MS,
+        { done: false as const, res: null },
+        { signal: timedRace.signal },
+      ).catch(() => ({ done: false as const, res: null })),
+    ]);
+    timedRace.abort();
+
+    if (signal.aborted) return null;
+    if (amTimed.done && amTimed.res) {
+      qmController.abort();
+      return amTimed.res;
+    }
+
+    const qmResult = await Promise.race([qmPromise, sleep(250, undefined)]);
+    if (signal.aborted) return null;
+    if (qmResult) {
+      amController.abort();
+      return qmResult;
+    }
+
+    const [amFull, qmFull, ncmFull] = await Promise.all([amPromise, qmPromise, ncmPromise]);
+    if (amFull) return amFull;
+    if (qmFull) return qmFull;
+    return ncmFull ?? null;
+  } finally {
+    signal.removeEventListener("abort", onParentAbort);
+    amController.abort();
+    qmController.abort();
+  }
+};
+
+/** 运行任务池去重调度（同任务池按曲目指纹保留或取消旧任务） */
+const runInPool = (
+  pool: typeof inflightTasks,
+  key: string,
+  trackFp: string,
+  runner: (signal: AbortSignal) => Promise<MotionCoverResult | null>,
+): Promise<MotionCoverResult | null> => {
+  const existing = pool.get(key);
+  if (existing) return existing.task;
+  const controller = new AbortController();
+  const task = runner(controller.signal).finally(() => {
+    const current = pool.get(key);
+    if (current?.task === task) pool.delete(key);
+  });
+  pool.set(key, { trackFp, controller, task });
+  return task;
+};
+
+const abortPoolStaleTasks = (pool: typeof inflightTasks, keepTrackFp?: string): void => {
+  for (const [key, entry] of pool) {
+    if (!keepTrackFp || entry.trackFp !== keepTrackFp) {
+      entry.controller.abort();
+      pool.delete(key);
+    }
+  }
+};
+
+const resolveWithPool = async (
+  pool: typeof inflightTasks,
+  track: Track,
+  source: MotionCoverSource,
+  variant: MotionCoverVariant,
+): Promise<MotionCoverResult | null> => {
+  if (source === "off" || !track.title || track.artists.length === 0) {
+    abortPoolStaleTasks(pool);
+    return null;
+  }
+  const trackFp = buildFingerprint(track);
+  const fingerprint = `${trackFp}${variant === "square" ? "" : `|${variant}`}`;
+  const taskKey = `${source}|${fingerprint}`;
+  abortPoolStaleTasks(pool, trackFp);
+
+  if (source === "ncm") return resolveNcm(track).catch(logFailure(track));
+  if (source === "qm") {
+    return runInPool(pool, taskKey, trackFp, (signal) =>
+      resolveQmUncached(track, fingerprint, variant, signal).catch(logFailure(track)),
+    );
+  }
+  if (source === "am") {
+    return runInPool(pool, taskKey, trackFp, (signal) =>
+      resolveAmUncached(track, fingerprint, variant, signal).catch(logFailure(track)),
+    );
+  }
+  // AM 优先（AM 最优先 → QM → NCM）
+  return runInPool(pool, taskKey, trackFp, (signal) =>
+    resolveAmFirst(track, fingerprint, variant, signal),
+  );
+};
+
+/**
+ * 获取当前正在播放曲目的动态封面
  * @param track - 曲目
  * @param source - 来源模式
  * @param variant - 优先画幅
  * @returns 视频地址及实际画幅，无动态封面或失败时为 null
  */
-export const resolveMotionCover = async (
+export const resolveMotionCover = (
   track: Track,
   source: MotionCoverSource,
   variant: MotionCoverVariant = "square",
-): Promise<MotionCoverResult | null> => {
-  if (source === "off" || !track.title || track.artists.length === 0) return null;
-  const fingerprint = `${buildFingerprint(track)}${variant === "square" ? "" : `|${variant}`}`;
-  // 切歌或切换画幅后，旧曲目的匹配与下载不再需要
-  if (active && active.fingerprint !== fingerprint) {
-    active.controller.abort();
-    active = null;
-  }
-  if (source === "ncm") return resolveNcm(track).catch(logFailure(track));
-  if (source === "am") return resolveAm(track, fingerprint, variant);
-  // AM 优先：已缓存直接用；否则先放 NCM，AM 在后台下载供下次播放，不中途切换
-  const cached = await cachedAm(track, fingerprint);
-  if (cached) return cached;
-  const am = resolveAm(track, fingerprint, variant);
-  return (await resolveNcm(track).catch(logFailure(track))) ?? am;
-};
+): Promise<MotionCoverResult | null> => resolveWithPool(inflightTasks, track, source, variant);
+
+/**
+ * 后台静默预加载下一首曲目的动态封面（使用独立任务池，绝不打断当前歌曲动态封面加载）
+ * @param track - 下一首曲目
+ * @param source - 来源模式
+ * @param variant - 优先画幅
+ * @returns 视频地址及实际画幅，无动态封面或失败时为 null
+ */
+export const preloadMotionCover = (
+  track: Track,
+  source: MotionCoverSource,
+  variant: MotionCoverVariant = "square",
+): Promise<MotionCoverResult | null> =>
+  resolveWithPool(preloadInflightTasks, track, source, variant);

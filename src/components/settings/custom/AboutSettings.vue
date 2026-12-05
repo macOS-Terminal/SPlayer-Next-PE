@@ -8,14 +8,12 @@ import {
   APP_VERSION,
   REPO_URL,
   REPO_NAME,
-  HOMEPAGE_URL,
   COPYRIGHT_HOLDER,
   IS_APPX,
   COMMIT_HASH,
   COMMIT_DATE,
 } from "@/utils/config";
 import IconLucideGithub from "~icons/lucide/github";
-import IconLucideRss from "~icons/lucide/rss";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 
@@ -84,8 +82,18 @@ interface Dependency {
   url: string;
 }
 
-/** 依赖的开源项目 */
+/** 依赖与致谢的开源项目 */
 const dependencies: Dependency[] = [
+  {
+    name: "SPlayer-Dev/SPlayer-Next",
+    descriptionKey: "settings.about.dependencies.upstream",
+    url: "https://github.com/SPlayer-Dev/SPlayer-Next",
+  },
+  {
+    name: "kid141252010/SPlayer-Next",
+    descriptionKey: "settings.about.dependencies.dolbyAtmos",
+    url: "https://github.com/kid141252010/SPlayer-Next",
+  },
   {
     name: "applemusic-like-lyrics",
     descriptionKey: "settings.about.dependencies.lyrics",
@@ -96,13 +104,15 @@ const dependencies: Dependency[] = [
     descriptionKey: "settings.about.dependencies.neteaseApi",
     url: "https://github.com/neteasecloudmusicapienhanced/api-enhanced",
   },
+  {
+    name: "zhr166/SPlayer-Next & Lyricify",
+    descriptionKey: "settings.about.dependencies.amBg",
+    url: "https://github.com/zhr166/SPlayer-Next",
+  },
 ];
 
 /** 社区与资讯入口 */
-const community = computed(() => [
-  { name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub },
-  { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideRss },
-]);
+const community = computed(() => [{ name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub }]);
 
 const developers = ref<Contributor[]>([]);
 const showAllDevelopers = ref(false);
@@ -148,7 +158,7 @@ onMounted(async () => {
             {{ t("settings.storeVersion") }}
           </STag>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <SButton
             variant="secondary"
             :loading="checking"
@@ -187,7 +197,10 @@ onMounted(async () => {
         <span class="w-0.75 h-4 rounded-full bg-primary" />
         {{ t("settings.section.specialThanks") }}
       </h3>
-      <div class="animate-slide-in-item grid grid-cols-3 gap-2.5" :style="itemStyle(6)">
+      <div
+        class="animate-slide-in-item grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+        :style="itemStyle(6)"
+      >
         <SCard
           v-for="dep in dependencies"
           :key="dep.name"
@@ -273,7 +286,10 @@ onMounted(async () => {
         <span class="w-0.75 h-4 rounded-full bg-primary" />
         {{ t("settings.section.community") }}
       </h3>
-      <div class="animate-slide-in-item grid grid-cols-3 gap-2.5" :style="itemStyle(10)">
+      <div
+        class="animate-slide-in-item grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+        :style="itemStyle(10)"
+      >
         <SCard
           v-for="item in community"
           :key="item.name"

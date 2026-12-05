@@ -1,0 +1,302 @@
+/* Liquid Glass 集成桥接样式：严格限定在 [data-ui-style="liquidGlass"] 下，避免影响原生样式 */
+
+/* 提升 Liquid Glass Portal 浮层层级，确保在设置弹窗（SDialog）与全屏播放器（FullPlayer）上方完整显示 */
+.lg-menu-portal {
+  z-index: 10050 !important;
+  -webkit-app-region: no-drag;
+}
+
+.lg-alert-portal {
+  z-index: 10200 !important;
+  -webkit-app-region: no-drag;
+}
+
+.lg-menu-portal *,
+.lg-alert-portal *,
+.lg-dock-ctx,
+.lg-dock-ctx *,
+.lg-widget-host,
+.lg-widget-host * {
+  -webkit-app-region: no-drag;
+}
+
+.lg-menu-portal .lg-menu-inner {
+  max-height: min(65vh, 420px);
+  overflow-y: auto;
+}
+
+/* 顶部自适应玻璃导航栏（不覆盖内部子按钮自身的 SVG 折射滤镜） */
+:root[data-ui-style="liquidGlass"] .lg-glass-bar {
+  background: rgba(var(--s-surface-panel, 250 250 252), 0.72) !important;
+  backdrop-filter: blur(22px) saturate(1.7);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-glass-bar {
+  background: rgba(var(--s-surface-panel, 20 22 28), 0.66) !important;
+}
+
+/* 横屏模式侧边栏固定低透明 Liquid Glass（不随透明度滑块改变，保留通透层次） */
+:root[data-ui-style="liquidGlass"] .lg-landscape-sidebar {
+  background: rgba(var(--s-surface-panel, 250 250 252), 0.56) !important;
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1),
+    0 12px 32px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-landscape-sidebar {
+  background: rgba(20, 22, 28, 0.48) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 36px rgba(0, 0, 0, 0.3);
+}
+
+/* 横屏底部播放控制栏 Liquid Glass 容器（薄透深浅磨砂底膜 + 高对比前景文字） */
+:root[data-ui-style="liquidGlass"] .lg-floating-player-bar {
+  background: rgba(252, 253, 255, 0.46) !important;
+  color: #0e1015;
+  font-weight: 600;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.16),
+    inset 0 1px 1px var(--lg-dock-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-ui-style="liquidGlass"] .lg-floating-player-bar .font-medium,
+:root[data-ui-style="liquidGlass"] .lg-floating-player-bar .text-sm {
+  font-weight: 700;
+  color: #0c0e13;
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-floating-player-bar {
+  background: rgba(16, 18, 24, 0.5) !important;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.42),
+    inset 0 1px 1px var(--lg-dock-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.2);
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-floating-player-bar .font-medium,
+:root[data-ui-style="liquidGlass"].dark .lg-floating-player-bar .text-sm {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+/* 遵循 Liquid Glass 指南第 4 条：玻璃控件表面绝不叠加 CSS backdrop-blur-*，保留 clear 光学折射 */
+:root[data-ui-style="liquidGlass"] .lg-nav-glass-btn,
+:root[data-ui-style="liquidGlass"] .lg-glass-btn {
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    inset 0 1px 0.8px rgba(255, 255, 255, 0.28),
+    0 4px 14px rgba(0, 0, 0, 0.12);
+}
+
+/* Popover 与右键菜单在 Liquid Glass 模式下采用玻璃折射面与弹性弹出动效 */
+:root[data-ui-style="liquidGlass"] .lg-menu-content {
+  border-radius: 22px !important;
+  background: rgba(var(--s-surface-panel, 245 246 250), 0.72) !important;
+  backdrop-filter: blur(24px) saturate(1.75);
+  -webkit-backdrop-filter: blur(24px) saturate(1.75);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.48),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.08);
+  transform-origin: var(
+    --reka-popover-content-transform-origin,
+    var(--reka-context-menu-content-transform-origin, center top)
+  );
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-menu-content {
+  background: rgba(24, 26, 34, 0.74) !important;
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 22px 52px rgba(0, 0, 0, 0.5),
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.22);
+}
+
+@keyframes lg-spring-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+    filter: blur(4px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.018);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes lg-spring-pop-out {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.9);
+    filter: blur(3px);
+  }
+}
+
+:root[data-ui-style="liquidGlass"] .lg-menu-content[data-state="open"] {
+  animation: lg-spring-pop-in 0.24s cubic-bezier(0.22, 1.18, 0.36, 1) forwards !important;
+}
+
+:root[data-ui-style="liquidGlass"] .lg-menu-content[data-state="closed"] {
+  animation: lg-spring-pop-out 0.15s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+}
+
+/* 滑块卡片跟随应用主题自适应（不强制暗色圆角卡片） */
+.lg-slider-host .lg-slider-wrap {
+  width: 100%;
+  flex: 1 1 0%;
+}
+
+/* 紧凑型 Kube Liquid Glass 开关与滑块在设置行内按比例柔和缩放 */
+.lg-compact-toggle-host .lg-switch-track {
+  transform-origin: right center;
+}
+
+.lg-compact-slider-host .lg-slider-wrap {
+  width: 100%;
+  min-width: 120px;
+}
+
+/* Liquid Glass 选择器/下拉按钮跟随应用前景主题自适应 */
+.lg-widget-host .lg-yzrt-mini-drop {
+  color: rgb(var(--s-primary));
+  background: rgba(var(--s-on-surface), 0.06);
+  border-color: rgba(var(--s-on-surface), 0.14);
+}
+
+.lg-widget-host .lg-yzrt-mini-circle {
+  color: rgb(var(--s-on-surface));
+  background: rgba(var(--s-on-surface), 0.06);
+  border-color: rgba(var(--s-on-surface), 0.14);
+}
+
+/* 悬浮底座：与主内容同层通透滚动，薄透深浅磨砂+加粗高对比文本强化可读性 */
+.lg-dock-host .lg-dock-bar {
+  bottom: 16px;
+}
+
+.lg-dock-host .lg-dock-left,
+.lg-dock-host .lg-dock-right {
+  background: rgba(252, 253, 255, 0.42) !important;
+}
+
+:root.dark .lg-dock-host .lg-dock-left,
+:root.dark .lg-dock-host .lg-dock-right {
+  background: rgba(16, 18, 24, 0.48) !important;
+}
+
+.lg-dock-host .lg-mini-player {
+  background: rgba(252, 253, 255, 0.46) !important;
+}
+
+:root.dark .lg-dock-host .lg-mini-player {
+  background: rgba(16, 18, 24, 0.52) !important;
+}
+
+.lg-dock-host .lg-mini-title {
+  font-weight: 700 !important;
+  color: #0e1015 !important;
+}
+
+.lg-dock-host .lg-mini-sub {
+  font-weight: 600 !important;
+  color: rgba(14, 16, 21, 0.78) !important;
+}
+
+:root.dark .lg-dock-host .lg-mini-title {
+  color: #ffffff !important;
+}
+
+:root.dark .lg-dock-host .lg-mini-sub {
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+
+.lg-dock-host .lg-dock-tab {
+  font-weight: 700;
+  color: rgba(14, 16, 21, 0.9);
+}
+
+:root.dark .lg-dock-host .lg-dock-tab {
+  color: rgba(255, 255, 255, 0.96);
+}
+
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed,
+:root[data-lg-follow-theme="true"]
+  .lg-dock-host
+  .lg-dock-bar.minimized:not(.search-mode)
+  .lg-dock-collapsed,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active svg,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed svg {
+  color: rgb(var(--lg-dock-accent, var(--s-primary))) !important;
+}
+
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed,
+:root[data-lg-follow-theme="false"]
+  .lg-dock-host
+  .lg-dock-bar.minimized:not(.search-mode)
+  .lg-dock-collapsed,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active svg,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed svg {
+  color: var(--lg-accent, rgb(var(--s-primary))) !important;
+}
+
+/* 类 iPadOS 分段药丸栏收紧高度与内边距 */
+.lg-pad-tabs-host .lg-pad-pill {
+  height: 34px;
+  padding: 3px;
+  border-radius: 17px;
+}
+
+.lg-pad-tabs-host .lg-pad-lens {
+  top: 3px;
+  left: 3px;
+  height: 28px;
+  border-radius: 14px;
+}
+
+.lg-pad-tabs-host .lg-pad-tab {
+  height: 28px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+.lg-dock-host .lg-mini-art {
+  overflow: hidden;
+}
+
+@media (max-width: 438px) {
+  .lg-dock-host .lg-dock-left {
+    width: calc(100% - 70px);
+  }
+
+  .lg-dock-host .lg-dock-bar.search-mode .lg-dock-right {
+    width: calc(100% - 70px);
+  }
+}

@@ -7,10 +7,6 @@ import { toast } from "@/composables/useToast";
 import { loadArtist as loadArtistService } from "@/services/artistLoader";
 import { fetchArtistSongs } from "@/apis/artist/netease";
 import { fetchQQMusicArtistSongs } from "@/apis/artist/qqmusic";
-import {
-  fetchAppleMusicArtistSongs,
-  fetchAppleMusicArtistReleases,
-} from "@/apis/artist/applemusic";
 import { navigateToAlbum } from "@/utils/navigate";
 import SongList from "@/components/list/SongList.vue";
 import { formatTime } from "@/utils/time";
@@ -45,15 +41,6 @@ let loadAbort: AbortController | null = null;
 const hasMoreSongs = ref(false);
 const loadingMore = ref(false);
 
-/** 唱片分类是否还有更多 */
-const hasMoreReleases = reactive<Record<string, boolean>>({
-  albums: false,
-  singles: false,
-  liveAlbums: false,
-  compilations: false,
-});
-const loadingMoreReleases = ref(false);
-
 /** 在线头像未到位时，用任一曲目的封面顶替 */
 const fallbackTrackCover = computed(() => artist.value?.tracks.find((t) => t.cover)?.cover);
 const preview = getCoverPreview(route.fullPath);
@@ -86,10 +73,6 @@ const loadArtist = async (): Promise<void> => {
   artist.value = null;
   error.value = "";
   hasMoreSongs.value = false;
-  hasMoreReleases.albums = false;
-  hasMoreReleases.singles = false;
-  hasMoreReleases.liveAlbums = false;
-  hasMoreReleases.compilations = false;
 
   try {
     await loadArtistService(source, id, {
@@ -104,12 +87,6 @@ const loadArtist = async (): Promise<void> => {
             hasMoreSongs.value = true;
           } else if (source === "qqmusic" && next.tracks.length < next.trackCount) {
             hasMoreSongs.value = true;
-          } else if (source === "applemusic") {
-            hasMoreSongs.value = next.hasMore?.songs ?? false;
-            hasMoreReleases.albums = next.hasMore?.albums ?? false;
-            hasMoreReleases.singles = next.hasMore?.singles ?? false;
-            hasMoreReleases.liveAlbums = next.hasMore?.liveAlbums ?? false;
-            hasMoreReleases.compilations = next.hasMore?.compilations ?? false;
           }
         }
       },
@@ -125,7 +102,7 @@ const loadArtist = async (): Promise<void> => {
 /** 触底加载歌曲 */
 const onReachBottom = async (): Promise<void> => {
   if (
-    (source !== "netease" && source !== "qqmusic" && source !== "applemusic") ||
+    (source !== "netease" && source !== "qqmusic") ||
     !hasMoreSongs.value ||
     loadingMore.value ||
     !artist.value
@@ -136,15 +113,7 @@ const onReachBottom = async (): Promise<void> => {
   try {
     let tracks: Track[] = [];
     let more = false;
-    if (source === "applemusic") {
-      const res = await fetchAppleMusicArtistSongs(
-        decodeURIComponent(id),
-        current.tracks.length,
-        25,
-      );
-      tracks = res.tracks;
-      more = res.more;
-    } else if (source === "qqmusic") {
+    if (source === "qqmusic") {
       const res = await fetchQQMusicArtistSongs(decodeURIComponent(id), current.tracks.length);
       tracks = res.tracks;
       more = res.more;
@@ -167,59 +136,6 @@ const onReachBottom = async (): Promise<void> => {
     hasMoreSongs.value = more;
   } finally {
     loadingMore.value = false;
-  }
-};
-
-const RELEASE_VIEW_MAP: Record<
-  string,
-  "full-albums" | "singles" | "live-albums" | "compilation-albums"
-> = {
-  albums: "full-albums",
-  singles: "singles",
-  liveAlbums: "live-albums",
-  compilations: "compilation-albums",
-};
-
-/**
- * 触底加载唱片（专辑/单曲/Live/合辑）
- * @param tabKey - 当前激活的唱片分类键
- */
-const onReachBottomReleases = async (
-  tabKey: "albums" | "singles" | "liveAlbums" | "compilations",
-): Promise<void> => {
-  if (
-    source !== "applemusic" ||
-    !hasMoreReleases[tabKey] ||
-    loadingMoreReleases.value ||
-    !artist.value
-  )
-    return;
-
-  const view = RELEASE_VIEW_MAP[tabKey];
-  if (!view) return;
-
-  const current = artist.value;
-  const currentList = (current[tabKey] || []) as CoverItem[];
-  loadingMoreReleases.value = true;
-  try {
-    const { items, more } = await fetchAppleMusicArtistReleases(
-      decodeURIComponent(id),
-      view,
-      currentList.length,
-      25,
-    );
-    if (loadAbort?.signal.aborted || artist.value?.id !== current.id) return;
-    if (items.length === 0) {
-      hasMoreReleases[tabKey] = false;
-      return;
-    }
-    artist.value = {
-      ...current,
-      [tabKey]: [...currentList, ...items],
-    };
-    hasMoreReleases[tabKey] = more;
-  } finally {
-    loadingMoreReleases.value = false;
   }
 };
 
@@ -504,9 +420,6 @@ const compilationItems = computed<CoverItem[]>(() => formatCoverList(artist.valu
               :items="albumItems"
               :padding-x="20"
               :padding-bottom="24"
-              :has-more="hasMoreReleases.albums"
-              :loading-more="loadingMoreReleases"
-              @reach-bottom="() => onReachBottomReleases('albums')"
               @click="
                 (item) =>
                   navigateToAlbum(item.title, {
@@ -524,9 +437,6 @@ const compilationItems = computed<CoverItem[]>(() => formatCoverList(artist.valu
               :items="singleItems"
               :padding-x="20"
               :padding-bottom="24"
-              :has-more="hasMoreReleases.singles"
-              :loading-more="loadingMoreReleases"
-              @reach-bottom="() => onReachBottomReleases('singles')"
               @click="
                 (item) =>
                   navigateToAlbum(item.title, {
@@ -544,9 +454,6 @@ const compilationItems = computed<CoverItem[]>(() => formatCoverList(artist.valu
               :items="liveAlbumItems"
               :padding-x="20"
               :padding-bottom="24"
-              :has-more="hasMoreReleases.liveAlbums"
-              :loading-more="loadingMoreReleases"
-              @reach-bottom="() => onReachBottomReleases('liveAlbums')"
               @click="
                 (item) =>
                   navigateToAlbum(item.title, {
@@ -564,9 +471,6 @@ const compilationItems = computed<CoverItem[]>(() => formatCoverList(artist.valu
               :items="compilationItems"
               :padding-x="20"
               :padding-bottom="24"
-              :has-more="hasMoreReleases.compilations"
-              :loading-more="loadingMoreReleases"
-              @reach-bottom="() => onReachBottomReleases('compilations')"
               @click="
                 (item) =>
                   navigateToAlbum(item.title, {

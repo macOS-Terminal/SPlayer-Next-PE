@@ -15,6 +15,7 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 	private lastYNum = -9999;
 	private lastOpacityNum = -1;
 	private lastBlurNum = -1;
+	private lastWillChange = "";
 	private lastBgSlideYNum = -9999;
 
 	constructor(
@@ -39,10 +40,15 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 		return this.element;
 	}
 
+	/** 当前元素是否已挂载在歌词容器中 */
+	public get isMounted(): boolean {
+		return this.element.parentElement !== null;
+	}
+
 	isInRenderRange(includeOverscan = true): boolean {
 		const top = this.posY.getCurrentPosition();
 
-		const index = this.lyricPlayer.currentLyricGroups.indexOf(this);
+		const index = this.groupIndex;
 		const height =
 			index !== -1
 				? this.lyricPlayer.getLineHeight(index)
@@ -60,7 +66,7 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 		if (!this.element.parentElement) {
 			const playerEl = this.lyricPlayer.getElement();
 			const groups = this.lyricPlayer.currentLyricGroups;
-			const myIndex = groups.indexOf(this);
+			const myIndex = this.groupIndex;
 
 			let referenceNode: HTMLElement | null = null;
 			if (myIndex !== -1) {
@@ -94,6 +100,16 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			}
 			this.element.remove();
 		}
+	}
+
+	/**
+	 * 额外检查已挂载但滑出渲染区等待卸载的组，确保 DOM 及时摘除后才进入休眠
+	 * @returns 是否仍有待处理动画或挂载清理
+	 */
+	override hasPendingMotion(): boolean {
+		return (
+			super.hasPendingMotion() || (this.isMounted && !this.isInRenderRange())
+		);
 	}
 
 	override update(delta: Duration = Duration.ZERO): void {
@@ -174,10 +190,18 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 	protected renderStyles(): void {
 		const style = this.element.style;
 
-		const currentY = this.posY.getCurrentPosition();
-		if (Math.abs(currentY - this.lastYNum) >= 0.001) {
+		// 量化位移并仅在位置发生变化或处于高亮区间时提升合成层，大幅降低 GPU 图层显存占用
+		const currentY = Math.round(this.posY.getCurrentPosition() * 4) * 0.25;
+		const posMoved = Math.abs(currentY - this.lastYNum) >= 0.25;
+		if (posMoved) {
 			this.lastYNum = currentY;
-			style.transform = `translateY(${currentY.toFixed(1)}px)`;
+			style.transform = `translate3d(0, ${currentY}px, 0)`;
+		}
+
+		const nextWillChange = this.isActive || posMoved ? "transform" : "auto";
+		if (this.lastWillChange !== nextWillChange) {
+			this.lastWillChange = nextWillChange;
+			style.willChange = nextWillChange;
 		}
 
 		if (Math.abs(this.opacity - this.lastOpacityNum) >= 0.05) {
@@ -185,10 +209,17 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			style.opacity = String(this.opacity);
 		}
 
-		const blurVal = Math.min(5, this.blur);
-		if (Math.abs(blurVal - this.lastBlurNum) >= 0.05) {
+		// 量化并封顶模糊半径，避免每帧整数化之外触发频繁离屏重绘
+		const clampedBlur = Math.min(4, this.blur);
+		const blurVal =
+			clampedBlur <= 0.1
+				? 0
+				: clampedBlur <= 1
+					? Math.round(clampedBlur * 2) * 0.5
+					: Math.round(clampedBlur);
+		if (blurVal !== this.lastBlurNum) {
 			this.lastBlurNum = blurVal;
-			style.filter = `blur(${blurVal.toFixed(2)}px)`;
+			style.filter = blurVal === 0 ? "" : `blur(${blurVal}px)`;
 		}
 
 		if (this.bgWrapper) {

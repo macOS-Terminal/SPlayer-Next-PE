@@ -2,7 +2,7 @@ import { defineConfig, type DefaultTheme, type UserConfig } from "vitepress";
 import llmstxt from "vitepress-plugin-llms";
 
 const socialLinks: DefaultTheme.SocialLink[] = [
-  { icon: "github", link: "https://github.com/SPlayer-Dev/SPlayer-Next" },
+  { icon: "github", link: "https://github.com/macOS-Terminal/SPlayer-Next-PE" },
 ];
 
 const zhTheme: DefaultTheme.Config = {
@@ -28,7 +28,7 @@ const zhTheme: DefaultTheme.Config = {
         { text: "隐私策略", link: "/privacy" },
       ],
     },
-    { text: "GitHub", link: "https://github.com/SPlayer-Dev/SPlayer-Next" },
+    { text: "GitHub", link: "https://github.com/macOS-Terminal/SPlayer-Next-PE" },
   ],
   sidebar: [
     {
@@ -36,6 +36,7 @@ const zhTheme: DefaultTheme.Config = {
       items: [
         { text: "下载", link: "/download" },
         { text: "使用指南", link: "/guide" },
+        { text: "Android 适配", link: "/android" },
         { text: "流媒体服务", link: "/streaming" },
         { text: "用户协议", link: "/agreement" },
         { text: "隐私策略", link: "/privacy" },
@@ -103,7 +104,7 @@ const zhTheme: DefaultTheme.Config = {
     copyright: "Copyright © 2025-present imsyy",
   },
   editLink: {
-    pattern: "https://github.com/SPlayer-Dev/SPlayer-Next/blob/dev/docs/:path?plain=1",
+    pattern: "https://github.com/macOS-Terminal/SPlayer-Next-PE/blob/dev/docs/:path?plain=1",
     text: "查看或编辑此页",
   },
   lastUpdated: {
@@ -135,7 +136,7 @@ const enTheme: DefaultTheme.Config = {
         { text: "Privacy Policy", link: "/en/privacy" },
       ],
     },
-    { text: "GitHub", link: "https://github.com/SPlayer-Dev/SPlayer-Next" },
+    { text: "GitHub", link: "https://github.com/macOS-Terminal/SPlayer-Next-PE" },
   ],
   sidebar: [
     {
@@ -143,6 +144,7 @@ const enTheme: DefaultTheme.Config = {
       items: [
         { text: "Download", link: "/en/download" },
         { text: "User Guide", link: "/en/guide" },
+        { text: "Android Adaptation", link: "/en/android" },
         { text: "Streaming Services", link: "/en/streaming" },
         { text: "User Agreement", link: "/en/agreement" },
         { text: "Privacy Policy", link: "/en/privacy" },
@@ -203,7 +205,7 @@ const enTheme: DefaultTheme.Config = {
     copyright: "Copyright © 2025-present imsyy",
   },
   editLink: {
-    pattern: "https://github.com/SPlayer-Dev/SPlayer-Next/blob/dev/docs/:path?plain=1",
+    pattern: "https://github.com/macOS-Terminal/SPlayer-Next-PE/blob/dev/docs/:path?plain=1",
     text: "View or edit this page",
   },
   lastUpdated: {
@@ -217,7 +219,7 @@ export default defineConfig({
   vite: {
     plugins: llmstxt({ workDir: "en" }) as unknown as NonNullable<UserConfig["vite"]>["plugins"],
   },
-  title: "SPlayer-Next",
+  title: "SPlayer-Next: Professional Edition",
   markdown: { math: true },
   srcExclude: ["superpowers/**"],
   head: [
@@ -248,7 +250,7 @@ export default defineConfig({
   },
   themeConfig: {
     logo: "/favicon.png",
-    siteTitle: "SPlayer-Next",
+    siteTitle: "SPlayer-Next: Professional Edition",
     socialLinks,
     search: {
       provider: "local",

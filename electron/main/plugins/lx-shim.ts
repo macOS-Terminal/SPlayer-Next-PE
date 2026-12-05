@@ -49,6 +49,8 @@ const HOST_TO_LX_QUALITY: Record<PluginQuality, string> = {
   hq: "320k",
   lossless: "flac",
   "hi-res": "flac24bit",
+  // lx 生态没有杜比档位，回落到最高无损作为兼容映射
+  dolby: "flac24bit",
 };
 
 const mapLxQualityToHost = (q: string): PluginQuality | null =>

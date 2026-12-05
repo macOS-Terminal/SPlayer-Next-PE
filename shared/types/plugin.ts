@@ -31,7 +31,7 @@ export type PluginAction =
  * - sq：有损 ≥ 192kbps
  * - lq：有损 < 192kbps
  */
-export type PluginQuality = "hi-res" | "lossless" | "hq" | "sq" | "lq";
+export type PluginQuality = "hi-res" | "lossless" | "hq" | "sq" | "lq" | "dolby";
 
 /** 插件可声明的权限清单 */
 export const PLUGIN_GRANTS = ["network", "control", "ui", "library", "api"] as const;
@@ -169,6 +169,14 @@ export interface PluginManifest {
   fileName: string;
 }
 
+/**
+ * 源的角色
+ *
+ * - `library`：独立曲库来源，可出现在搜索页的「插件」入口，曲目可被直接播放
+ * - `metadata`：只为其他来源补充元数据（歌词、封面、评论、匹配候选），不是可播放音源
+ */
+export type PluginSourceKind = "library" | "metadata";
+
 /** 单个源（如 kw/kg）的能力声明 */
 export interface SourceCapability {
   /** 展示名 */
@@ -177,6 +185,13 @@ export interface SourceCapability {
   actions: PluginAction[];
   /** 支持的音质 */
   qualities?: PluginQuality[];
+  /**
+   * 源的角色，缺省视为 `library` 以兼容旧插件
+   *
+   * 声明 `metadata` 的源即使注册了 `musicSearch` 也不会出现在搜索页的音源列表里，
+   * 只参与宿主内部按元数据取候选（例如歌词匹配）。
+   */
+  kind?: PluginSourceKind;
 }
 
 /** 插件运行状态 */
@@ -239,6 +254,21 @@ export interface MusicUrlRes {
   url: string;
   quality?: PluginQuality;
   expire?: number;
+  /**
+   * 取流时需要附加的请求头
+   *
+   * 某些 CDN（如 B 站音轨）强制校验 Referer，而原生音频引擎取流不发自定义头。
+   * 插件返回这些头后，宿主会把 url 换成 127.0.0.1 本地回环地址，由主进程代发请求并补齐头部。
+   */
+  headers?: Record<string, string>;
+  /**
+   * QMC 加密容器（mflac / mgg）的解密密钥，base64 编码
+   *
+   * 酷我等来源的高解析度档位返回的是加密音频，原生引擎无法直接解码；
+   * 插件把推导好的 QMC 密钥交给宿主后，宿主会在本地回环端口上边解密边供给音频，
+   * 并把 url 替换为对应的 127.0.0.1 地址。密钥由插件自行解出，宿主不参与密钥推导。
+   */
+  qmcKey?: string;
 }
 
 export interface MenuClickReq {
@@ -416,31 +446,6 @@ export interface HostApi {
 
   /** 设置变更回调：用户改设置后触发 */
   onSettingChange: (key: string, handler: (value: unknown) => void) => void;
-
-  /** Apple Music 本地流媒体代理扩展 */
-  appleMusic?: {
-    /**
-     * 等待首片与首个轨道密钥片完成真实解密后返回播放地址，准备失败时拒绝
-     * @param adamId - 曲目 ID
-     * @param m3u8Url - Apple 媒体清单地址
-     * @param upstreamUrl - 提供完整轨道模板的密钥服务
-     * @param token - 可选认证令牌
-     * @returns 支持完整文件字节 Range 的本地播放地址
-     */
-    getStreamUrl: (
-      adamId: string,
-      m3u8Url: string,
-      upstreamUrl: string,
-      token?: string,
-    ) => Promise<string>;
-    /** 尽力预热 init、密钥和换钥边界分片；播放仍须调用 getStreamUrl 检查就绪 */
-    prewarm: (
-      adamId: string,
-      m3u8Url: string,
-      upstreamUrl: string,
-      token?: string,
-    ) => Promise<void>;
-  };
 }
 
 /* ========== 沙箱 ↔ 主进程消息协议 ========== */
@@ -530,8 +535,6 @@ export type HostCallMethod =
   | "player.seek"
   | "player.setVolume"
   | "player.getPosition"
-  | "appleMusic.getStreamUrl"
-  | "appleMusic.prewarm"
   | "player.stop"
   | "player.playTrack"
   | "player.addToQueue"

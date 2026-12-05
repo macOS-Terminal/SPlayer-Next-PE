@@ -6,6 +6,7 @@ import {
   MeshGradientRenderer,
   IsolationRenderer,
   PixiRenderer,
+  TitaniumRenderer,
 } from "@applemusic-like-lyrics/core";
 import type { PlayerBgRenderer } from "@/types/settings";
 import { getFftFrame } from "@/services/playback";
@@ -14,6 +15,7 @@ import { getBassPulse, toAmllLowFreqVolume } from "@/services/audioFeatures";
 
 const RENDERER_MAP: Record<PlayerBgRenderer, new (canvas: HTMLCanvasElement) => BaseRenderer> = {
   mesh: MeshGradientRenderer,
+  titanium: TitaniumRenderer,
   isolation: IsolationRenderer,
   pixi: PixiRenderer,
 };

@@ -15,6 +15,8 @@ import song_list from "./song_list";
 import user_detail from "./user_detail";
 import song_url from "./song_url";
 import comment from "./comment";
+import dynamic_cover from "./dynamic_cover";
+import recommend_playlists from "./recommend_playlists";
 import { login_qr_key, login_qr_check } from "./login_qr";
 
 export const modules: Record<string, QMModule> = {
@@ -29,6 +31,8 @@ export const modules: Record<string, QMModule> = {
   user_detail,
   song_url,
   comment,
+  dynamic_cover,
+  recommend_playlists,
   login_qr_key,
   login_qr_check,
 };

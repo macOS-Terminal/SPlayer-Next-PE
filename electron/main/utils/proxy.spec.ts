@@ -1,111 +1,67 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-  config: { protocol: "off", host: "127.0.0.1", port: 7890 },
-  fetch: vi.fn(),
-  direct: vi.fn(),
-  http: vi.fn(),
-  socks: vi.fn(),
-  close: vi.fn(),
-  setGlobal: vi.fn(),
+vi.mock("electron", () => ({
+  app: { on: vi.fn() },
+  session: { defaultSession: { setProxy: vi.fn(async () => {}) } },
+  webContents: { getAllWebContents: () => [] },
 }));
-vi.mock("@main/store", () => ({ store: { get: () => mocks.config } }));
-vi.mock("@main/utils/logger", () => ({ systemLog: { info: vi.fn(), warn: vi.fn() } }));
-vi.mock("undici", () => {
-  return {
-    fetch: mocks.fetch,
-    setGlobalDispatcher: mocks.setGlobal,
-    Agent: class {
-      constructor(options: unknown) {
-        mocks.direct(options);
-      }
-    },
-    ProxyAgent: class {
-      close = mocks.close;
-      constructor(url: string) {
-        mocks.http(url);
-      }
-    },
-    Socks5ProxyAgent: class {
-      close = mocks.close;
-      constructor(url: string) {
-        mocks.socks(url);
-      }
-    },
-  };
-});
 
-// resetModules 后动态导入真实模块，隔离每个用例的连接池与全局代理状态。
-describe("代理连接池复用与切换", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
-    mocks.config = { protocol: "off", host: "127.0.0.1", port: 7890 };
-    mocks.fetch.mockResolvedValue(new Response("ok"));
-    mocks.close.mockResolvedValue(undefined);
+vi.mock("@main/store", () => ({
+  store: {
+    get: vi.fn(() => ({ protocol: "off", host: "", port: 0 })),
+  },
+}));
+
+vi.mock("@main/utils/logger", () => ({
+  systemLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+
+import { parseWindowsProxyOutput } from "./proxy";
+
+describe("parseWindowsProxyOutput", () => {
+  it("ProxyEnable 为 0 时返回 null", () => {
+    const raw = `
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings
+    ProxyEnable    REG_DWORD    0x0
+    ProxyServer    REG_SZ    127.0.0.1:7890
+`;
+    expect(parseWindowsProxyOutput(raw)).toBeNull();
   });
 
-  it("未配置代理时在途请求共用直连连接池", async () => {
-    const proxy = await import("./proxy");
-    expect(proxy.getNetworkProxyUrl()).toBeNull();
-    let complete!: (response: Response) => void;
-    mocks.fetch.mockReturnValueOnce(
-      new Promise<Response>((resolve) => {
-        complete = resolve;
-      }),
-    );
-    const first = proxy.fetchWithProxy("https://example.test/a");
-    await vi.dynamicImportSettled();
-    await proxy.fetchWithProxy("https://example.test/b");
-    complete(new Response("ok"));
-    await first;
-    expect(mocks.direct).toHaveBeenCalledOnce();
-    expect(mocks.fetch.mock.calls[0][1].dispatcher).toBe(mocks.fetch.mock.calls[1][1].dispatcher);
+  it("解析裸 host:port 为 http:// 地址", () => {
+    const raw = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    127.0.0.1:7897
+`;
+    expect(parseWindowsProxyOutput(raw)).toBe("http://127.0.0.1:7897");
   });
 
-  it("代理切换关闭旧连接池，HTTP 和 SOCKS 请求保留请求参数", async () => {
-    const proxy = await import("./proxy");
-    mocks.config.protocol = "http";
-    const signal = new AbortController().signal;
-    await proxy.fetchWithProxy("https://example.test", { method: "POST", signal });
-    await proxy.fetchWithProxy("https://example.test");
-    expect(mocks.http).toHaveBeenCalledOnce();
-    mocks.config.protocol = "socks5";
-    await proxy.fetchWithProxy("https://example.test");
-    expect(mocks.socks).toHaveBeenCalledWith("socks5://127.0.0.1:7890");
-    expect(mocks.close).toHaveBeenCalledOnce();
-    expect(mocks.fetch.mock.calls[0][1]).toMatchObject({ method: "POST", signal });
+  it("优先提取多协议串中的 https= 或 http= 并支持仅 https= 与 socks=", () => {
+    const multi = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892
+`;
+    expect(parseWindowsProxyOutput(multi)).toBe("http://127.0.0.1:7891");
+
+    const httpsOnly = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    https=127.0.0.1:8443
+`;
+    expect(parseWindowsProxyOutput(httpsOnly)).toBe("http://127.0.0.1:8443");
+
+    const socksOnly = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    socks=127.0.0.1:10808
+`;
+    expect(parseWindowsProxyOutput(socksOnly)).toBe("socks5://127.0.0.1:10808");
   });
 
-  it.each([
-    "http://127.0.0.1:1234/audio",
-    "https://music.apple.com/audio",
-    "https://audio-ssl.itunes.apple.com/audio",
-  ])("已配置代理时 %s 仍使用独立直连连接池", async (directUrl) => {
-    const proxy = await import("./proxy");
-    mocks.config.protocol = "http";
-    await proxy.fetchWithProxy("https://example.test/audio");
-    await proxy.fetchWithProxy(directUrl);
-    expect(mocks.http).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:7890");
-    expect(mocks.direct).toHaveBeenCalledOnce();
-    expect(mocks.fetch.mock.calls[1][1].dispatcher).not.toBe(
-      mocks.fetch.mock.calls[0][1].dispatcher,
-    );
-  });
-
-  it("全局 fetch 跟随代理开关，关闭状态不改动全局连接池", async () => {
-    const proxy = await import("./proxy");
-    await proxy.applyGlobalFetchProxy();
-    expect(mocks.setGlobal).not.toHaveBeenCalled();
-    mocks.config.protocol = "http";
-    await proxy.applyGlobalFetchProxy();
-    expect(mocks.http).toHaveBeenCalledWith("http://127.0.0.1:7890");
-    await proxy.fetchWithProxy("https://example.test");
-    expect(mocks.fetch.mock.calls[0][1].dispatcher).toBe(mocks.setGlobal.mock.calls[0][0]);
-    mocks.config.protocol = "off";
-    await proxy.applyGlobalFetchProxy();
-    expect(mocks.setGlobal).toHaveBeenCalledTimes(2);
-    expect(mocks.direct).toHaveBeenCalledWith(undefined);
-    expect(mocks.close).toHaveBeenCalledOnce();
+  it("保留已有的协议前缀", () => {
+    const prefixed = `
+    ProxyEnable    REG_DWORD    0x1
+    ProxyServer    REG_SZ    socks5://127.0.0.1:1080
+`;
+    expect(parseWindowsProxyOutput(prefixed)).toBe("socks5://127.0.0.1:1080");
   });
 });

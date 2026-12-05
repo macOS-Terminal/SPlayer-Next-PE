@@ -18,11 +18,11 @@ const qualityOpen = ref(false);
 /** 是否支持切换在线音质 */
 const canSwitchQuality = computed(() => isPlatform(media.track?.source) && !media.track?.cloud);
 
-/** 实际播放音质；详情加载前使用歌曲自身的音质信息。 */
+/** 实际播放音质；详情加载前使用歌曲自身的音质信息 */
 const quality = computed(() => media.detail?.quality ?? media.track?.quality);
 const qualityLabel = computed(() => getQualityLabel(quality.value));
 
-/** 是否为杜比全景声 */
+/** 是否为杜比全景声（以实际音源为准） */
 const isDolbyAtmos = computed(() => isDolbyAtmosQuality(quality.value));
 const dolbyAtmosTooltip = computed(() => {
   if (!isDolbyAtmos.value) return t("settings.songLevel.unsupportedHint");
@@ -36,6 +36,7 @@ const qualityOptions = computed<SSelectOption[]>(() => [
   { value: "hq", label: t("settings.songLevel.hq") },
   { value: "lossless", label: t("settings.songLevel.lossless") },
   { value: "hi-res", label: t("settings.songLevel.hi-res") },
+  { value: "dolby", label: t("settings.songLevel.dolby") },
 ]);
 
 /** 对象渲染模式与设置页使用同一份持久化配置 */

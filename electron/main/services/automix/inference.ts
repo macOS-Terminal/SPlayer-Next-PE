@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { playerLog } from "@main/utils/logger";
@@ -7,7 +8,20 @@ import { AUTOMIX_WORKER } from "./assets";
 
 let pending: Promise<unknown> = Promise.resolve();
 const shutdown = new AbortController();
+/** 同会话已通过模型前向校验的模型键集合，避免每首切歌重复执行校验推理 */
+const validatedModels = new Set<string>();
 app.once("before-quit", () => shutdown.abort());
+
+/**
+ * 为推理子进程计算线程上限，为音频解码与界面线程保留余量
+ * @returns 推荐的最大算子线程数
+ */
+const computeWorkerThreads = (): number => {
+  const cores = os.availableParallelism?.() ?? os.cpus().length;
+  if (cores <= 4) return Math.max(1, Math.floor(cores / 2));
+  if (cores >= 8) return Math.min(4, Math.max(2, Math.floor(cores / 2)));
+  return Math.min(3, Math.max(2, Math.floor(cores / 2)));
+};
 
 /**
  * 顺序运行模型任务，旧进程退出前不启动下一次分析
@@ -46,10 +60,32 @@ export const runAutoMixModel = <T>(
       reject(combined.reason);
       return;
     }
+    const modelPath = path.join(
+      automixDirs[kind],
+      kind === "beat" ? "beat-this.onnx" : "htdemucs.onnx",
+    );
+    const validationKey = `${kind}:${modelPath}`;
+    const maxThreads = computeWorkerThreads();
+    const skipValidate = validatedModels.has(validationKey);
     const child = spawn(path.join(automixDirs.runtime, AUTOMIX_WORKER), [], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        OMP_NUM_THREADS: String(maxThreads),
+        OPENBLAS_NUM_THREADS: String(maxThreads),
+        MKL_NUM_THREADS: String(maxThreads),
+        OMP_WAIT_POLICY: "PASSIVE",
+        GOMP_SPINCOUNT: "0",
+      },
     });
+    if (typeof child.pid === "number") {
+      try {
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW);
+      } catch {
+        // 子进程已退出或权限受限时忽略
+      }
+    }
     let stdout = "";
     let stderr = "";
     let failure: Error | undefined;
@@ -71,6 +107,8 @@ export const runAutoMixModel = <T>(
             backend: "DirectML" | "CPU";
           };
           if (result.windows.length !== windows.length) throw new Error("分析窗口数量不匹配");
+          if (validatedModels.size >= 8) validatedModels.clear();
+          validatedModels.add(validationKey);
           playerLog.info(kind === "beat" ? "AutoMix 节拍分析完成" : "AutoMix 声部分离完成", {
             memoryMb: result.memoryMb,
             seconds: Math.round(result.seconds * 1000) / 1000,
@@ -105,8 +143,10 @@ export const runAutoMixModel = <T>(
     child.stdin.end(
       JSON.stringify({
         kind,
-        model: path.join(automixDirs[kind], kind === "beat" ? "beat-this.onnx" : "htdemucs.onnx"),
+        model: modelPath,
         windows,
+        maxThreads,
+        skipValidate,
       }),
     );
   });

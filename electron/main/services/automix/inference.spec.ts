@@ -74,4 +74,50 @@ describe("独立模型进程与串行任务", () => {
     expect(task).not.toHaveBeenCalled();
     expect(await runAutoMixTask(new AbortController().signal, async () => 1)).toBe(1);
   });
+
+  it("限制推理子进程线程并在二次同模型调用时跳过重复校验", async () => {
+    const createChild = () =>
+      Object.assign(new EventEmitter(), {
+        pid: 999999,
+        kill: vi.fn(),
+        stdout: new EventEmitter(),
+        stderr: new EventEmitter(),
+        stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
+      });
+    const firstChild = createChild();
+    const secondChild = createChild();
+    mocks.spawn.mockReturnValueOnce(firstChild).mockReturnValueOnce(secondChild);
+    const { runAutoMixModel } = await import("./inference");
+
+    const first = runAutoMixModel("beat", windows, new AbortController().signal);
+    const spawnOptions = mocks.spawn.mock.calls[0]?.[2] as { env?: Record<string, string> };
+    expect(spawnOptions.env?.OMP_WAIT_POLICY).toBe("PASSIVE");
+    expect(spawnOptions.env?.GOMP_SPINCOUNT).toBe("0");
+    expect(Number(spawnOptions.env?.OMP_NUM_THREADS)).toBeGreaterThanOrEqual(1);
+    const firstPayload = JSON.parse(String(firstChild.stdin.end.mock.calls[0]?.[0])) as {
+      skipValidate: boolean;
+      maxThreads: number;
+    };
+    expect(firstPayload.skipValidate).toBe(false);
+    expect(firstPayload.maxThreads).toBeGreaterThanOrEqual(1);
+
+    firstChild.stdout.emit(
+      "data",
+      Buffer.from(JSON.stringify({ windows: [{ frames: 10 }], memoryMb: 50, seconds: 0.5 })),
+    );
+    firstChild.emit("close", 0);
+    await first;
+
+    const second = runAutoMixModel("beat", windows, new AbortController().signal);
+    const secondPayload = JSON.parse(String(secondChild.stdin.end.mock.calls[0]?.[0])) as {
+      skipValidate: boolean;
+    };
+    expect(secondPayload.skipValidate).toBe(true);
+    secondChild.stdout.emit(
+      "data",
+      Buffer.from(JSON.stringify({ windows: [{ frames: 10 }], memoryMb: 50, seconds: 0.4 })),
+    );
+    secondChild.emit("close", 0);
+    await second;
+  });
 });

@@ -82,7 +82,10 @@ const MIME_EXT: Record<string, string> = {
   "audio/mpeg": ".mp3",
   "audio/mp3": ".mp3",
   "audio/mp4": ".m4a",
+  "video/mp4": ".m4a",
   "audio/x-m4a": ".m4a",
+  "audio/eac3": ".m4a",
+  "audio/ac3": ".m4a",
   "audio/aac": ".aac",
   "audio/ogg": ".ogg",
   "audio/opus": ".opus",
@@ -103,6 +106,17 @@ const KNOWN_EXTS = new Set([
   ".wv",
   ".aiff",
 ]);
+
+/**
+ * 归一化音频扩展名（将容器后缀如 .mp4 统一映射为 .m4a）
+ * @param raw - 原始扩展名（含或不含点）
+ * @returns 带点的规范扩展名；不可识别时返回 undefined
+ */
+const normalizeAudioExt = (raw: string): string | undefined => {
+  const lower = (raw.startsWith(".") ? raw : `.${raw}`).toLowerCase();
+  const mapped = lower === ".mp4" ? ".m4a" : lower;
+  return KNOWN_EXTS.has(mapped) ? mapped : undefined;
+};
 
 /**
  * 从 Content-Disposition 的文件名里取扩展名
@@ -135,8 +149,8 @@ export const resolveExtension = (
   url: string,
 ): string => {
   if (declaredFormat) {
-    const ext = declaredFormat.startsWith(".") ? declaredFormat : `.${declaredFormat}`;
-    if (KNOWN_EXTS.has(ext.toLowerCase())) return ext.toLowerCase();
+    const ext = normalizeAudioExt(declaredFormat);
+    if (ext) return ext;
   }
   if (contentType) {
     const mime = contentType.split(";")[0].trim().toLowerCase();
@@ -144,8 +158,8 @@ export const resolveExtension = (
   }
   const match = url.split("?")[0].match(/\.([a-z0-9]{2,5})$/i);
   if (match) {
-    const ext = `.${match[1].toLowerCase()}`;
-    if (KNOWN_EXTS.has(ext)) return ext;
+    const ext = normalizeAudioExt(match[1]);
+    if (ext) return ext;
   }
   return ".mp3";
 };

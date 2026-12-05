@@ -19,6 +19,7 @@ pub async fn export_auto_mix_window(
     target: String,
 ) -> Result<u32> {
     tokio::task::spawn_blocking(move || {
+        let _priority = crate::priority::BackgroundThreadPriorityGuard::new();
         crate::analysis::export_stem_window(&source, start_seconds, end_seconds, tail, &target)
             .into_napi()
     })
@@ -53,6 +54,7 @@ pub async fn analyze_auto_mix(
     tail: bool,
 ) -> Result<JsAutoMixFeatures> {
     tokio::task::spawn_blocking(move || {
+        let _priority = crate::priority::BackgroundThreadPriorityGuard::new();
         let features = crate::analysis::analyze_audio(&source, start_seconds, end_seconds, tail)
             .into_napi()?;
         Ok(JsAutoMixFeatures {

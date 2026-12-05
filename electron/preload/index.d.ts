@@ -1,5 +1,6 @@
 import { ElectronAPI } from "@electron-toolkit/preload";
 import {
+  AlbumCoverOption,
   MotionCoverResult,
   MotionCoverSource,
   MotionCoverVariant,
@@ -101,6 +102,20 @@ declare global {
           source: MotionCoverSource,
           variant?: MotionCoverVariant,
         ) => Promise<MotionCoverResult | null>;
+        preload: (
+          track: Track,
+          source: MotionCoverSource,
+          variant?: MotionCoverVariant,
+        ) => Promise<MotionCoverResult | null>;
+      };
+      albumCovers: {
+        get: (track: Track) => Promise<AlbumCoverOption[]>;
+      };
+      matugen: {
+        read: (custom?: string) => Promise<{ color: string; path: string } | null>;
+        start: (custom?: string) => Promise<{ success: boolean }>;
+        stop: () => Promise<{ success: boolean }>;
+        onChanged: (callback: (color: string) => void) => () => void;
       };
       theme: {
         pickBackgroundImage: () => Promise<string | null>;

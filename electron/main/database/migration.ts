@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 
 /** 当前 schema 版本 */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 type TableInfoRow = { name: string };
 
@@ -58,6 +58,17 @@ export const migrate = (d: Database.Database): void => {
       d.exec("ALTER TABLE motion_cover_cache ADD COLUMN variant TEXT NOT NULL DEFAULT 'square'");
     }
     v = 5;
+  }
+
+  // v5 → v6: 本地歌单支持多平台完整曲目快照与自定义封面
+  if (v < 6) {
+    if (!hasColumn(d, "playlists", "custom_cover")) {
+      d.exec("ALTER TABLE playlists ADD COLUMN custom_cover TEXT");
+    }
+    if (!hasColumn(d, "playlist_tracks", "track_json")) {
+      d.exec("ALTER TABLE playlist_tracks ADD COLUMN track_json TEXT");
+    }
+    v = 6;
   }
 
   // 版本无关部分

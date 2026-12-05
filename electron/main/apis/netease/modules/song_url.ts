@@ -18,6 +18,31 @@ import type { NeteaseModule } from "../core/types";
 const song_url: NeteaseModule = (query, request) => {
   const ids = query.id ?? query.ids;
   const level = String(query.level ?? "exhigh");
+
+  // 杜比全景声：必须用客户端 eapi v1 端点 + level=dolby + encodeType=mp4。
+  // 网页端 weapi / 旧版 br=999000 都会被服务端降级成 flac 无损（实测），
+  // 因此这里走 eapi（桌面客户端身份），并显式传入 os=pc 的 header（由请求层装配）。
+  if (level === "dolby") {
+    const data: Record<string, unknown> = {
+      ids: `[${String(ids).split(",").join(",")}]`,
+      level: "dolby",
+      encodeType: "mp4",
+    };
+    const option = createOption(query, "eapi");
+    // 兜底注入 Windows PC 客户端参数；清除可能残留的 Linux 字段避免 os/appver 冲突触发 -460
+    const rawCookie = option.cookie;
+    const parsedCookie =
+      typeof rawCookie === "string" ? cookieToJson(rawCookie) : { ...(rawCookie || {}) };
+    delete parsedCookie.appver;
+    delete parsedCookie.osver;
+    delete parsedCookie.channel;
+    option.cookie = {
+      ...parsedCookie,
+      os: "pc",
+    };
+    return request("/api/song/enhance/player/url/v1", data, option);
+  }
+
   const data: Record<string, unknown> = {
     ids: `[${String(ids).split(",").join(",")}]`,
     level,

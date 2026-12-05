@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { vRipple } from "@/directives/ripple";
+import { useSettingsStore } from "@/stores/settings";
 
 export interface SButtonProps {
   /** 按钮类型 */
@@ -193,6 +194,8 @@ const variantStyles = {
   },
 };
 
+const settings = useSettingsStore();
+
 /** 计算按钮的变体类 */
 const variantClass = computed(() => {
   const styles = variantStyles[props.variant];
@@ -200,6 +203,14 @@ const variantClass = computed(() => {
   const classes: string[] = [styles[semanticType]];
   if (props.dashed && (props.variant === "outline" || props.variant === "bordered")) {
     classes.push("border-dashed");
+  }
+  if (
+    settings?.appearance?.uiStyle === "liquidGlass" &&
+    props.type !== "cover" &&
+    (props.round || props.circle) &&
+    (props.variant === "secondary" || props.variant === "tertiary" || props.variant === "outline")
+  ) {
+    classes.push("lg-glass-btn");
   }
   return classes;
 });

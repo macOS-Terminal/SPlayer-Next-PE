@@ -45,11 +45,11 @@ const props = withDefaults(defineProps<CoverListProps>(), {
 
 const { t } = useI18n();
 
-const { isFloatingBar, PLAYER_BAR_GAP } = useFloatingPlayerBar();
+const { isFloatingBar, floatingGap } = useFloatingPlayerBar();
 
 /** 虚拟模式底部 padding：悬浮播放栏下留白避免遮挡 */
 const virtualPaddingBottom = computed(() =>
-  isFloatingBar.value ? PLAYER_BAR_GAP : props.paddingBottom,
+  isFloatingBar.value ? floatingGap.value : props.paddingBottom,
 );
 
 const emit = defineEmits<{

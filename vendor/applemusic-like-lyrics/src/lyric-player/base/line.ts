@@ -87,6 +87,30 @@ export abstract class LyricLineBase extends EventTarget implements Disposable {
 			word.word.trim().length > 1
 		);
 	}
+	/**
+	 * 判断当前歌词行弹簧是否仍在运动
+	 * @returns 是否有未收敛弹簧
+	 */
+	hasActiveSprings(): boolean {
+		return !this.lineTransforms.scale.arrived();
+	}
+
+	/**
+	 * 获取当前歌词行是否存在待提交的样式脏标记
+	 * @returns 是否需要重绘样式
+	 */
+	get isDirty(): boolean {
+		return this.isUiDirty;
+	}
+
+	/**
+	 * 判断当前歌词行是否仍有未完成的动画或待提交样式
+	 * @returns 是否仍有待处理动画
+	 */
+	hasPendingMotion(): boolean {
+		return this.hasActiveSprings() || this.isUiDirty;
+	}
+
 	abstract update(delta?: Duration): void;
 	dispose(): void {}
 }

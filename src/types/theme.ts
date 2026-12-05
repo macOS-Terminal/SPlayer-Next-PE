@@ -2,7 +2,7 @@
 export type ThemeMode = "light" | "dark" | "system";
 
 /** 主题颜色来源 */
-export type ThemeSource = "default" | "custom" | "cover" | "solid";
+export type ThemeSource = "default" | "custom" | "cover" | "solid" | "matugen";
 
 /** 背景层外观风格 */
 export type AppearanceStyle = "solid" | "image";

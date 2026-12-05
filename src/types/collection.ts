@@ -16,6 +16,8 @@ export interface Collection {
   title: string;
   /** 封面 */
   cover?: string;
+  /** 用户手动设置的自定义封面 */
+  customCover?: string;
   /** 描述 */
   description?: string;
   /** 创建者/歌手 */

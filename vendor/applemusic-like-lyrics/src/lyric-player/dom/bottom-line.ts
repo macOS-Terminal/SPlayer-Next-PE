@@ -19,6 +19,7 @@ export class BottomLineEl implements BottomLine {
 	private top = 0;
 	private isFocused = false;
 	private blur = 0;
+	private isUiDirty = true;
 
 	private lastTransformStyle = "";
 	private lastFilterStyle = "";
@@ -98,7 +99,16 @@ export class BottomLineEl implements BottomLine {
 		} else {
 			this.blur = Math.min(5, blur);
 			this.lineTransforms.posY.setTargetPosition(top, delay);
+			this.isUiDirty = true;
 		}
+	}
+
+	/**
+	 * 判断底栏是否仍有未完成的位移动画或待提交样式
+	 * @returns 是否仍有待处理动画
+	 */
+	public hasPendingMotion(): boolean {
+		return !this.lineTransforms.posY.arrived() || this.isUiDirty;
 	}
 
 	/**
@@ -107,8 +117,14 @@ export class BottomLineEl implements BottomLine {
 	 */
 	public update(delta: Duration = Duration.ZERO): void {
 		if (!this.lyricPlayer.getEnableSpring()) return;
-		this.lineTransforms.posY.update(delta);
-		this.rebuildStyle();
+		const posMoving = !this.lineTransforms.posY.arrived();
+		if (posMoving) {
+			this.lineTransforms.posY.update(delta);
+			this.isUiDirty = true;
+		}
+		if (this.isUiDirty) {
+			this.rebuildStyle();
+		}
 	}
 
 	/**
@@ -116,6 +132,7 @@ export class BottomLineEl implements BottomLine {
 	 */
 	private rebuildStyle(): void {
 		const style = this.element.style;
+		this.isUiDirty = false;
 
 		const posY = this.lineTransforms.posY.getCurrentPosition().toFixed(2);
 		const transformStr = `translate(0px, ${posY}px)`;

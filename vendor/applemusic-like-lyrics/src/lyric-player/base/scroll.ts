@@ -319,6 +319,18 @@ export class ScrollInteractionEngine {
 
 	//#region 外部干预逻辑
 	/**
+	 * 当前是否处于滚动交互或惯性滚动状态
+	 * @returns 是否仍有活跃的滚动引擎任务
+	 */
+	public get isActive(): boolean {
+		return (
+			this.isInteracting ||
+			this.inertiaRafId !== 0 ||
+			this.wheelEndTimeoutId !== 0
+		);
+	}
+
+	/**
 	 * 滚动结束是否已超过 {@link AUTO_ALIGN_RESUME_DELAY_MS}
 	 */
 	public get canResumeAutoAlign(): boolean {

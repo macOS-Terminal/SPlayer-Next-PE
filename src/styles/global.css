@@ -9,6 +9,12 @@
   box-sizing: border-box;
   user-select: none;
   outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  overscroll-behavior-y: contain;
 }
 
 input,
@@ -240,4 +246,19 @@ html[data-appearance-style="image"] [role="alertdialog"] .bg-field {
 .route-zoom-leave-to {
   opacity: 0;
   transform: scale(1.02);
+}
+
+/* 触控设备交互优化：适度放大命中反馈并放宽平滑滚动体验 */
+@media (pointer: coarse) {
+  .s-slider-hitbox {
+    min-height: 30px;
+  }
+}
+
+.touch-pan-y {
+  touch-action: pan-y;
+}
+
+.touch-pan-x {
+  touch-action: pan-x;
 }

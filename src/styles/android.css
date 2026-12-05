@@ -1,0 +1,34 @@
+:root[data-platform="android"] {
+  --android-safe-top: 0px;
+  --android-safe-right: 0px;
+  --android-safe-bottom: 0px;
+  --android-safe-left: 0px;
+  --app-safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top));
+  --app-safe-right: max(env(safe-area-inset-right, 0px), var(--android-safe-right));
+  --app-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom));
+  --app-safe-left: max(env(safe-area-inset-left, 0px), var(--android-safe-left));
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-platform="android"] body {
+  padding-top: var(--app-safe-top);
+  padding-right: var(--app-safe-right);
+  padding-bottom: var(--app-safe-bottom);
+  padding-left: var(--app-safe-left);
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+/* Android 手机与平板竖屏下增大触控可点击舒适度 */
+:root[data-platform="android"][data-orientation="portrait"] button,
+:root[data-platform="android"][data-orientation="portrait"] [role="button"] {
+  touch-action: manipulation;
+}
+
+/* Android 平板竖屏或手机端防止溢出与滚动回弹透传 */
+:root[data-platform="android"][data-form-factor="tablet"][data-orientation="portrait"]
+  .lg-tabbar-shell,
+:root[data-platform="android"][data-form-factor="phone"] .lg-tabbar-shell {
+  padding-bottom: max(0px, var(--app-safe-bottom));
+}

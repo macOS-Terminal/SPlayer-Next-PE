@@ -86,6 +86,8 @@ export interface QMRequestOptions {
   autoRefresh?: boolean;
   /** 是否使用带 zzc 签名的 musics.fcg 网关 */
   signed?: boolean;
+  /** 外部中止信号 */
+  signal?: AbortSignal;
 }
 
 /** 发起一次 fcg POST */
@@ -94,6 +96,7 @@ const postRaw = async (
   extraHeaders?: Record<string, string>,
   useAuth = true,
   signed = false,
+  signal?: AbortSignal,
 ): Promise<FcgResponse> => {
   const cookies = useAuth ? getQQMusicCookies() : {};
   const cookieStr = sessionToCookieHeader(cookies);
@@ -123,7 +126,9 @@ const postRaw = async (
       ...extraHeaders,
     },
     body: payload,
-    signal: AbortSignal.timeout(8000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      : AbortSignal.timeout(8000),
   });
   return (await res.json()) as FcgResponse;
 };
@@ -213,10 +218,11 @@ export const qmRequest = async <T = unknown>(
 
   let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_RETRY; attempt++) {
+    options.signal?.throwIfAborted();
     try {
       const comm = buildComm();
       const body = { comm, request: { module, method, param } };
-      const data = await postRaw(body, undefined, useAuth, options.signed);
+      const data = await postRaw(body, undefined, useAuth, options.signed, options.signal);
       const outerCode = data.code ?? 0;
       const innerCode = data.request?.code ?? 0;
 
@@ -246,6 +252,7 @@ export const qmRequest = async <T = unknown>(
       }
       return data.request?.data as T;
     } catch (err) {
+      if (options.signal?.aborted) throw err;
       lastErr = err;
       if (attempt < MAX_RETRY) await delay(RETRY_BACKOFF);
     }

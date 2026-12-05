@@ -8,13 +8,14 @@ import { useSettingsStore } from "@/stores/settings";
 import { usePluginsStore } from "@/stores/plugins";
 import { useStatusStore } from "@/stores/status";
 import { useDownloadStore } from "@/stores/download";
+import { useAlbumCoversStore } from "@/stores/albumCovers";
 import { useCopyText } from "@/composables/useCopyText";
 import { toast } from "@/composables/useToast";
 import { buildDownloadQualityItems } from "@/composables/useDownload";
 import { getTrackShareUrl } from "@/utils/format/shareUrl";
 import { openExternal } from "@/utils/url";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
-import { fetchSongAlbums, fetchSongArtists } from "@/apis/song/applemusic";
+import { setPlayerExpanded } from "@/services/playerTransition";
 import IconPlay from "~icons/lucide/play";
 import IconListEnd from "~icons/lucide/list-end";
 import IconListPlus from "~icons/lucide/list-plus";
@@ -31,6 +32,8 @@ import IconSearch from "~icons/lucide/search";
 import IconMessageCircle from "~icons/lucide/message-circle";
 import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconPuzzle from "~icons/lucide/puzzle";
+import IconImage from "~icons/lucide/image";
+import IconCheck from "~icons/lucide/check";
 
 export interface TrackMenuOptions {
   /** 集合类型 */
@@ -53,6 +56,8 @@ export interface TrackMenuOptions {
   onDownload?: (track: Track, quality?: QualityLevel) => void;
   /** 从云盘删除回调 */
   onRemoveFromCloud?: (track: Track) => void;
+  /** 云盘歌曲纠错回调 */
+  onCloudMatch?: (track: Track) => void;
 }
 
 /**
@@ -70,7 +75,16 @@ export const useTrackMenu = (
   const settings = useSettingsStore();
   const plugins = usePluginsStore();
   const download = useDownloadStore();
+  const albumCovers = useAlbumCoversStore();
   const { copy } = useCopyText();
+
+  watch(
+    track,
+    (current) => {
+      if (current) void albumCovers.ensureLoaded(current);
+    },
+    { immediate: true },
+  );
   const isPlaylist = options.collectionType === "playlist";
   const isCloudView = options.collectionType === "cloud";
   const showPlay = !options.hidePlayActions;
@@ -81,21 +95,19 @@ export const useTrackMenu = (
     const isLocal = source === "local";
     const isCue = !!track.value?.cuePath;
     const showCloudRemove = isCloudView && track.value?.cloud === true;
-    const canAddToPlaylist = source === "local" || source === "netease";
+    // 本地歌单支持本地、网易云（含云盘/灰色/未购数字专辑）、QQ音乐与酷狗全平台曲目加入
+    const canAddToPlaylist =
+      source === "local" || source === "netease" || source === "qqmusic" || source === "kugou";
     const isOnline = !!getTrackShareUrl(track.value);
     const isAlbumLinkable =
       source !== "plugin" &&
       !!track.value?.album?.name &&
-      (source === "local" ||
-        !!track.value?.album.id ||
-        (source === "applemusic" && !!track.value?.id));
+      (source === "local" || !!track.value?.album.id);
     const isArtistLinkable =
       source !== "plugin" &&
       !!track.value?.artists?.length &&
       !!track.value?.artists[0]?.name &&
-      (source === "local" ||
-        !!track.value?.artists[0].id ||
-        (source === "applemusic" && !!track.value?.id));
+      (source === "local" || !!track.value?.artists[0].id);
     const base: DropdownMenuItem[] = [
       { key: "play", label: t("songList.context.play"), icon: markRaw(IconPlay), show: showPlay },
       {
@@ -176,10 +188,17 @@ export const useTrackMenu = (
         show: isLocal && !isCue,
       },
       {
+        key: "cloudMatch",
+        label: t("cloud.match.action"),
+        icon: markRaw(IconSquarePen),
+        separator: true,
+        show: showCloudRemove && !!options.onCloudMatch,
+      },
+      {
         key: "removeFromCloud",
         label: t("cloud.removeAction"),
         icon: markRaw(IconCloudOff),
-        separator: true,
+        separator: !options.onCloudMatch,
         show: showCloudRemove,
       },
       {
@@ -193,6 +212,29 @@ export const useTrackMenu = (
         label: t("comments.name"),
         icon: markRaw(IconMessageCircle),
       },
+      ...(() => {
+        const covers = albumCovers.getCovers(track.value);
+        if (covers.length <= 1) return [];
+        const activeId = albumCovers.getActiveCoverId(track.value);
+        return [
+          {
+            key: "switchAlbumCover",
+            label: t("songList.context.switchAlbumCover"),
+            icon: markRaw(IconImage),
+            separator: true,
+            children: covers.map((opt) => ({
+              key: `cover:${opt.id}`,
+              label:
+                opt.kind === "motion" || opt.id === "motion"
+                  ? t("songList.context.motionCover")
+                  : opt.variantCode
+                    ? t("songList.context.altCover", { code: opt.variantCode })
+                    : t("songList.context.mainCover"),
+              icon: opt.id === activeId ? markRaw(IconCheck) : undefined,
+            })),
+          },
+        ];
+      })(),
       {
         key: "more",
         label: t("songList.context.more"),
@@ -243,6 +285,22 @@ export const useTrackMenu = (
   const handleSelect = async (key: string): Promise<void> => {
     const current = track.value;
     if (!current) return;
+    // 切换数字专辑封面
+    if (key.startsWith("cover:")) {
+      const coverId = key.slice("cover:".length);
+      const matched = albumCovers.getCovers(current).find((opt) => opt.id === coverId);
+      if (matched) {
+        albumCovers.selectCover(current, matched);
+        const label =
+          matched.kind === "motion" || matched.id === "motion"
+            ? t("songList.context.motionCover")
+            : matched.variantCode
+              ? t("songList.context.altCover", { code: matched.variantCode })
+              : t("songList.context.mainCover");
+        toast.success(t("songList.toast.coverSwitched", { label }));
+      }
+      return;
+    }
     // 下载子菜单：download:<音质>，空音质表示默认
     if (key.startsWith("download:")) {
       const quality = key.slice("download:".length);
@@ -282,54 +340,23 @@ export const useTrackMenu = (
         break;
       case "goToAlbum": {
         if (!current.album?.name) break;
-        if (current.source === "applemusic" && !current.album?.id && current.id) {
-          try {
-            const albums = await fetchSongAlbums(current.id);
-            if (albums[0]?.id) {
-              if (current.album) current.album.id = albums[0].id;
-              navigateToAlbum(albums[0].name || current.album.name, {
-                source: current.source,
-                albumId: albums[0].id,
-                serverId: current.serverId,
-              });
-              break;
-            }
-          } catch (err) {
-            console.warn("[useTrackMenu] resolve song album failed:", err);
-          }
-        }
         navigateToAlbum(current.album.name, {
           source: current.source,
           albumId: current.album.id,
           serverId: current.serverId,
         });
+        if (status.isPlayerExpanded) setPlayerExpanded(false);
         break;
       }
       case "goToArtist": {
         const firstArtist = current.artists?.[0];
         if (!firstArtist?.name) break;
-        if (current.source === "applemusic" && !firstArtist.id && current.id) {
-          try {
-            const artists = await fetchSongArtists(current.id);
-            const target = artists.find((a) => a.name === firstArtist.name) || artists[0];
-            if (target?.id) {
-              firstArtist.id = target.id;
-              navigateToArtist(target.name || firstArtist.name, {
-                source: current.source,
-                artistId: target.id,
-                serverId: current.serverId,
-              });
-              break;
-            }
-          } catch (err) {
-            console.warn("[useTrackMenu] resolve song artist failed:", err);
-          }
-        }
         navigateToArtist(firstArtist.name, {
           source: current.source,
           artistId: firstArtist.id,
           serverId: current.serverId,
         });
+        if (status.isPlayerExpanded) setPlayerExpanded(false);
         break;
       }
       case "showInExplorer":
@@ -362,6 +389,9 @@ export const useTrackMenu = (
       case "removeFromCloud":
         options.onRemoveFromCloud?.(current);
         break;
+      case "cloudMatch":
+        options.onCloudMatch?.(current);
+        break;
       case "searchSame":
         router.push({
           path: "/search",
@@ -372,6 +402,7 @@ export const useTrackMenu = (
               : {}),
           },
         });
+        if (status.isPlayerExpanded) setPlayerExpanded(false);
         break;
       case "comments":
         status.showComments(current);
@@ -388,5 +419,21 @@ export const useTrackMenu = (
     }
   };
 
-  return { items, handleSelect };
+  /** 液态玻璃菜单顶部三键快捷操作（优先从可见叶节点选取） */
+  const quickActions = computed<DropdownMenuItem[]>(() => {
+    const priority = showPlay
+      ? ["play", "playNext", "addToPlaylist", "goToAlbum", "goToArtist", "copyTitle"]
+      : ["addToPlaylist", "goToAlbum", "goToArtist", "comments", "searchSame", "copyTitle"];
+    const picked: DropdownMenuItem[] = [];
+    for (const key of priority) {
+      const found = items.value.find(
+        (item) => item.key === key && item.show !== false && !item.children?.length,
+      );
+      if (found) picked.push(found);
+      if (picked.length >= 3) break;
+    }
+    return picked;
+  });
+
+  return { items, quickActions, handleSelect };
 };

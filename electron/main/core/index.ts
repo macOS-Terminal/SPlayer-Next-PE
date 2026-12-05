@@ -39,7 +39,6 @@ import {
 } from "@main/services/orpheus";
 import { extractAudioFiles, captureAudioFiles } from "@main/services/externalFile";
 import { syncProxyEnv } from "@main/utils/proxy";
-import { initAppleMusicService } from "@main/services/appleMusic";
 import { completePendingDataReset } from "@main/services/dataReset";
 
 /**
@@ -171,8 +170,6 @@ export const initApp = (): void => {
     // 注册全局快捷键
     initGlobalHotkey();
     initUpdater();
-    // 启动 Apple Music 本地流媒体代理
-    void initAppleMusicService();
     // 周期记录各进程内存
     setTimeout(logProcessMemory, MEMORY_LOG_FIRST_DELAY_MS);
     setInterval(logProcessMemory, MEMORY_LOG_INTERVAL_MS);

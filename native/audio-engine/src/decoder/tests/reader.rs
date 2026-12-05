@@ -1,9 +1,9 @@
 use super::*;
 use std::io::Cursor;
 
-fn mono_wav() -> Vec<u8> {
+/// 生成给解码器和 HTTP Range 用例使用的单声道 WAV
+fn mono_wav(frames: u32) -> Vec<u8> {
     let sample_rate = 48_000_u32;
-    let frames = 1024_u32;
     let data_size = frames * 2;
     let mut bytes = Vec::with_capacity(44 + data_size as usize);
     bytes.extend_from_slice(b"RIFF");
@@ -25,7 +25,7 @@ fn mono_wav() -> Vec<u8> {
 
 #[test]
 fn playback_and_fft_resamplers_use_independent_channel_counts() {
-    let mut reader = AudioReader::new(Cursor::new(mono_wav())).unwrap();
+    let mut reader = AudioReader::new(Cursor::new(mono_wav(1024))).unwrap();
     assert_eq!(reader.source_info().channels, 1);
     let (mut player_resampler, mut fft_resampler) = build_resamplers(&reader, 48_000, 6).unwrap();
     let frame = reader.receive_frame().unwrap().unwrap();
@@ -68,6 +68,55 @@ fn lazy_seek_preserves_real_tail_bytes_for_all_read_sizes() {
     }
 }
 
+#[test]
+fn range_denial_survives_ffmpeg_seek() {
+    use crate::error::AudioErrorKind;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let refused = Arc::new(AtomicBool::new(false));
+    let reject_requests = Arc::clone(&refused);
+    let denied = Arc::new(AtomicUsize::new(0));
+    let rejected_count = Arc::clone(&denied);
+    let server = httpmock::MockServer::start();
+    let bytes = mono_wav(480_000);
+    server.mock(|when, then| {
+        when.path("/audio.wav");
+        then.respond_with(move |request| {
+            if reject_requests.load(Ordering::Relaxed) {
+                rejected_count.fetch_add(1, Ordering::Relaxed);
+                return httpmock::HttpMockResponse::builder().status(403).build();
+            }
+            let headers = request.headers();
+            let range = headers.get("range").unwrap().to_str().unwrap();
+            let start: usize = range
+                .strip_prefix("bytes=")
+                .unwrap()
+                .split('-')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            httpmock::HttpMockResponse::builder()
+                .status(206)
+                .header(
+                    "content-range",
+                    format!("bytes {start}-{}/{}", bytes.len() - 1, bytes.len()),
+                )
+                .body(bytes[start..].to_vec())
+                .build()
+        });
+    });
+    let (mut reader, _, failure) =
+        open_source(&server.url("/audio.wav"), HttpCancelHandle::new()).unwrap();
+    refused.store(true, Ordering::Relaxed);
+    let error = seek_reader(&mut reader, &failure, 8.0).unwrap_err();
+    assert_eq!(denied.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        AudioErrorKind::classify(&error),
+        AudioErrorKind::HttpStatus(403)
+    ));
+}
+
 const FRAGMENTED_ALAC: &[u8] = include_bytes!("fragmented-alac.m4a");
 
 struct TrackedAudio {
@@ -90,19 +139,18 @@ impl Seek for TrackedAudio {
     }
 }
 
-fn fragmented_reader(ignore_index: bool) -> (AudioReader, Arc<std::sync::atomic::AtomicU64>) {
+fn fragmented_reader() -> (AudioReader, Arc<std::sync::atomic::AtomicU64>) {
     let furthest_read = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let source = TrackedAudio {
         cursor: Cursor::new(FRAGMENTED_ALAC),
         furthest_read: Arc::clone(&furthest_read),
     };
-    let reader = AudioReader::with_options(
+    let reader = AudioReader::new(
         AudioInput::new(LazySeekHttpSource::new(
             source,
             Some(FRAGMENTED_ALAC.len() as u64),
         ))
         .unwrap(),
-        AudioReaderOptions { ignore_index },
     )
     .unwrap();
     (reader, furthest_read)
@@ -126,27 +174,17 @@ fn read_fragmented_pcm(reader: &mut AudioReader) -> Vec<f32> {
 }
 
 #[test]
-fn fragmented_stream_opens_without_scanning_later_fragments() {
-    // 48 秒的 440 Hz 单声道 ALAC，每片约 16 秒，无尾索引。
-    // 生成命令见 audio-engine/README.md，测试运行不依赖 ffmpeg 可执行文件。
-    let (mut reader, furthest_read) = fragmented_reader(true);
-    assert!(
-        furthest_read.load(std::sync::atomic::Ordering::Relaxed)
-            < (FRAGMENTED_ALAC.len() / 2) as u64,
-        "首播不应为了建立索引而读取后半首音频"
-    );
+fn fragmented_stream_can_decode_completely() {
+    let (mut reader, _furthest_read) = fragmented_reader();
     let pcm = read_fragmented_pcm(&mut reader);
     assert_eq!(pcm.len(), 48 * 8000, "顺序解码不得丢帧或提前结束");
-
-    let (mut indexed, _) = fragmented_reader(false);
-    assert_eq!(pcm, read_fragmented_pcm(&mut indexed));
 }
 
 #[test]
 fn fragmented_stream_can_seek_forward_before_indexing_and_back_again() {
-    let (mut reference, _) = fragmented_reader(false);
+    let (mut reference, _) = fragmented_reader();
     let expected = read_fragmented_pcm(&mut reference);
-    let (mut reader, _) = fragmented_reader(true);
+    let (mut reader, _) = fragmented_reader();
     for second in [32, 4] {
         reader
             .seek(Duration::from_secs(second), SeekMode::Accurate)
@@ -160,28 +198,11 @@ fn fragmented_stream_can_seek_forward_before_indexing_and_back_again() {
 }
 
 #[test]
-fn only_local_am_proxy_uses_lazy_fragment_indexing() {
-    assert!(is_am_stream(
-        "http://127.0.0.1:8862/am-stream?adamId=123&size=456&duration=48"
-    ));
-    for source in [
-        "https://example.com/am-stream?duration=48",
-        "http://127.0.0.1:8862/song.m4a?duration=48",
-        "http://127.0.0.1:8862/nested/am-stream?duration=48",
-        "http://127.0.0.1:8862/am-stream-other?duration=48",
-        "http://127.0.0.1.example.com:8862/am-stream?duration=48",
-        "C:/Music/am-stream.m4a",
-    ] {
-        assert!(!is_am_stream(source), "普通音源不应忽略索引: {source}");
-    }
-}
-
-#[test]
 fn accurate_seek_preserves_nonperiodic_stereo_samples_at_44100_hz() {
     let sample_rate = 44_100_u32;
     let frames = sample_rate * 6;
     let data_size = frames * 4;
-    let mut wav = mono_wav();
+    let mut wav = mono_wav(1024);
     wav.resize(44 + data_size as usize, 0);
     wav[4..8].copy_from_slice(&(36 + data_size).to_le_bytes());
     wav[22..24].copy_from_slice(&2_u16.to_le_bytes());

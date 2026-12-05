@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transition: vi.fn(),
   load: vi.fn(),
   stop: vi.fn(),
+  pauseImmediately: vi.fn(),
   seek: vi.fn(),
   metadata: vi.fn(),
   prepareTransition: vi.fn(),
@@ -41,6 +42,8 @@ vi.mock("@main/services/engine", () => {
     transitionToPrepared: mocks.transition,
     load: mocks.load,
     stop: mocks.stop,
+    pauseImmediately: mocks.pauseImmediately,
+    setOutputDevice: vi.fn(),
     seek: mocks.seek,
     getDuration: () => 10,
     getPosition: () => 5,
@@ -48,7 +51,7 @@ vi.mock("@main/services/engine", () => {
     getVolume: () => 1,
     getCoverRaw: () => null,
     getStatus: () => ({ state: "playing" }),
-    getSourceGeneration: () => mocks.generation,
+    getPlaybackGeneration: () => mocks.generation,
     setJocControls: mocks.jocControls,
     getJocScene: mocks.jocScene,
     getJocStatus: mocks.jocStatus,
@@ -95,8 +98,14 @@ vi.mock("@main/services/media", () => ({
 vi.mock("@main/services/nowPlaying", () => ({ prepareTransition: mocks.prepareTransition }));
 vi.mock("@main/services/device", () => ({
   cancelPendingReinit: vi.fn(),
+  pauseForDeviceSwitch: (p: { pauseImmediately?: () => void }) => {
+    p.pauseImmediately?.();
+    mocks.broadcast("player:event", { type: "pause" });
+  },
+  setPauseOnDeviceSwitch: vi.fn(),
   startDeviceMonitoring: vi.fn(),
   stopDeviceMonitoring: vi.fn(),
+  requestReinit: vi.fn(),
 }));
 vi.mock("@main/utils/broadcast", () => ({ sendToMain: mocks.broadcast }));
 vi.mock("@main/server/broadcast", () => ({ wsBroadcast: vi.fn() }));
@@ -145,7 +154,7 @@ const invoke = (name: string, ...args: unknown[]) => mocks.handlers.get(name)!(n
 
 describe("交接响应的主进程竞态保护", () => {
   it("窗口不存在时仍转发 JOC 低频状态", () => {
-    mocks.nativeEvent({ type: "jocStateChanged", jocActive: true });
+    mocks.nativeEvent({ type: "jocStateChanged", jocActive: true, generation: 0 });
     expect(mocks.broadcast).toHaveBeenCalledWith("player:event", {
       type: "jocStateChanged",
       data: { active: true },
@@ -203,6 +212,14 @@ describe("交接响应的主进程竞态保护", () => {
     // 每例必须重建模块内播放代次，静态导入无法隔离这些生命周期状态。
     const { registerPlayerIpc } = await import("./player");
     registerPlayerIpc();
+  });
+
+  it("按设置切换设备时立即暂停并通知正在换源的播放器", async () => {
+    expect(await invoke("player:setOutputDevice", "speakers", false)).toEqual({ success: true });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(await invoke("player:setOutputDevice", "headphones", true)).toEqual({ success: true });
+    expect(mocks.pauseImmediately).toHaveBeenCalledOnce();
+    expect(mocks.broadcast).toHaveBeenCalledWith("player:event", { type: "pause" });
   });
 
   it.each(["停止", "跳转", "重置", "加载新曲", "系统停止", "系统跳转"])(
@@ -284,7 +301,7 @@ describe("交接响应的主进程竞态保护", () => {
     expect(await invoke("player:load", "streaming://server/song", { meta: track })).toMatchObject({
       success: true,
     });
-    expect(mocks.load).toHaveBeenCalledWith("https://server/audio", true, undefined);
+    expect(mocks.load).toHaveBeenCalledWith("https://server/audio", true, undefined, undefined);
     expect(mocks.streamingStart).toHaveBeenCalledWith(
       track,
       { url: "https://server/audio", sessionId: "new-play" },
@@ -324,13 +341,27 @@ describe("交接响应的主进程竞态保护", () => {
     ["[NetworkUnreachable] connection refused", "NETWORK_ERROR"],
     ["[Device] output unavailable", "DEVICE_NOT_FOUND"],
     ["[Cancelled] superseded", "LOAD_SUPERSEDED"],
-    ["unclassified remote error", "NETWORK_ERROR"],
+    ["[HttpStatus:403] rejected by CDN", "PLAYBACK_FAILED"],
+    ["[NetworkTimeout] reconnect exhausted", "NETWORK_TIMEOUT"],
+    ["unclassified remote error", "UNKNOWN"],
   ])("远程音源保留原生错误分类 %s", async (message, error) => {
     mocks.load.mockRejectedValueOnce(new Error(message));
-    expect(await invoke("player:load", "https://music/song.flac", {})).toEqual({
+    expect(await invoke("player:load", "https://music/song.flac", {})).toMatchObject({
       success: false,
       error,
     });
+  });
+
+  it("已知地址过期时定位直接要求换址，不调用旧音源", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    await invoke("player:load", "https://music/song.flac", { refreshAt: 2000 });
+    clock.mockReturnValue(2000);
+    expect(await invoke("player:seek", 0, true)).toMatchObject({
+      success: false,
+      error: "MEDIA_URL_EXPIRED",
+    });
+    expect(mocks.seek).not.toHaveBeenCalled();
+    clock.mockRestore();
   });
 
   it("异步失败先清掉对应缓存再通知续播，重复事件不会再次失效", async () => {
@@ -339,8 +370,9 @@ describe("交接响应的主进程竞态保护", () => {
     await invoke("player:load", source);
     const event: JsPlayerEvent = {
       type: "sourceError",
-      source,
-      sourceGeneration: mocks.generation,
+      reason: "[DecodeFailed] broken cache",
+      position: 0,
+      generation: mocks.generation,
     };
     const { promise: invalidated, resolve: finish } = Promise.withResolvers<void>();
     mocks.invalidate.mockImplementationOnce(async (failed: string) => {
@@ -351,10 +383,15 @@ describe("交接响应的主进程竞态保护", () => {
     mocks.nativeEvent(event);
     mocks.nativeEvent(event);
     expect(mocks.invalidate).toHaveBeenCalledExactlyOnceWith(source);
-    expect(mocks.broadcast).not.toHaveBeenCalledWith("player:event", { type: "sourceError" });
     finish();
     await vi.waitFor(() =>
-      expect(mocks.broadcast).toHaveBeenCalledWith("player:event", { type: "sourceError" }),
+      expect(mocks.broadcast).toHaveBeenCalledWith(
+        "player:event",
+        expect.objectContaining({
+          type: "sourceError",
+          data: expect.objectContaining({ error: "FILE_DECODE_ERROR" }),
+        }),
+      ),
     );
     expect(mocks.cachedFiles.has(source)).toBe(false);
   });
@@ -369,8 +406,9 @@ describe("交接响应的主进程竞态保护", () => {
       await invoke("player:load", old);
       const oldEvent: JsPlayerEvent = {
         type: "sourceError",
-        source: old,
-        sourceGeneration: mocks.generation,
+        reason: "[DecodeFailed] old cache",
+        position: 0,
+        generation: mocks.generation,
       };
       if (action === "加载新曲") await invoke("player:load", fresh);
       if (action === "同源重新加载") await invoke("player:load", old);
@@ -383,27 +421,9 @@ describe("交接响应的主进程竞态保护", () => {
       expect(mocks.invalidate).not.toHaveBeenCalled();
       expect(mocks.cachedFiles.has(old)).toBe(true);
       expect(mocks.cachedFiles.has(fresh)).toBe(true);
-      expect(mocks.broadcast).not.toHaveBeenCalledWith("player:event", { type: "sourceError" });
+      expect(mocks.broadcast).not.toHaveBeenCalled();
     },
   );
-
-  it("失效等待期间切歌，不把旧失败通知应用到新曲", async () => {
-    await invoke("player:load", "cache/old.bin");
-    const generation = mocks.generation;
-    const { promise: invalidated, resolve: finish } = Promise.withResolvers<void>();
-    mocks.invalidate.mockImplementationOnce(() => invalidated);
-    mocks.nativeEvent({
-      type: "sourceError",
-      source: "cache/old.bin",
-      sourceGeneration: generation,
-    });
-    await invoke("player:load", "cache/new.bin");
-    mocks.broadcast.mockClear();
-    finish();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(mocks.broadcast).not.toHaveBeenCalledWith("player:event", { type: "sourceError" });
-  });
 
   it("被新加载取代的同步解码异常不删除同源新缓存", async () => {
     const { promise: failed, reject } = Promise.withResolvers<typeof meta>();
@@ -415,7 +435,7 @@ describe("交接响应的主进程竞态保护", () => {
     expect(mocks.invalidate).not.toHaveBeenCalled();
   });
 
-  it("旧实例回调即使来源和代次都碰巧一致，也不能失效新实例缓存", async () => {
+  it("旧实例回调即使代次碰巧一致，也不能失效新实例缓存", async () => {
     const source = "cache/same.bin";
     mocks.cachedFiles.add(source);
     await invoke("player:load", source);
@@ -423,11 +443,16 @@ describe("交接响应的主进程竞态保护", () => {
     mocks.recreatePlayer();
     await invoke("player:load", source);
     mocks.broadcast.mockClear();
-    oldCallback({ type: "sourceError", source, sourceGeneration: mocks.generation });
+    oldCallback({
+      type: "sourceError",
+      reason: "[DecodeFailed] old instance",
+      position: 0,
+      generation: mocks.generation,
+    });
     await Promise.resolve();
     expect(mocks.invalidate).not.toHaveBeenCalled();
     expect(mocks.cachedFiles.has(source)).toBe(true);
-    expect(mocks.broadcast).not.toHaveBeenCalledWith("player:event", { type: "sourceError" });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
   it("跳转后当前代次的新失败仍会移除该曲缓存", async () => {
@@ -435,33 +460,12 @@ describe("交接响应的主进程竞态保护", () => {
     mocks.cachedFiles.add(source);
     await invoke("player:load", source);
     await invoke("player:seek", 2000);
-    mocks.nativeEvent({ type: "sourceError", source, sourceGeneration: mocks.generation });
-    await vi.waitFor(() => expect(mocks.cachedFiles.has(source)).toBe(false));
-    expect(mocks.invalidate).toHaveBeenCalledExactlyOnceWith(source);
-  });
-
-  it.each(["IPC", "SMTC"])("%s 跳转返回前的当前失败等待提交后仍能失效坏缓存", async (entry) => {
-    const source = "cache/pending-seek.bin";
-    mocks.cachedFiles.add(source);
-    await invoke("player:load", source);
-    const oldGeneration = mocks.generation;
-    const { promise, resolve } = Promise.withResolvers<void>();
-    mocks.seek.mockImplementationOnce(() => {
-      mocks.generation++;
-      return promise;
+    mocks.nativeEvent({
+      type: "sourceError",
+      reason: "[DecodeFailed] seek broken",
+      position: 2,
+      generation: mocks.generation,
     });
-    let pending: unknown;
-    if (entry === "IPC") {
-      pending = invoke("player:seek", 2000);
-    } else {
-      mocks.mediaEvent({ type: "Seek", positionMs: 2000 });
-      pending = promise;
-    }
-    mocks.nativeEvent({ type: "sourceError", source, sourceGeneration: oldGeneration });
-    mocks.nativeEvent({ type: "sourceError", source, sourceGeneration: mocks.generation });
-    expect(mocks.invalidate).not.toHaveBeenCalled();
-    resolve();
-    await pending;
     await vi.waitFor(() => expect(mocks.cachedFiles.has(source)).toBe(false));
     expect(mocks.invalidate).toHaveBeenCalledExactlyOnceWith(source);
   });

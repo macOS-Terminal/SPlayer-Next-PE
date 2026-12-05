@@ -1,0 +1,630 @@
+/*!
+ * Liquid Glass UI — SwiftUI-Style Component Library v2.1.0
+ * True Kube Snell-Descartes optical refraction · FlClash portal metaball & 1:1 stacked submenu
+ * Natural background-adaptive yzrt buttons · Apple Music iOS 26 scroll-minimize dock
+ */
+:root {
+  --lg-sf-display: 'SF Pro', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --lg-sf-text: 'SF Pro', 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --lg-bg-1: #0e0e13;
+  --lg-bg-2: #16161d;
+  --lg-card: #1b1b22;
+  --lg-border: rgba(255, 255, 255, 0.11);
+  --lg-text: #f5f5f7;
+  --lg-sub: rgba(235, 235, 245, 0.62);
+  --lg-grid-line: rgba(255, 255, 255, 0.045);
+  --lg-blue: #0a84ff;
+  --lg-red: #ff453a;
+  --lg-accent: #0a84ff;
+  --lg-slider-accent: #007aff;
+  --lg-switch-accent: #34c759;
+  --lg-glass-rgb: 22, 24, 32;
+  --lg-glass-tint-alpha: 0.22;
+  --lg-menu-tint-alpha: 0.21;
+  --lg-sub-tint-alpha: 0.25;
+  --lg-btn-tint-alpha: 0.17;
+  --lg-dock-tint-alpha: 0.16;
+  --lg-alert-tint-alpha: 0.84;
+  --lg-glass-rim: rgba(255, 255, 255, 0.24);
+  --lg-glass-shadow: rgba(0, 0, 0, 0.36);
+  --lg-ios-sheet-bg: #1c1c1e;
+  --lg-ios-pill-bg: #2c2c2e;
+  --lg-dock-bg: rgba(var(--lg-glass-rgb), var(--lg-dock-tint-alpha));
+  --lg-dock-rim: rgba(255, 255, 255, 0.26);
+}
+body.light, .lg-theme-light {
+  --lg-bg-1: #f5f7fa;
+  --lg-bg-2: #e5ecef;
+  --lg-card: #ffffff;
+  --lg-border: rgba(0, 0, 0, 0.1);
+  --lg-text: #111116;
+  --lg-sub: rgba(28, 28, 36, 0.62);
+  --lg-grid-line: rgba(0, 0, 0, 0.055);
+  --lg-glass-rgb: 255, 255, 255;
+  --lg-glass-tint-alpha: 0.25;
+  --lg-menu-tint-alpha: 0.24;
+  --lg-sub-tint-alpha: 0.29;
+  --lg-btn-tint-alpha: 0.21;
+  --lg-dock-tint-alpha: 0.22;
+  --lg-alert-tint-alpha: 0.88;
+  --lg-glass-rim: rgba(255, 255, 255, 0.72);
+  --lg-glass-shadow: rgba(0, 0, 0, 0.14);
+  --lg-ios-sheet-bg: #f2f2f7;
+  --lg-ios-pill-bg: #ffffff;
+  --lg-dock-bg: rgba(var(--lg-glass-rgb), var(--lg-dock-tint-alpha));
+  --lg-dock-rim: rgba(255, 255, 255, 0.78);
+}
+
+/* SwiftUI Layout Primitives */
+.lg-vstack { display: flex; flex-direction: column; }
+.lg-hstack { display: flex; flex-direction: row; align-items: center; }
+.lg-zstack { position: relative; display: grid; place-items: center; }
+.lg-zstack > * { grid-area: 1 / 1; }
+.lg-spacer { flex: 1 1 auto; }
+.lg-divider { width: 100%; height: 1px; background: var(--lg-border); }
+.lg-text { font-family: var(--lg-sf-text); color: var(--lg-text); }
+.lg-card {
+  background: var(--lg-card); border: 1px solid var(--lg-border);
+  border-radius: 22px; padding: 16px 20px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.12);
+}
+
+/* Core Liquid Glass Surfaces */
+.lg-surface {
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
+  box-shadow:
+    0 12px 32px var(--lg-glass-shadow),
+    inset 0 1px 1px var(--lg-glass-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  will-change: transform, opacity;
+}
+.lg-circle-lens {
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.24),
+    inset 0 2px 14px rgba(0, 0, 0, 0.16),
+    inset 0 -2px 14px rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  will-change: transform;
+}
+.lg-fallback { backdrop-filter: blur(14px) saturate(1.6); -webkit-backdrop-filter: blur(14px) saturate(1.6); }
+
+/* 1. Compact iOS 27 Liquid Glass Slider */
+.lg-slider-card {
+  width: 100%; padding: 6px 14px; border-radius: 22px;
+  background: var(--lg-ios-pill-bg); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  border: 1px solid var(--lg-border); display: flex; align-items: center; gap: 12px;
+}
+.lg-slider-wrap { position: relative; flex: 1; height: 38px; touch-action: none; min-width: 140px; }
+.lg-slider-track {
+  position: absolute; left: 0; top: 16px; width: 100%; height: 6px;
+  border-radius: 3px; background: rgba(137, 137, 143, 0.34); cursor: pointer; overflow: hidden;
+}
+.lg-slider-fill {
+  height: 100%; background: var(--lg-slider-accent); border-radius: 3px; width: 50%;
+  pointer-events: none; transition: background-color 0.2s ease;
+}
+.lg-slider-ticks { position: absolute; inset: 0; pointer-events: none; }
+.lg-slider-tick-line {
+  position: absolute; top: 12px; width: 2px; height: 14px; border-radius: 1px;
+  transform: translateX(-50%); background: var(--lg-sub); opacity: 0.48;
+}
+.lg-slider-tick-dot {
+  position: absolute; top: 26px; width: 4px; height: 4px; border-radius: 50%;
+  transform: translateX(-50%); background: var(--lg-sub); opacity: 0.56;
+}
+.lg-slider-thumb {
+  position: absolute; top: 1px; width: 60px; height: 36px; border-radius: 18px;
+  cursor: grab; touch-action: none;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22), inset 0 1px 1px rgba(255, 255, 255, 0.68);
+  transform-origin: center center; will-change: transform, background-color;
+}
+.lg-slider-thumb:active { cursor: grabbing; }
+
+/* macOS Tahoe Discrete Vertical-Pill Slider (slimmer 14x32 lens, ~8.5x20 at rest) */
+.lg-slider-wrap.is-vertical { height: 34px; }
+.lg-slider-wrap.is-vertical .lg-slider-track { top: 15px; height: 4px; border-radius: 2px; }
+.lg-slider-wrap.is-vertical .lg-slider-tick-dot { top: 25px; width: 3.5px; height: 3.5px; opacity: 0.54; }
+.lg-slider-wrap.is-vertical .lg-slider-thumb {
+  top: 1px; width: 14px; height: 32px; border-radius: 7px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.74);
+}
+/* macOS Tahoe Compact Horizontal Slider (连按速度: 38x24 lens, ~24x15 at rest) */
+.lg-slider-wrap.is-compact { height: 32px; }
+.lg-slider-wrap.is-compact .lg-slider-track { top: 13px; height: 5px; border-radius: 2.5px; }
+.lg-slider-wrap.is-compact .lg-slider-tick-dot { top: 24px; width: 3.5px; height: 3.5px; opacity: 0.52; }
+.lg-slider-wrap.is-compact .lg-slider-thumb {
+  top: 4px; width: 38px; height: 24px; border-radius: 12px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24), inset 0 1px 1px rgba(255, 255, 255, 0.72);
+}
+
+/* 2. Kube Lip Switch */
+.lg-switch-track {
+  position: relative; width: 160px; height: 67px; border-radius: 33.5px;
+  background: rgba(59, 191, 78, 0.94); cursor: pointer; touch-action: none; flex-shrink: 0;
+}
+.lg-switch-thumb {
+  position: absolute; top: 33.5px; left: 0; width: 146px; height: 92px; border-radius: 46px;
+  margin-left: -21.95px; cursor: grab; touch-action: none;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.62);
+  will-change: transform, background-color;
+}
+
+/* 3. Subtle, Natural Background-Adaptive yzrt Buttons (ZERO harsh neon halo!) */
+.lg-yzrt-btn {
+  --w: 100px; --h: 100px; --r: 9999px;
+  position: relative; width: var(--w); height: var(--h);
+  display: inline-flex; justify-content: center; align-items: center;
+  border-radius: var(--r);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(var(--lg-glass-rgb), var(--lg-btn-tint-alpha));
+  box-shadow:
+    inset 0 1px 1px var(--lg-glass-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.18),
+    0 6px 18px rgba(0, 0, 0, 0.2);
+  cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+  will-change: transform;
+}
+.lg-yzrt-btn .lg-yzrt-inner-ring {
+  position: absolute; inset: 2px; border-radius: var(--r); pointer-events: none;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.lg-yzrt-btn svg { width: 28px; position: relative; z-index: 3; }
+.lg-yzrt-pill { --w: 280px; --h: 88px; padding: 0 20px; gap: 14px; }
+.lg-yzrt-pill span { font-family: var(--lg-sf-display); font-size: 25px; font-weight: 600; color: var(--lg-text); position: relative; z-index: 3; }
+.lg-yzrt-pill .lg-btn-icon {
+  width: 50px; height: 50px; border-radius: 50%; background: rgba(40, 42, 52, 0.85); position: relative; z-index: 3;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+.lg-yzrt-pill .lg-btn-icon svg { width: 20px; fill: #f5f5f5; }
+
+.lg-yzrt-mini {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(var(--lg-glass-rgb), var(--lg-btn-tint-alpha));
+  box-shadow:
+    inset 0 1px 1px var(--lg-glass-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
+    0 4px 12px rgba(0, 0, 0, 0.22);
+  color: #fff; cursor: pointer; touch-action: none;
+  will-change: transform, opacity;
+}
+.lg-yzrt-mini-pill { height: 46px; padding: 0 16px; gap: 16px; }
+.lg-yzrt-mini-circle { width: 46px; height: 46px; font-size: 22px; font-weight: 400; }
+.lg-yzrt-mini-drop { height: 36px; padding: 0 13px; gap: 6px; font-size: 13.5px; font-weight: 600; color: #7dd3fc; }
+
+/* 4. Portal-Mounted FlClash Liquid Metaball Menu + 1:1 Stacked Submenu (image_ba2522.png) */
+.lg-menu-anchor { position: relative; display: inline-block; }
+.lg-menu-portal {
+  position: fixed; z-index: 95;
+  pointer-events: none; visibility: hidden;
+}
+.lg-menu-portal.open { pointer-events: auto; }
+.lg-menu-main {
+  position: relative; width: 100%; border-radius: 26px; overflow: hidden;
+  background: rgba(var(--lg-glass-rgb), var(--lg-menu-tint-alpha));
+  transform-origin: top right;
+  will-change: transform, opacity, clip-path;
+}
+.lg-menu-main.morphing { border-color: transparent; box-shadow: none; }
+.lg-menu-rim-svg {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 6; overflow: visible;
+}
+.lg-bulb-ghost {
+  position: absolute; left: 0; top: 0; z-index: 5;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  pointer-events: none; will-change: opacity;
+}
+.lg-menu-inner {
+  padding: 10px 10px 12px; display: flex; flex-direction: column; gap: 2px;
+  overflow-y: auto; max-height: 100%; overscroll-behavior: contain;
+  transform-origin: top left; will-change: transform, opacity;
+}
+.lg-quick-row {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  padding: 4px 4px 10px; border-bottom: 1px solid var(--lg-border); margin-bottom: 4px;
+}
+.lg-quick-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  padding: 7px 4px; border-radius: 14px; color: var(--lg-text); cursor: pointer;
+  font-size: 11.5px; font-weight: 500; letter-spacing: -0.01em;
+  transition: background 0.12s ease, transform 0.14s ease;
+}
+.lg-quick-btn:hover, .lg-quick-btn.hovered { background: rgba(255, 255, 255, 0.14); }
+body.light .lg-quick-btn:hover, body.light .lg-quick-btn.hovered { background: rgba(0, 0, 0, 0.07); }
+.lg-quick-btn:active { transform: scale(0.94); }
+.lg-quick-btn svg { width: 20px; height: 20px; opacity: 0.92; }
+
+.lg-menu-item {
+  display: flex; align-items: center; gap: 14px;
+  padding: 11px 14px; border-radius: 14px;
+  font-size: 15.5px; font-weight: 500; letter-spacing: -0.015em; color: var(--lg-text); cursor: pointer;
+  white-space: nowrap; transform-origin: center center;
+  transition: background 0.12s ease, transform 0.16s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+.lg-menu-item.hovered, .lg-menu-item:hover { background: rgba(255, 255, 255, 0.14); }
+.lg-menu-item.pressed, .lg-menu-item:active { transform: scale(0.95); }
+.lg-quick-btn.pressed { transform: scale(0.92); }
+.lg-sub-head { transition: background 0.12s ease, transform 0.16s cubic-bezier(0.22, 1.2, 0.36, 1); }
+.lg-sub-head.pressed, .lg-sub-head:active { transform: scale(0.96); }
+body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: rgba(0, 0, 0, 0.08); }
+.lg-menu-item.selected { color: var(--lg-accent); font-weight: 600; }
+.lg-menu-item.danger { color: var(--lg-red); }
+.lg-menu-item.disabled { opacity: 0.42; pointer-events: none; cursor: default; }
+.lg-menu-sep { height: 1px; margin: 4px 14px; background: var(--lg-border); }
+.lg-menu-chev { margin-left: auto; opacity: 0.72; flex-shrink: 0; will-change: transform; }
+
+/* 1:1 FlClash Submenu Card (image_ba2522.png + popup_test.dart):
+   - Anchored directly on top of opening row, settles wider leftward without moving parent
+   - Only submenu carries a crisp divider directly under its header
+   - Pure height/width reveal with ZERO scaleY text distortion */
+.lg-sub-card {
+  position: absolute; right: 0; z-index: 38;
+  border-radius: 26px; overflow: hidden; visibility: hidden; pointer-events: none;
+  background: rgba(var(--lg-glass-rgb), var(--lg-sub-tint-alpha));
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.48),
+    inset 0 1px 1px var(--lg-glass-rim),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  will-change: height, width, opacity;
+}
+.lg-sub-head {
+  display: flex; align-items: center; gap: 14px;
+  padding: 15px 18px 13px; cursor: pointer;
+  font-size: 15.5px; font-weight: 600; color: var(--lg-text);
+  white-space: nowrap;
+}
+.lg-sub-head:hover, .lg-sub-head.hovered { background: rgba(255, 255, 255, 0.09); }
+.lg-sub-divider { height: 1px; margin: 0 16px; background: var(--lg-border); }
+.lg-sub-list {
+  padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 4px;
+  overflow-y: auto; max-height: calc(100% - 56px); overscroll-behavior: contain;
+}
+
+/* 5. Kube Searchbox */
+.lg-searchbox {
+  position: relative; width: min(420px, 100%); height: 56px; border-radius: 28px;
+  display: flex; align-items: center; gap: 12px; padding: 0 20px; z-index: 4;
+}
+.lg-searchbox input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  color: var(--lg-text); font-family: var(--lg-sf-text); font-size: 16px; font-weight: 500;
+}
+
+/* 6. iOS 26 Floating Dock Tab Bar + Apple Music Scroll-Minimize MiniPlayer */
+.lg-dock-bar {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50;
+  width: 414px; max-width: calc(100vw - 24px); height: 60px;
+  user-select: none; -webkit-user-select: none;
+}
+.lg-dock-bar.has-mini { height: 118px; }
+.lg-dock-fusion {
+  position: absolute; left: 0; top: 0; width: 100%; height: 60px; z-index: 2;
+  background: var(--lg-dock-bg);
+  pointer-events: none; visibility: hidden;
+  will-change: clip-path, opacity;
+}
+.lg-dock-fusion-svg {
+  position: absolute; left: 0; top: 0; width: 100%; height: 60px; z-index: 5;
+  pointer-events: none; opacity: 0; overflow: visible;
+}
+.lg-dock-bar.has-mini .lg-dock-fusion,
+.lg-dock-bar.has-mini .lg-dock-fusion-svg { top: 58px; }
+.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-left,
+.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-right {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-fusion {
+  visibility: visible; opacity: 1;
+}
+.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-fusion-svg {
+  opacity: 1;
+}
+.lg-dock-left {
+  position: absolute; left: 0; top: 0; width: 344px; height: 60px; border-radius: 30px; z-index: 3;
+  background: var(--lg-dock-bg);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  touch-action: none; cursor: pointer; will-change: transform, width;
+  transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+.lg-dock-bar.search-mode .lg-dock-left { width: 60px; }
+.lg-dock-grid {
+  position: absolute; inset: 0; padding: 4px;
+  display: grid; grid-template-columns: repeat(4, 1fr); align-items: center;
+  transition: opacity 0.2s ease, transform 0.32s cubic-bezier(0.22, 1.12, 0.36, 1), filter 0.2s ease;
+}
+.lg-dock-bar.search-mode .lg-dock-grid { opacity: 0; transform: scale(0.84); pointer-events: none; }
+.lg-dock-lens {
+  position: absolute; top: 4px; left: 4px; width: calc(25% - 2px); height: 52px; border-radius: 26px;
+  pointer-events: none; z-index: 4; transform-origin: center center; will-change: transform;
+}
+.lg-dock-tab {
+  position: relative; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; font-size: 10.5px; font-weight: 600; color: var(--lg-sub); pointer-events: none;
+  transition: color 0.14s ease;
+}
+.lg-dock-tab.active { color: var(--lg-accent); }
+.lg-dock-tab svg { width: 20px; height: 20px; }
+.lg-dock-collapsed {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--lg-text); opacity: 0; pointer-events: none; transform: scale(0.65);
+  transition: opacity 0.22s ease 0.08s, transform 0.34s cubic-bezier(0.22, 1.22, 0.36, 1) 0.06s;
+}
+.lg-dock-bar.search-mode .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); }
+.lg-dock-collapsed svg { width: 22px; height: 22px; }
+
+.lg-dock-right {
+  position: absolute; right: 0; top: 0; width: 60px; height: 60px; border-radius: 30px; z-index: 4;
+  background: var(--lg-dock-bg);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--lg-text); cursor: pointer; overflow: hidden;
+  will-change: width, transform;
+  transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+.lg-dock-bar.search-mode .lg-dock-right {
+  width: 344px; justify-content: flex-start; padding: 0 14px 0 18px; gap: 10px;
+}
+.lg-dock-right svg.mag-ic { flex-shrink: 0; color: var(--lg-text); opacity: 0.88; }
+.lg-dock-right input {
+  display: none; flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  color: var(--lg-text); caret-color: var(--lg-blue);
+  font-family: var(--lg-sf-text); font-size: 16.5px; font-weight: 400; letter-spacing: -0.015em;
+}
+.lg-dock-right input::placeholder { color: var(--lg-sub); }
+.lg-dock-bar.search-mode .lg-dock-right input { display: block; }
+.lg-dock-tail { display: none; align-items: center; gap: 6px; flex-shrink: 0; }
+.lg-dock-bar.search-mode .lg-dock-tail { display: inline-flex; }
+.lg-dock-clear {
+  width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0;
+  background: rgba(142, 142, 147, 0.45); color: #fff;
+  display: none; align-items: center; justify-content: center; cursor: pointer;
+}
+body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
+.lg-dock-clear.visible { display: inline-flex; }
+.lg-dock-mic {
+  width: 24px; height: 24px; border: 0; padding: 0; background: transparent;
+  color: var(--lg-sub); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.lg-dock-mic.hidden { display: none; }
+
+.lg-mini-player {
+  position: absolute; left: 0; top: 0; width: 100%; height: 50px; border-radius: 25px; z-index: 5;
+  background: var(--lg-dock-bg);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px;
+  color: var(--lg-text); overflow: hidden; cursor: pointer;
+  transform-origin: center center;
+  will-change: transform, width, left, opacity;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
+    width 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
+    left 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
+    height 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
+    opacity 0.22s ease;
+}
+.lg-mini-art {
+  width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0;
+  background: linear-gradient(135deg, #ff375f, #5e5ce6 55%, #30d158);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
+}
+.lg-mini-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lg-mini-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mini-sub { font-size: 11.5px; color: var(--lg-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mini-btn {
+  width: 30px; height: 30px; border: 0; background: transparent; color: var(--lg-text);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  border-radius: 50%; transition: background 0.12s ease, opacity 0.2s ease, width 0.28s ease;
+}
+.lg-mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.lg-dock-bar.has-mini .lg-dock-left,
+.lg-dock-bar.has-mini .lg-dock-right { top: 58px; }
+
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left { width: 60px; }
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-grid { opacity: 0; transform: scale(0.78); filter: blur(4px); pointer-events: none; }
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); color: #ff375f; }
+.lg-dock-bar.minimized:not(.search-mode) .lg-mini-player {
+  left: 66px; width: calc(100% - 134px); height: 58px; border-radius: 29px;
+  transform: translate3d(0, 59px, 0);
+}
+.lg-dock-bar.minimized:not(.search-mode) .lg-mini-next { width: 0; opacity: 0; pointer-events: none; overflow: hidden; padding: 0; }
+.lg-dock-bar.search-mode .lg-mini-player { opacity: 0; pointer-events: none; transform: translate3d(0, 14px, 0) scale(0.92); }
+
+/* 7. Clean Unexpanded Dropdown Trigger (1:1 image_b7f4aa.png) */
+.lg-picker-inline {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 32px; padding: 0 10px; border-radius: 9999px;
+  border: 1px solid transparent; background: transparent;
+  color: rgba(235, 235, 245, 0.78);
+  font-family: var(--lg-sf-text); font-size: 14px; font-weight: 500; letter-spacing: -0.01em;
+  cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+  will-change: transform, opacity;
+  transition: background-color 0.34s ease-out, border-color 0.34s ease-out, box-shadow 0.34s ease-out, color 0.16s ease;
+}
+.lg-picker-inline.pill-rebound {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.30);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18), inset 0 1px 1.2px rgba(255, 255, 255, 0.42), inset 0 -1px 1px rgba(0, 0, 0, 0.12);
+  color: var(--lg-text);
+  transition: none;
+}
+body.light .lg-picker-inline.pill-rebound {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08), inset 0 1px 1.2px rgba(255, 255, 255, 0.92);
+  color: var(--lg-text);
+  transition: none;
+}
+.lg-picker-inline:hover {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--lg-text);
+}
+body.light .lg-picker-inline { color: rgba(28, 28, 36, 0.72); }
+body.light .lg-picker-inline:hover {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: rgba(0, 0, 0, 0.08);
+  color: var(--lg-text);
+}
+.lg-picker-inline svg { opacity: 0.76; flex-shrink: 0; }
+
+/* 8. iPadOS 26 Floating Liquid Glass Tab Bar (Pure Floating Pill + Q-Bounce Draggable Lens) */
+.lg-pad-stage {
+  position: relative; width: 100%; min-height: 220px; border-radius: 18px; overflow: hidden;
+  border: 1px solid var(--lg-border);
+  background:
+    radial-gradient(circle at 18% 20%, rgba(10, 132, 255, 0.36), transparent 46%),
+    radial-gradient(circle at 82% 28%, rgba(175, 82, 222, 0.36), transparent 48%),
+    radial-gradient(circle at 52% 86%, rgba(48, 209, 88, 0.28), transparent 50%),
+    linear-gradient(150deg, #12141c, #1a1d28);
+  user-select: none; -webkit-user-select: none;
+}
+body.light .lg-pad-stage {
+  background:
+    radial-gradient(circle at 18% 20%, rgba(10, 132, 255, 0.22), transparent 46%),
+    radial-gradient(circle at 82% 28%, rgba(175, 82, 222, 0.22), transparent 48%),
+    radial-gradient(circle at 52% 86%, rgba(48, 209, 88, 0.18), transparent 50%),
+    linear-gradient(150deg, #eef2f8, #e2e8f2);
+}
+.lg-pad-top {
+  position: relative; z-index: 6; display: flex; align-items: center; justify-content: center;
+  padding: 18px 18px 8px;
+}
+.lg-pad-pill {
+  position: relative; display: inline-flex; align-items: center; height: 48px; padding: 4px;
+  border-radius: 24px;
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-glass-rim);
+  touch-action: none; cursor: pointer;
+}
+.lg-pad-lens {
+  position: absolute; top: 4px; left: 4px; height: 40px; border-radius: 20px;
+  pointer-events: none; z-index: 4; transform-origin: center center; will-change: transform, width;
+}
+.lg-pad-tab {
+  position: relative; z-index: 3; padding: 0 18px; height: 40px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 14px; font-weight: 600; color: var(--lg-sub); pointer-events: none;
+  white-space: nowrap; transition: color 0.16s ease;
+}
+.lg-pad-tab.active { color: var(--lg-accent); }
+.lg-pad-body { padding: 18px 26px 26px; text-align: center; }
+.lg-pad-stage.bare {
+  background: transparent; border: 0; min-height: auto; border-radius: 0; overflow: visible; width: auto;
+}
+body.light .lg-pad-stage.bare { background: transparent; }
+.lg-pad-stage.bare .lg-pad-top { padding: 0; }
+.lg-pad-stage.bare .lg-pad-body { display: none; }
+
+/* 9. iOS 26 Native Liquid Glass Alert Dialog (Zoom-Down 1.14->1.00 Pop-In, In-Place 1.00->0.94 Fade-Out, Native systemFill Buttons) */
+.lg-alert-portal {
+  position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
+  pointer-events: none; visibility: hidden;
+}
+.lg-alert-portal.open { pointer-events: auto; visibility: visible; }
+.lg-alert-backdrop {
+  position: absolute; inset: 0; background: rgba(0, 0, 0, 0.32);
+  opacity: 0; transition: opacity 0.22s ease-out;
+}
+.lg-alert-portal.open .lg-alert-backdrop { opacity: 1; }
+.lg-alert-card {
+  position: relative; z-index: 2; width: min(312px, calc(100vw - 40px));
+  border-radius: 32px; overflow: hidden;
+  background: rgba(26, 28, 36, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.44),
+    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.42),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.22);
+  color: #f5f5f7;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+body.light .lg-alert-card {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.16),
+    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.06);
+  color: #1c1c1e;
+}
+/* Fixed (non-adjustable) iOS 26 frosted-glass inner layer over the Liquid Glass refractive shell */
+.lg-alert-frost {
+  position: relative; z-index: 2; padding: 22px 18px 16px; border-radius: 31px;
+  background: rgba(34, 36, 44, 0.67);
+  backdrop-filter: blur(28px) saturate(1.5);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+}
+body.light .lg-alert-frost {
+  background: rgba(248, 249, 252, 0.76);
+}
+.lg-alert-title {
+  margin: 0 0 6px; padding: 0 4px;
+  font-family: var(--lg-sf-display); font-size: 17px; font-weight: 700;
+  letter-spacing: -0.02em; text-align: left;
+}
+.lg-alert-msg {
+  margin: 0 0 18px; padding: 0 4px;
+  font-size: 13.5px; line-height: 1.46; color: rgba(235, 235, 245, 0.72); text-align: left;
+}
+body.light .lg-alert-msg { color: rgba(60, 60, 67, 0.72); }
+.lg-alert-actions { display: flex; gap: 10px; }
+.lg-alert-actions.vertical { flex-direction: column; gap: 8px; }
+.lg-alert-btn {
+  flex: 1; height: 44px; border-radius: 22px; border: 0;
+  background: rgba(255, 255, 255, 0.13);
+  color: #f5f5f7;
+  font-family: var(--lg-sf-text); font-size: 15.5px; font-weight: 600; cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1.2, 0.36, 1), background-color 0.14s ease, filter 0.14s ease;
+}
+.lg-alert-btn:hover { background: rgba(255, 255, 255, 0.19); }
+body.light .lg-alert-btn {
+  background: rgba(118, 118, 128, 0.14);
+  color: #1c1c1e;
+}
+body.light .lg-alert-btn:hover { background: rgba(118, 118, 128, 0.21); }
+.lg-alert-btn:active { transform: scale(0.96); }
+.lg-alert-btn.primary,
+body.light .lg-alert-btn.primary {
+  background: var(--lg-accent); color: #ffffff;
+}
+.lg-alert-btn.primary:hover,
+body.light .lg-alert-btn.primary:hover { filter: brightness(1.08); background: var(--lg-accent); color: #ffffff; }
+.lg-alert-btn.destructive {
+  background: rgba(255, 69, 58, 0.20); color: #ff453a;
+}
+.lg-alert-btn.destructive:hover { background: rgba(255, 69, 58, 0.28); }
+body.light .lg-alert-btn.destructive {
+  background: rgba(255, 59, 48, 0.13); color: #ff3b30;
+}
+body.light .lg-alert-btn.destructive:hover { background: rgba(255, 59, 48, 0.20); }
+
+/* 10. iOS 26 Long-Press Floating Dock Context Options Popover */
+.lg-dock-ctx {
+  position: fixed; z-index: 105; width: 214px; border-radius: 24px; padding: 8px;
+  background: rgba(var(--lg-glass-rgb), var(--lg-menu-tint-alpha));
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 1px var(--lg-glass-rim);
+  pointer-events: none; visibility: hidden;
+  transform-origin: bottom center; will-change: transform, opacity;
+}
+.lg-dock-ctx.open { pointer-events: auto; }
+.lg-dock-ctx-head {
+  font-size: 11px; font-weight: 700; color: var(--lg-sub);
+  padding: 5px 12px 6px; letter-spacing: 0.02em;
+}
+
+/* Universal icon support (inline SVG, PNG/JPG/WebP/GIF/AVIF/SVG URLs & Data URIs) */
+.lg-icon-img {
+  width: 18px; height: 18px; object-fit: contain; border-radius: 4px; flex-shrink: 0; display: block;
+}
+.lg-quick-btn .lg-icon-img { width: 20px; height: 20px; }

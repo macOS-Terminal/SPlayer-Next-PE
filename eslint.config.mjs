@@ -16,6 +16,7 @@ export default defineConfig(
     "**/public/",
     "vendor/applemusic-like-lyrics/",
     "vendor/lyric-kit/",
+    "src/vendor/liquid-glass-ui/liquid-glass-ui.*",
     "**/.git/",
     "**/.vitepress/",
     "native/*/index.d.ts",

@@ -1,13 +1,33 @@
 <script setup lang="ts">
 import { useDataStore } from "@/stores/data";
 import { useStatusStore } from "@/stores/status";
+import { setPlayerExpanded } from "@/services/playerTransition";
 import { parseMusicLink } from "@/utils/link";
 import { dialog } from "@/composables/useDialog";
 import { useSearchCommands, type SearchCommandSection } from "@/composables/useSearchCommands";
 import { useSearchResults } from "@/composables/useSearchResults";
+import type NavSearchInput from "./NavSearchInput.vue";
 import IconLucideZap from "~icons/lucide/zap";
 import IconLucideCommand from "~icons/lucide/command";
 import IconLucideSearch from "~icons/lucide/search";
+
+const BASE_WIDTH = 240;
+const FOCUSED_MIN_WIDTH = 300;
+const MAX_EXPANDED_WIDTH = 560;
+const CHROME_PADDING = 92;
+const COMPACT_THRESHOLD = 160;
+
+const props = withDefaults(
+  defineProps<{
+    /** 顶栏分配给搜索输入框的最大可用宽度（px） */
+    maxWidth?: number;
+    /** 紧凑模式下隐藏内置放大镜按钮（交由外部搜索独立按钮触发） */
+    hideCompactTrigger?: boolean;
+    /** 强制启用紧凑浮层搜索模式（竖屏 iOS 顶栏） */
+    forceCompact?: boolean;
+  }>(),
+  { maxWidth: 420, hideCompactTrigger: false, forceCompact: false },
+);
 
 const { t } = useI18n();
 const router = useRouter();
@@ -15,25 +35,90 @@ const route = useRoute();
 const data = useDataStore();
 const status = useStatusStore();
 
-/** 弹窗开关挂在 status store，便于快捷键打开 */
-const dialogOpen = computed({
+const rootRef = ref<HTMLElement | null>(null);
+const inputRef = ref<InstanceType<typeof NavSearchInput> | null>(null);
+const measureRef = ref<HTMLElement | null>(null);
+const measuredTextWidth = ref(0);
+
+/** 下拉面板开关挂在 status store，便于快捷键打开 */
+const panelOpen = computed({
   get: () => status.searchOpen,
   set: (value: boolean) => (status.searchOpen = value),
 });
+
+/** 标记本次打开是否由输入框直接点击触发，避免覆盖用户的光标位置 */
+let openedByInputFocus = false;
+
+/**
+ * 收起搜索下拉面板并使输入框失焦（保留搜索内容便于继续修改）
+ */
 const close = (): void => {
-  dialogOpen.value = false;
+  panelOpen.value = false;
+  inputRef.value?.blur();
 };
+
+/**
+ * 执行斜杠命令后收起下拉并清空临时命令词
+ */
+const closeCommand = (): void => {
+  searchQuery.value = "";
+  close();
+};
+
 const searchQuery = ref("");
 const recognitionOpen = ref(false);
 
 const trimmedQuery = computed(() => searchQuery.value.trim());
+/** 仅下拉打开时激活联想与本地搜索请求，避免保留的搜索词在后台重复触发查询 */
+const activeSuggestQuery = computed(() => (panelOpen.value ? trimmedQuery.value : ""));
+
+/** 测量隐藏镜像文本宽度，用于自动加宽搜索框 */
+const updateMeasuredWidth = (): void => {
+  measuredTextWidth.value = measureRef.value?.getBoundingClientRect().width ?? 0;
+};
+
+watch(searchQuery, () => {
+  void nextTick(updateMeasuredWidth);
+});
+onMounted(updateMeasuredWidth);
+useResizeObserver(measureRef, updateMeasuredWidth);
+
+const isCompact = computed(
+  () => props.forceCompact || (props.maxWidth > 0 && props.maxWidth < COMPACT_THRESHOLD),
+);
+
+/** 随搜索内容长度自适应计算输入框宽度 */
+const inputStyle = computed(() => {
+  if (isCompact.value) return undefined;
+  const availableMax = Math.min(
+    MAX_EXPANDED_WIDTH,
+    Math.max(120, props.maxWidth || MAX_EXPANDED_WIDTH),
+  );
+  const base = Math.min(BASE_WIDTH, availableMax);
+  const minTarget = panelOpen.value ? Math.min(FOCUSED_MIN_WIDTH, availableMax) : base;
+  const needed = Math.ceil(measuredTextWidth.value) + CHROME_PADDING;
+  return { width: `${Math.min(availableMax, Math.max(minTarget, needed))}px` };
+});
+
+const { left: rootLeft } = useElementBounding(rootRef);
+const { width: windowWidth } = useWindowSize();
+
+/** 下拉面板宽度随视口右边界自适应限制 */
+const dropdownStyle = computed(() => {
+  if (isCompact.value) return undefined;
+  const maxAvailable = Math.floor(windowWidth.value - rootLeft.value - 16);
+  const clamped = Number.isFinite(maxAvailable)
+    ? Math.max(280, Math.min(MAX_EXPANDED_WIDTH, maxAvailable))
+    : MAX_EXPANDED_WIDTH;
+  return { width: `${clamped}px` };
+});
 
 /** 以「/」开头进入命令模式 */
 const isCommand = computed(() => trimmedQuery.value.startsWith("/"));
 const commandKeyword = computed(() => trimmedQuery.value.slice(1).trim().toLowerCase());
-const { sections: commandSections } = useSearchCommands(commandKeyword, isCommand, close);
+const { sections: commandSections } = useSearchCommands(commandKeyword, isCommand, closeCommand);
 const { resultSections, playedSections, loadPlayedTracks, openResource } = useSearchResults(
-  trimmedQuery,
+  activeSuggestQuery,
   close,
 );
 
@@ -41,12 +126,13 @@ const { resultSections, playedSections, loadPlayedTracks, openResource } = useSe
 const parsedLink = computed(() => parseMusicLink(trimmedQuery.value));
 
 /**
- * 提交关键词并保留当前搜索来源
+ * 提交关键词并保留当前搜索来源（搜索后保留框内文字便于继续编辑）
  * @param raw - 输入的搜索关键词
  */
 const submit = (raw: string): void => {
   const word = raw.trim();
   if (!word) return;
+  searchQuery.value = word;
   data.addSearchHistory(word);
   router.push({
     name: "search",
@@ -171,14 +257,55 @@ const scrollToActive = async () => {
     ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 };
 
+/**
+ * 判断事件或焦点目标是否位于经 Teleport 挂载的菜单/弹窗内，避免误关搜索下拉
+ * @param target - 待检查的节点
+ * @returns 是否属于外部覆盖层
+ */
+const isExternalOverlayTarget = (target: EventTarget | Element | null): boolean =>
+  target instanceof Element &&
+  Boolean(target.closest('[role="menu"], [role="dialog"], [role="alertdialog"]'));
+
+/** 输入框获得焦点时展开搜索下拉 */
+const onInputFocus = (): void => {
+  openedByInputFocus = true;
+  panelOpen.value = true;
+};
+
+/** 输入框失焦后，仅当焦点真正离开搜索区与覆盖层时才收起下拉 */
+const onInputBlur = (): void => {
+  queueMicrotask(() => {
+    const active = document.activeElement;
+    if (active && rootRef.value?.contains(active)) return;
+    if (isExternalOverlayTarget(active)) return;
+    panelOpen.value = false;
+  });
+};
+
+/** 窄窗口下点击紧凑搜索图标打开内联输入 */
+const openFromCompact = (): void => {
+  panelOpen.value = true;
+};
+
+onClickOutside(rootRef, (event) => {
+  if (!panelOpen.value) return;
+  if (isExternalOverlayTarget(event.target)) return;
+  panelOpen.value = false;
+});
+
 const onKeydown = (e: KeyboardEvent) => {
   const count = keyboardItems.value.length;
   if (e.key === "Escape") {
-    if (!isCommand.value || e.isComposing) return;
-    // 阻止弹窗关闭，只退出命令模式；SInput 按 Esc 会失焦，需要重新聚焦
-    e.preventDefault();
-    searchQuery.value = "";
-    (e.target as HTMLElement).focus();
+    if (e.isComposing) return;
+    if (isCommand.value) {
+      // 退出命令模式后保持下拉展开并重新聚焦输入框
+      e.preventDefault();
+      searchQuery.value = "";
+      (e.target as HTMLElement).focus();
+    } else {
+      e.preventDefault();
+      close();
+    }
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     if (count === 0) return;
@@ -189,7 +316,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if (e.isComposing) return;
     e.preventDefault();
     if (activeIndex.value >= 0 && activeIndex.value < count) {
-      keyboardItems.value[activeIndex.value].action();
+      keyboardItems.value[activeIndex.value]?.action();
     } else if (isCommand.value) {
       // 命令模式未选中时执行第一项，无结果则不响应
       keyboardItems.value[0]?.action();
@@ -210,12 +337,27 @@ watch(trimmedQuery, (kw, prev) => {
   });
 });
 
-watch(dialogOpen, (open) => {
+watch(
+  () => (route.name === "search" ? String(route.query.q ?? "") : null),
+  (q) => {
+    if (q !== null) searchQuery.value = q;
+  },
+  { immediate: true },
+);
+
+watch(panelOpen, async (open) => {
   if (open) {
-    searchQuery.value = "";
-    loadPlayedTracks();
+    if (status.isPlayerExpanded) setPlayerExpanded(false);
+    void loadPlayedTracks();
+    const fromFocus = openedByInputFocus;
+    openedByInputFocus = false;
+    if (!fromFocus) {
+      await nextTick();
+      inputRef.value?.focus(true);
+    }
   } else {
-    // 关闭复位：下次开弹仍是 auto 起手
+    openedByInputFocus = false;
+    // 关闭复位：保留 searchQuery 便于继续修改，仅复位下拉高度和键盘高亮
     bodyHeight.value = null;
     activeIndex.value = -1;
   }
@@ -223,23 +365,74 @@ watch(dialogOpen, (open) => {
 </script>
 
 <template>
-  <!-- 搜索框触发器与听歌识曲 -->
-  <div class="flex items-center gap-2 shrink-0">
-    <div
-      role="button"
-      :aria-label="t('nav.searchPlaceholder')"
-      class="app-no-drag w-60 lt-compact:w-40 lt-md:w-10 h-10 px-4 lt-md:px-0 cursor-pointer flex items-center lt-md:justify-center gap-2 rounded-full border border-solid bg-on-surface/3 border-on-surface/15 hover:bg-on-surface/10 hover:border-on-surface/25 transition-colors duration-250 select-none"
-      @click="dialogOpen = true"
-      @contextmenu.prevent="dialogOpen = true"
-      @mousedown.prevent
-    >
-      <IconLucideSearch class="size-4 text-on-surface-variant/50 shrink-0" />
-      <span class="flex-1 min-w-0 truncate text-base text-on-surface-variant/40 lt-md:hidden">
-        {{ t("nav.searchPlaceholder") }}
-      </span>
-    </div>
+  <!-- 文本宽度的隐藏镜像元素，与输入框共享继承字体 -->
+  <span
+    ref="measureRef"
+    aria-hidden="true"
+    class="pointer-events-none fixed -top-[9999px] -left-[9999px] invisible whitespace-pre text-base"
+  >
+    {{ searchQuery }}
+  </span>
+
+  <!-- 顶栏内联搜索框、听歌识曲与浮动建议下拉 -->
+  <div
+    ref="rootRef"
+    :class="
+      isCompact && panelOpen
+        ? 'absolute inset-x-0 top-1/2 -translate-y-1/2 z-50 flex items-center gap-1.5 bg-app rounded-full'
+        : 'relative flex items-center gap-2 shrink-0'
+    "
+  >
     <SButton
-      class="app-no-drag shrink-0"
+      v-if="isCompact && !panelOpen && !hideCompactTrigger"
+      class="app-no-drag shrink-0 lg-nav-glass-btn"
+      :variant="trimmedQuery ? 'secondary' : 'tertiary'"
+      :type="trimmedQuery ? 'primary' : 'default'"
+      circle
+      :size="40"
+      :icon-size="18"
+      :aria-label="t('nav.searchPlaceholder')"
+      :title="trimmedQuery || t('nav.searchPlaceholder')"
+      @click="openFromCompact"
+    >
+      <template #icon><IconLucideSearch /></template>
+    </SButton>
+
+    <div
+      v-else-if="!(isCompact && !panelOpen)"
+      class="app-no-drag transition-[width] duration-250 ease-out"
+      :class="isCompact ? 'flex-1 min-w-0' : 'shrink-0'"
+      :style="inputStyle"
+    >
+      <NavSearchInput
+        ref="inputRef"
+        v-model="searchQuery"
+        :placeholder="panelOpen ? t('nav.searchCommandHint') : t('nav.searchPlaceholder')"
+        round
+        @focus="onInputFocus"
+        @blur="onInputBlur"
+        @keydown="onKeydown"
+        @search="submit"
+      />
+    </div>
+
+    <SButton
+      v-if="isCompact && panelOpen"
+      class="app-no-drag shrink-0 lg-nav-glass-btn"
+      variant="tertiary"
+      circle
+      :size="34"
+      :icon-size="16"
+      :aria-label="t('common.close')"
+      @mousedown.prevent
+      @click="close"
+    >
+      <template #icon><IconLucideX /></template>
+    </SButton>
+
+    <SButton
+      v-show="!(isCompact && panelOpen)"
+      class="app-no-drag shrink-0 lg-nav-glass-btn"
       variant="tertiary"
       circle
       :size="40"
@@ -248,31 +441,19 @@ watch(dialogOpen, (open) => {
     >
       <template #icon><IconLucideAudioWaveform /></template>
     </SButton>
-  </div>
-  <!-- 听歌识曲 -->
-  <RecognitionDialog v-model:open="recognitionOpen" />
-  <!-- 搜索 -->
-  <SDialog
-    v-model:open="dialogOpen"
-    :closable="false"
-    :content-style="{ padding: 0 }"
-    width="560px"
-    top="12vh"
-  >
-    <div class="flex flex-col">
-      <!-- 顶栏：输入框 -->
-      <div class="px-4 pt-4 pb-3">
-        <NavSearchInput
-          v-model="searchQuery"
-          :placeholder="t('nav.searchCommandHint')"
-          @keydown="onKeydown"
-          @search="submit"
-        />
-      </div>
+
+    <!-- 浮动搜索下拉面板 -->
+    <div
+      v-if="panelOpen"
+      class="lg-menu-content app-no-drag absolute left-0 top-[calc(100%+8px)] z-50 rounded-2xl border border-solid border-on-surface/10 bg-surface-bright text-on-surface shadow-xl overflow-hidden flex flex-col"
+      :class="isCompact ? 'w-full' : ''"
+      :style="dropdownStyle"
+      @mousedown.prevent
+    >
       <div class="overflow-hidden transition-[height] duration-300 ease-out" :style="bodyStyle">
         <div
           ref="bodyRef"
-          class="max-h-[65vh] overflow-y-auto px-4 pb-4 flex flex-col gap-4"
+          class="max-h-[60vh] overflow-y-auto px-4 pt-3 pb-4 flex flex-col gap-4"
           @mousemove="activeIndex = -1"
         >
           <!-- 历史 -->
@@ -357,5 +538,8 @@ watch(dialogOpen, (open) => {
         </div>
       </div>
     </div>
-  </SDialog>
+  </div>
+
+  <!-- 听歌识曲 -->
+  <RecognitionDialog v-model:open="recognitionOpen" />
 </template>

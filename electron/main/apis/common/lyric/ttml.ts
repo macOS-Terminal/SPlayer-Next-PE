@@ -28,7 +28,7 @@ const OFFICIAL_API = "https://api.amll.dev/v1/lyrics";
 
 const SEARCH_PAGE_SIZE = "50";
 
-const USER_AGENT = `SPlayer-Next/${appVersion} (https://github.com/SPlayer-Dev/SPlayer-Next)`;
+const USER_AGENT = `SPlayer-Next-PE/${appVersion} (https://github.com/macOS-Terminal/SPlayer-Next-PE)`;
 
 /** 搜索接口单条结果中用到的部分 */
 interface AmllSong {
@@ -119,6 +119,7 @@ export const fetchTTML = async (
   platform: TtmlPlatform,
   ids: readonly string[],
 ): Promise<string | null> => {
+  if (!store.get("lyric.enableOnlineTTMLLyric")) return null;
   for (const id of ids) {
     if (!id) continue;
     const result = await fetchOne(platform, id);

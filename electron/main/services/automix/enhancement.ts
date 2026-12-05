@@ -47,16 +47,18 @@ const separate = async (
     ...window,
   }));
   try {
-    for (const [index, window] of windows.entries()) {
-      signal.throwIfAborted();
-      await getEngine().exportAutoMixWindow(
-        tracks[index === 0 ? 0 : 1].source,
-        window.startMs / 1000,
-        window.endMs / 1000,
-        false,
-        window.input,
-      );
-    }
+    await Promise.all(
+      windows.map(async (window, index) => {
+        signal.throwIfAborted();
+        await getEngine().exportAutoMixWindow(
+          tracks[index === 0 ? 0 : 1].source,
+          window.startMs / 1000,
+          window.endMs / 1000,
+          false,
+          window.input,
+        );
+      }),
+    );
     const results = await runAutoMixModel<{ structure: { vocals: number[] }; frames: number }>(
       "demucs",
       windows,

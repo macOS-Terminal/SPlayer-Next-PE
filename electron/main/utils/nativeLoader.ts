@@ -13,9 +13,13 @@ const requireNative = createRequire(import.meta.url);
 export const loadNativeModule = <T = unknown>(fileName: string, devDirName: string): T | null => {
   let nativeModulePath: string;
 
-  if (app.isPackaged) {
-    // 打包后: resources/native/audio-engine.node
-    nativeModulePath = path.join(process.resourcesPath, "native", fileName);
+  if (app.isPackaged || process.env.SPLAYER_RESOURCES_PATH) {
+    // 打包后: resources/native/audio-engine.node（允许由发行版打包脚本覆盖资源根目录）
+    nativeModulePath = path.join(
+      process.env.SPLAYER_RESOURCES_PATH || process.resourcesPath,
+      "native",
+      fileName,
+    );
   } else {
     // 开发时: native/audio-engine/audio-engine.node
     nativeModulePath = path.join(process.cwd(), "native", devDirName, fileName);

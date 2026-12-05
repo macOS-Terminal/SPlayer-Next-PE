@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useSettingsStore } from "@/stores/settings";
+import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
 export interface SPopoverProps {
   /** 弹出位置 */
@@ -44,6 +46,20 @@ const emit = defineEmits<{
 }>();
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+const settings = useSettingsStore();
+
+/** 为 Liquid Glass 模式下的弹出浮层绑定精确光学折射滤镜 */
+const onPopoverMounted = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => applyExactGlass(el, "popoverMenu", { maxRadius: 22, fixed: true }));
+};
+
+/** 浮层销毁前释放光学折射滤镜 */
+const onPopoverBeforeUnmount = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  clearExactGlass(el);
+};
 
 const isOpen = ref(props.open ?? false);
 
@@ -121,7 +137,14 @@ const bridgeClasses = computed(() =>
 </script>
 
 <template>
-  <PopoverRoot :open="isOpen" @update:open="trigger === 'click' ? setOpen($event) : undefined">
+  <PopoverRoot
+    :open="isOpen"
+    @update:open="
+      (val) => {
+        if (trigger === 'click' || (trigger === 'manual' && !val)) setOpen(val);
+      }
+    "
+  >
     <PopoverTrigger as-child>
       <span
         :class="block ? 'flex w-full' : 'inline-flex'"
@@ -143,15 +166,18 @@ const bridgeClasses = computed(() =>
         :collision-padding="12"
         :style="{ zIndex }"
         :class="[
-          'rounded-xl shadow-lg p-3 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out',
+          'lg-menu-content rounded-xl shadow-lg p-3 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out',
           cover
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
             : 'bg-surface-bright text-on-surface',
           bridgeClasses,
           contentClass,
         ]"
+        @vue:mounted="onPopoverMounted"
+        @vue:before-unmount="onPopoverBeforeUnmount"
         @pointerenter="handlePointerEnter"
         @pointerleave="handlePointerLeave"
+        @pointer-down-outside="trigger === 'manual' && setOpen(false)"
         @escape-key-down="setOpen(false)"
       >
         <slot />

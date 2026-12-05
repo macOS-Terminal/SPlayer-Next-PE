@@ -8,7 +8,7 @@ enum SeekOutcome {
     Committed(Result<bool>),
     /// seek 失败，需要 fallback 到完整 load
     Fallback,
-    OutputFailed {
+    Failed {
         error: anyhow::Error,
     },
 }
@@ -70,13 +70,20 @@ impl AudioPlayer {
             if !inner.lock().is_load_token_current(token) {
                 return SeekOutcome::Committed(Ok(false));
             }
-            if !decoder_data.seek(position) {
-                return SeekOutcome::Fallback;
+            if let Err(error) = decoder_data.seek(position) {
+                return if matches!(
+                    crate::error::AudioErrorKind::classify(&error),
+                    crate::error::AudioErrorKind::DecodeFailed
+                ) {
+                    SeekOutcome::Fallback
+                } else {
+                    SeekOutcome::Failed { error }
+                };
             }
             let previous_format = (output.sample_rate(), output.channels());
             let (output, shared, playback) = match PlaybackHandle::prepare(output, fft) {
                 Ok(prepared) => prepared,
-                Err(error) => return SeekOutcome::OutputFailed { error },
+                Err(error) => return SeekOutcome::Failed { error },
             };
             let output_sample_rate = output.sample_rate();
             let output_channels = output.channels();
@@ -128,7 +135,7 @@ impl AudioPlayer {
                 }
                 Ok(())
             }
-            SeekOutcome::OutputFailed { error } => {
+            SeekOutcome::Failed { error } => {
                 let mut player = self.inner.lock();
                 player.finish_async_seek(token);
                 if !player.is_load_token_current(token) {
@@ -145,20 +152,9 @@ impl AudioPlayer {
                     return Err(Error::from_reason(SEEK_SUPERSEDED_REASON));
                 }
                 if let Some(src) = current_source {
-                    let is_remote = src.starts_with("http://") || src.starts_with("https://");
-                    if let Err(e) = self
-                        .load_for_seek_recovery(src, was_playing, token, position)
-                        .await
-                    {
-                        if is_cancelled_napi_error(&e) {
-                            return Err(e);
-                        }
-                        // 失败事件已在恢复加载提交锁内发出。
-                        if is_remote && !is_device_napi_error(&e) {
-                            return Ok(());
-                        }
-                        return Err(e);
-                    }
+                    let resume = was_playing && self.inner.lock().state() == PlayerState::Playing;
+                    self.load_for_seek_recovery(src, resume, token, position)
+                        .await?;
                     Ok(())
                 } else {
                     self.inner.lock().finish_async_seek(token);

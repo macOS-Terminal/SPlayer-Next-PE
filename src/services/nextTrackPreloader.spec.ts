@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
     system: {
       cache: { songCache: { enabled: true, cacheStreaming: true } },
       lyric: { enableOnlineTTMLLyric: false },
-      localLyric: { enableLocalTTMLOverride: false, repoDir: "" },
+      localLyric: { enableLocalLyricOverride: false, repoDirs: [] },
     },
     lyric: {
       lyricSourcePreference: "auto",
@@ -562,7 +562,7 @@ describe("下一曲真实预载", () => {
     expect(preloader.peekPreparedTrack(mocks.candidate.track as Track)?.preparedId).toBeTruthy();
   });
 
-  it("流媒体在未开启 cacheStreaming 时不启动预载，但 Apple Music 等在线音源仍可正常预载", async () => {
+  it("流媒体在未开启 cacheStreaming 时不启动预载，但在线平台仍可正常预载", async () => {
     mocks.settings.system.cache.songCache.enabled = true;
     mocks.settings.system.cache.songCache.cacheStreaming = false;
     mocks.candidate.track = { id: "stream-song", source: "streaming" };
@@ -571,9 +571,9 @@ describe("下一曲真实预载", () => {
     await flushPromises();
     expect(mocks.resolve).not.toHaveBeenCalled();
 
-    mocks.candidate.track = { id: "am-song", source: "applemusic" };
+    mocks.candidate.track = { id: "netease-song", source: "netease" };
     mocks.resolve.mockResolvedValueOnce({
-      source: "C:/cache/am-song.bin",
+      source: "C:/cache/netease-song.bin",
       provider: "cache",
       fromCache: true,
     });

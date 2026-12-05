@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSettingsStore } from "@/stores/settings";
+import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
+
 export interface SSliderProps {
   /** 当前值 */
   modelValue?: number;
@@ -74,6 +77,82 @@ const slots = defineSlots<{
   popover?(props: { value: number }): unknown;
 }>();
 
+const settings = useSettingsStore();
+/** 水平普通设置滑块在 Liquid Glass 模式下启用官方光学折射滑块；播放器进度/竖直/中心对称条维持专用样式 */
+const useLiquidGlassSlider = computed(
+  () =>
+    settings.appearance.uiStyle === "liquidGlass" &&
+    !props.vertical &&
+    !props.cover &&
+    !props.glow &&
+    !props.hideThumb &&
+    !props.centerFill,
+);
+
+const glassSliderHostRef = ref<HTMLElement | null>(null);
+let glassSliderView: ReturnType<typeof LiquidGlassUI.GlassSlider> | null = null;
+let syncingGlassSlider = false;
+
+/** 量化对齐到 props.step 精度 */
+const alignToStep = (raw: number): number => {
+  const decimals = (() => {
+    const str = String(props.step);
+    const dot = str.indexOf(".");
+    return dot < 0 ? 0 : str.length - dot - 1;
+  })();
+  const stepped = Math.round((raw - props.min) / props.step) * props.step + props.min;
+  return Math.max(props.min, Math.min(props.max, parseFloat(stepped.toFixed(decimals))));
+};
+
+const unmountGlassSlider = (): void => {
+  glassSliderView?.destroy?.();
+  glassSliderView?.el.remove();
+  glassSliderView = null;
+  if (glassSliderHostRef.value) glassSliderHostRef.value.innerHTML = "";
+};
+
+const mountGlassSlider = (): void => {
+  unmountGlassSlider();
+  const host = glassSliderHostRef.value;
+  if (!host || !useLiquidGlassSlider.value) return;
+  glassSliderView = LiquidGlassUI.GlassSlider({
+    min: props.min,
+    max: props.max,
+    value: props.modelValue,
+    variant: "compact-horizontal",
+    syncGlobalTint: false,
+    onChange: (val) => {
+      if (syncingGlassSlider || props.disabled) return;
+      const quantized = alignToStep(val);
+      emit("change", quantized);
+      emit("update:modelValue", quantized);
+    },
+  });
+  LiquidGlassUI.mount(host, glassSliderView);
+};
+
+watch(
+  [glassSliderHostRef, useLiquidGlassSlider, () => props.min, () => props.max],
+  ([host, active]) => {
+    if (active && host) mountGlassSlider();
+    else unmountGlassSlider();
+  },
+  { immediate: true, flush: "post" },
+);
+
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (!glassSliderView) return;
+    if (Math.abs(glassSliderView.getValue() - val) <= Math.max(0.001, props.step * 0.25)) return;
+    syncingGlassSlider = true;
+    glassSliderView.setValue(val);
+    syncingGlassSlider = false;
+  },
+);
+
+onBeforeUnmount(unmountGlassSlider);
+
 interface PopoverShiftOptions {
   anchorX: number;
   contentWidth: number;
@@ -112,6 +191,8 @@ const isHovering = ref(false);
 const isThumbHovering = ref(false);
 /** 拖拽过程中的临时值（松手前不同步给父组件） */
 const dragValue = ref(props.modelValue);
+/** 水平轨道悬停预览值（仅展示时间戳/歌词预览，不触发定位） */
+const hoverValue = ref<number | null>(null);
 /** popover 为避免贴边溢出的水平修正量 */
 const popoverShift = ref(0);
 let popoverFrame = 0;
@@ -127,12 +208,27 @@ watch(
 /** 当前显示值 */
 const displayValue = computed(() => (isDragging.value ? dragValue.value : props.modelValue));
 
+/** Popover 展示值：拖拽时取拖拽值，悬停不拖拽时取悬停预览值 */
+const popoverValue = computed(() =>
+  isDragging.value ? dragValue.value : (hoverValue.value ?? displayValue.value),
+);
+
 /** 进度比例（0~1，便于派生多种几何） */
 const progressRatio = computed(() => {
   const range = props.max - props.min;
   if (range <= 0) return 0;
   return Math.max(0, Math.min(1, (displayValue.value - props.min) / range));
 });
+
+/** Popover 锚点比例（水平悬停预览时跟随鼠标位置） */
+const popoverRatio = computed(() => {
+  const range = props.max - props.min;
+  if (range <= 0) return 0;
+  return Math.max(0, Math.min(1, (popoverValue.value - props.min) / range));
+});
+
+/** Popover 锚点百分比字符串 */
+const popoverPercent = computed(() => `${Math.round(popoverRatio.value * 10000) / 100}%`);
 
 /** 进度百分比字符串 */
 const progressPercent = computed(() => `${Math.round(progressRatio.value * 10000) / 100}%`);
@@ -141,7 +237,7 @@ const progressPercent = computed(() => `${Math.round(progressRatio.value * 10000
 const popoverAnchorOffset = (width: number): number => {
   const min = 24;
   const max = Math.max(min, width - min);
-  return Math.max(min, Math.min(progressRatio.value * width, max));
+  return Math.max(min, Math.min(popoverRatio.value * width, max));
 };
 
 /** 中心填充模式下的填充几何（百分比） */
@@ -170,8 +266,10 @@ const currentTrackSize = computed(() => {
   return `${expanded ? props.hoverTrackHeight : props.trackHeight}px`;
 });
 
-/** 触摸区域粗细，需容纳拖拽点与展开后的轨道 */
-const hitboxSize = computed(() => `${Math.max(props.thumbSize, props.hoverTrackHeight ?? 0)}px`);
+/** 触摸区域粗细，需容纳拖拽点与展开后的轨道（触控设备上保持舒适最低热区） */
+const hitboxSize = computed(
+  () => `${Math.max(24, props.thumbSize, props.hoverTrackHeight ?? 0)}px`,
+);
 
 /** 将值转换为轨道上的百分比位置 */
 const toPercent = (value: number): number => ((value - props.min) / (props.max - props.min)) * 100;
@@ -184,9 +282,12 @@ const onMarkClick = (value: number): void => {
   emit("update:modelValue", value);
 };
 
-/** popover 是否可见（拖拽点 hover 或拖拽中） */
+/** popover 是否可见（水平悬停预览、拖拽点 hover 或拖拽中） */
 const popoverVisible = computed(
-  () => props.showPopover && (isThumbHovering.value || isDragging.value),
+  () =>
+    props.showPopover &&
+    !props.disabled &&
+    (isDragging.value || isThumbHovering.value || (!props.vertical && hoverValue.value !== null)),
 );
 
 /** 更新 popover 边缘避让偏移 */
@@ -213,7 +314,7 @@ const updatePopoverShift = (): void => {
   });
 };
 
-watch([popoverVisible, displayValue], updatePopoverShift, { flush: "post" });
+watch([popoverVisible, popoverValue], updatePopoverShift, { flush: "post" });
 
 onBeforeUnmount(() => {
   if (popoverFrame) cancelAnimationFrame(popoverFrame);
@@ -252,12 +353,22 @@ const onPointerDown = (e: PointerEvent): void => {
   emit("dragStart", value);
 };
 
-/** 移动：更新拖拽值 */
+/** 移动：拖拽时更新进度，水平悬停不拖拽时仅刷新时间预览 */
 const onPointerMove = (e: PointerEvent): void => {
-  if (!isDragging.value) return;
-  const value = calcValueFromEvent(e);
-  dragValue.value = value;
-  emit("change", value);
+  if (isDragging.value) {
+    const value = calcValueFromEvent(e);
+    dragValue.value = value;
+    emit("change", value);
+    return;
+  }
+  if (!props.vertical && props.showPopover && !props.disabled) {
+    hoverValue.value = calcValueFromEvent(e);
+  }
+};
+
+/** 离开轨道时清除悬停预览状态 */
+const onPointerLeave = (): void => {
+  hoverValue.value = null;
 };
 
 /** 松手：结束拖拽，同步最终值给父组件 */
@@ -271,6 +382,34 @@ const onPointerUp = (): void => {
 
 <template>
   <div
+    v-if="useLiquidGlassSlider"
+    class="s-slider lg-compact-slider-host relative select-none"
+    :class="disabled ? 'opacity-40 pointer-events-none cursor-not-allowed' : ''"
+  >
+    <div ref="glassSliderHostRef" class="w-full" />
+    <!-- 刻度标记（仅水平） -->
+    <div v-if="marks" class="relative w-full mt-1" :style="{ height: '18px' }">
+      <span
+        v-for="(label, key) in marks"
+        :key="key"
+        class="absolute text-xs text-on-surface-variant/50 leading-none select-none whitespace-nowrap cursor-pointer hover:text-on-surface-variant/80 transition-colors"
+        :style="{
+          left: `${toPercent(Number(key))}%`,
+          translate:
+            toPercent(Number(key)) <= 0
+              ? '0 0'
+              : toPercent(Number(key)) >= 100
+                ? '-100% 0'
+                : '-50% 0',
+        }"
+        @click="onMarkClick(Number(key))"
+      >
+        {{ label }}
+      </span>
+    </div>
+  </div>
+  <div
+    v-else
     ref="sliderRef"
     class="s-slider relative select-none"
     :class="[
@@ -290,12 +429,13 @@ const onPointerUp = (): void => {
     <div
       v-if="!vertical"
       ref="trackRef"
-      class="s-slider-hitbox relative flex items-center"
+      class="s-slider-hitbox relative flex items-center touch-none before:content-[''] before:absolute before:-inset-y-1.5 before:inset-x-0"
       :style="{ height: hitboxSize }"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
+      @pointerleave="onPointerLeave"
     >
       <div
         class="s-slider-track absolute left-0 right-0 rounded-full transition-[height] duration-280 ease-out"
@@ -356,6 +496,7 @@ const onPointerUp = (): void => {
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
       @pointercancel="onPointerUp"
+      @pointerleave="onPointerLeave"
     >
       <div
         class="s-slider-track absolute top-0 bottom-0 rounded-full transition-[width] duration-280 ease-out"
@@ -437,7 +578,7 @@ const onPointerUp = (): void => {
         popoverVisible ? 'opacity-100' : 'opacity-0',
       ]"
       :style="{
-        left: 'clamp(24px, var(--s-slider-progress), calc(100% - 24px))',
+        left: `clamp(24px, ${popoverPercent}, calc(100% - 24px))`,
         translate: `calc(-50% + ${popoverShift}px) 0`,
         [popoverSide === 'top' ? 'marginBottom' : 'marginTop']: `${popoverOffset}px`,
       }"
@@ -451,7 +592,7 @@ const onPointerUp = (): void => {
           textOverflow: 'ellipsis',
         }"
       >
-        <slot name="popover" :value="displayValue" />
+        <slot name="popover" :value="popoverValue" />
       </div>
     </div>
 

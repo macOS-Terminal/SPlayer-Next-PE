@@ -33,6 +33,10 @@ struct Request {
     windows: Vec<Window>,
     #[serde(default)]
     cpu_only: bool,
+    #[serde(default)]
+    max_threads: Option<usize>,
+    #[serde(default)]
+    skip_validate: bool,
 }
 
 #[derive(Deserialize)]
@@ -64,12 +68,32 @@ fn read_samples(path: &std::path::Path) -> Result<Vec<f32>> {
 /// @param path - 临时输出路径
 /// @param samples - 交错排列的预测或声部
 fn write_samples(path: &std::path::Path, samples: &[f32]) -> Result<()> {
-    let mut output = io::BufWriter::new(fs::File::create(path)?);
-    for sample in samples {
-        output.write_all(&sample.to_le_bytes())?;
+    let mut output = io::BufWriter::with_capacity(64 * 1024, fs::File::create(path)?);
+    let mut bytes = [0u8; 4096];
+    for chunk in samples.chunks(1024) {
+        let len = chunk.len() * 4;
+        for (slot, sample) in bytes[..len].as_chunks_mut::<4>().0.iter_mut().zip(chunk) {
+            slot.copy_from_slice(&sample.to_le_bytes());
+        }
+        output.write_all(&bytes[..len])?;
     }
     output.flush()?;
     Ok(())
+}
+
+/// 降低当前后台推理进程的系统调度优先级，避免与实时音频线程争抢资源
+fn lower_process_priority() {
+    #[cfg(unix)]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentProcess, SetPriorityClass, IDLE_PRIORITY_CLASS,
+        };
+        let _ = SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+    }
 }
 
 /// 生成与官方权重导出端一致的固定校验输入
@@ -171,11 +195,24 @@ fn peak_memory() -> u64 {
 /// 运行一批串行窗口，结果写完后结束进程并释放全部模型资源
 /// @returns 发回主进程的紧凑结果
 fn run() -> Result<Value> {
+    lower_process_priority();
     let began = Instant::now();
     let mut input = String::new();
     io::stdin().take(256_001).read_to_string(&mut input)?;
     ensure!(input.len() <= 256_000, "分析请求过大");
     let request: Request = serde_json::from_str(&input)?;
+    let cores = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(2);
+    let default_intra = if cores <= 4 {
+        (cores / 2).max(1)
+    } else {
+        (cores / 2).clamp(2, 3)
+    };
+    let intra_threads = request
+        .max_threads
+        .map(|count| count.clamp(1, cores.max(1)))
+        .unwrap_or(default_intra);
     let executable = std::env::current_exe()?;
     let directory = executable.parent().context("分析进程路径无效")?;
     let library = if cfg!(windows) {
@@ -192,10 +229,11 @@ fn run() -> Result<Value> {
     let mut gpu = cfg!(windows) && !request.cpu_only;
     let (mut session, backend) = loop {
         let candidate = (|| -> Result<Session> {
-            // 分离模型在 CPU 使用两条执行流及时释放张量，节拍模型仍按顺序执行
-            let parallel = !gpu && request.kind == Kind::Demucs;
+            // 仅在多核桌面设备且 CPU 执行 Demucs 时启用双流，低配设备单流运行以免抢占音频线程
+            let parallel = !gpu && request.kind == Kind::Demucs && cores > 6 && intra_threads >= 2;
             let mut builder = Session::builder()?
-                .with_intra_threads(4)?
+                .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)?
+                .with_intra_threads(intra_threads)?
                 .with_inter_threads(if parallel { 2 } else { 1 })?
                 .with_parallel_execution(parallel)?
                 .with_memory_pattern(false)?
@@ -214,7 +252,9 @@ fn run() -> Result<Value> {
             providers.push(ep::CPU::default().with_arena_allocator(false).build());
             builder = builder.with_execution_providers(providers)?;
             let mut session = builder.commit_from_file(&request.model)?;
-            validate(&mut session, &request)?;
+            if gpu || !request.skip_validate {
+                validate(&mut session, &request)?;
+            }
             Ok(session)
         })();
         match candidate {
@@ -223,6 +263,7 @@ fn run() -> Result<Value> {
             Err(_) => gpu = false,
         }
     };
+    let throttle_cpu = backend == "CPU";
     let mut results = Vec::new();
     for window in request.windows {
         let samples = read_samples(&window.input)?;
@@ -231,7 +272,7 @@ fn run() -> Result<Value> {
             write_samples(&window.output, &output)?;
             results.push(json!({"frames": samples.len() / 128}));
         } else {
-            let (output, vocals) = demucs::run(&mut session, &samples)?;
+            let (output, vocals) = demucs::run(&mut session, &samples, throttle_cpu)?;
             write_samples(&window.output, &output)?;
             results.push(json!({"frames": samples.len() / 2, "structure": {"vocals": vocals}}));
         }

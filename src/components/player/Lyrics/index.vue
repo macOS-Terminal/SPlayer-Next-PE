@@ -11,10 +11,13 @@ const props = withDefaults(
     initialTime?: number;
     /** 是否正在播放 */
     playing?: boolean;
+    /** 覆盖逐行模糊开关（不传时跟随全局设置） */
+    enableBlur?: boolean;
   }>(),
   {
     initialTime: 0,
     playing: false,
+    enableBlur: undefined,
   },
 );
 
@@ -72,7 +75,7 @@ defineExpose({
     :align-position="settings.lyric.alignPosition"
     :word-fade-width="settings.lyric.wordFadeWidth"
     :hide-passed-lines="settings.lyric.hidePassedLines"
-    :enable-blur="settings.lyric.enableBlur"
+    :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
     :show-translation="settings.lyric.showTranslation"
     :show-ruby="settings.lyric.showRuby"
     :show-romanization="settings.lyric.showRomanization"
@@ -97,9 +100,11 @@ defineExpose({
     :word-fade-width="settings.lyric.wordFadeWidth"
     :spring-config="springConfig"
     :alignment="settings.lyric.alignment"
-    :inactive-alpha="settings.lyric.inactiveAlpha"
+    :inactive-alpha="
+      settings.lyric.lyricBlendMode === 'apple-music' ? 0.25 : settings.lyric.inactiveAlpha
+    "
     :hide-passed-lines="settings.lyric.hidePassedLines"
-    :enable-blur="settings.lyric.enableBlur"
+    :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
     :enable-word-highlight="settings.lyric.enableWordHighlight"
     :enable-float-animation="settings.lyric.enableFloatAnimation"
     :enable-emphasize-effect="settings.lyric.enableEmphasizeEffect"

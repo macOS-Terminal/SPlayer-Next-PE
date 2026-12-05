@@ -2,10 +2,41 @@
 import type { Track } from "@shared/types/player";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useQueuePanel } from "@/composables/useQueuePanel";
+import { useHeartMode } from "@/composables/useHeartMode";
+import { useSettingsStore } from "@/stores/settings";
+import { usePlaylistStore } from "@/stores/playlist";
+import { toast } from "@/composables/useToast";
+import * as player from "@/core/player";
+import ExplicitTag from "@/components/list/ExplicitTag.vue";
+
+const props = withDefaults(
+  defineProps<{
+    /** 竖屏紧凑模式，减少右侧留白 */
+    compact?: boolean;
+  }>(),
+  { compact: false },
+);
 
 defineEmits<{ close: [] }>();
 
 const { t } = useI18n();
+const settings = useSettingsStore();
+const playlistStore = usePlaylistStore();
+const importingQueue = ref(false);
+
+/** 一键将当前待播列表按相同顺序导入新本地歌单 */
+const handleImportQueue = async (): Promise<void> => {
+  if (queueLength.value === 0 || importingQueue.value) return;
+  importingQueue.value = true;
+  try {
+    const res = await playlistStore.importQueue();
+    if (res) {
+      toast.success(t("collection.localPlaylistActions.importQueueSuccess", { count: res.added }));
+    }
+  } finally {
+    importingQueue.value = false;
+  }
+};
 const listRef = shallowRef<SVirtualListExposed | null>(null);
 const {
   statusStore,
@@ -18,95 +49,208 @@ const {
   clearAll,
   scrollToCurrent,
 } = useQueuePanel({ listRef });
+
+const { shuffleMode, repeatMode, heartMode, playIndex } = storeToRefs(statusStore);
+const { enterHeartMode } = useHeartMode();
+
+/** 切换无线电台 / 网易云心动模式 */
+const toggleAutoplayHeart = (): void => {
+  if (heartMode.value) {
+    player.exitHeartMode();
+  } else {
+    void enterHeartMode();
+  }
+};
+
+const isAutoMix = computed(() => settings.player.transitionMode === "automix");
+
+/** 切换队列头部 AutoMix 智能混音模式 */
+const toggleAutoMix = (): void => {
+  settings.player.transitionMode = isAutoMix.value ? "none" : "automix";
+};
+
+const repeatLabel = computed(() =>
+  repeatMode.value === "one" ? t("player.repeatMode.one") : t("player.repeatMode.list"),
+);
 </script>
 
 <template>
   <div class="flex flex-col h-full text-cover">
-    <div class="shrink-0 flex items-start justify-between gap-4 pl-1 pr-20 pb-4">
-      <div class="flex flex-col min-w-0 pl-2.5">
-        <h2 class="m-0 text-2xl font-semibold leading-tight truncate">
-          {{ t("playlist.title") }}
-        </h2>
-        <span class="text-sm text-cover/55 mt-1">
-          {{ t("common.totalSongs", { count: queueLength }) }}
-        </span>
+    <!-- 顶部 iOS/iPadOS 26 风格队列栏：模式图标胶囊、继续播放与操作 -->
+    <div class="shrink-0 flex flex-col gap-3 pb-2" :class="props.compact ? 'px-2' : 'pl-2 pr-18'">
+      <div v-if="!props.compact" class="flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="m-0 text-xl sm:text-2xl font-bold tracking-tight leading-tight truncate">
+            {{ t("playlist.playingNext") }}
+          </h2>
+        </div>
+        <div class="shrink-0 flex items-center gap-2">
+          <SButton type="cover" variant="secondary" circle :size="34" @click="$emit('close')">
+            <template #icon><IconLucideX class="size-4" /></template>
+          </SButton>
+        </div>
       </div>
-      <div class="shrink-0 flex items-center gap-3">
-        <SButton
-          type="cover"
-          variant="secondary"
-          round
-          :size="40"
-          :disabled="queueLength === 0"
-          @click="scrollToCurrent"
+
+      <!-- Apple Music 随机 / 循环 / 无限自动播（心动模式） / AutoMix 四枚光学玻璃胶囊 -->
+      <div class="grid grid-cols-4 gap-2">
+        <button
+          type="button"
+          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="
+            shuffleMode === 'on'
+              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
+          "
+          :title="t(shuffleMode === 'on' ? 'player.shuffleMode.on' : 'player.shuffleMode.off')"
+          :aria-label="t(shuffleMode === 'on' ? 'player.shuffleMode.on' : 'player.shuffleMode.off')"
+          :aria-pressed="shuffleMode === 'on'"
+          @click="player.toggleShuffleMode()"
         >
-          <template #icon><IconLucideLocate /></template>
-        </SButton>
-        <SButton
-          type="cover"
-          variant="secondary"
-          round
-          :size="40"
-          :disabled="queueLength === 0"
-          @click="clearConfirmOpen = true"
+          <IconSpAmShuffleActive v-if="shuffleMode === 'on'" class="size-4.5" />
+          <IconSpAmShuffle v-else class="size-4.5" />
+        </button>
+
+        <button
+          type="button"
+          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="
+            repeatMode === 'one' || repeatMode === 'list'
+              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
+          "
+          :title="repeatLabel"
+          :aria-label="repeatLabel"
+          :aria-pressed="repeatMode === 'one' || repeatMode === 'list'"
+          @click="player.cycleRepeatMode()"
         >
-          <template #icon><IconLucideTrash2 /></template>
-        </SButton>
-        <SButton type="cover" variant="secondary" round :size="40" @click="$emit('close')">
-          <template #icon><IconLucideX /></template>
-        </SButton>
+          <IconSpAmRepeatOne v-if="repeatMode === 'one'" class="size-4.5" />
+          <IconSpAmRepeatActive v-else class="size-4.5" />
+        </button>
+
+        <button
+          type="button"
+          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="
+            heartMode
+              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
+          "
+          :title="t('home.quick.heartMode.title')"
+          :aria-label="t('home.quick.heartMode.title')"
+          :aria-pressed="heartMode"
+          @click="toggleAutoplayHeart"
+        >
+          <IconSpAmAutoplay class="size-5" />
+        </button>
+
+        <button
+          type="button"
+          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="
+            isAutoMix
+              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
+          "
+          :title="t('player.automix')"
+          :aria-label="t('player.automix')"
+          :aria-pressed="isAutoMix"
+          @click="toggleAutoMix"
+        >
+          <IconSpAmAutomix class="size-4.5" />
+        </button>
+      </div>
+
+      <!-- 继续播放标题与定位/清空控制 -->
+      <div class="flex items-center justify-between pt-0.5">
+        <div class="min-w-0">
+          <div class="text-sm font-semibold text-cover leading-tight">
+            {{ t("playlist.playingNext") }}
+          </div>
+          <div class="text-[11px] text-cover/55 tabular-nums mt-0.5">
+            {{ t("common.totalSongs", { count: queueLength }) }}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            class="appearance-none border-0 bg-transparent px-2.5 py-1 rounded-full text-xs font-medium text-cover/75 hover:text-cover hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            :disabled="queueLength === 0 || importingQueue"
+            @click="handleImportQueue"
+          >
+            {{ t("collection.localPlaylistActions.importToLocal") }}
+          </button>
+          <button
+            type="button"
+            class="appearance-none border-0 bg-transparent px-2.5 py-1 rounded-full text-xs font-medium text-cover/75 hover:text-cover hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            :disabled="queueLength === 0"
+            @click="scrollToCurrent"
+          >
+            {{ t("playlist.locateCurrent") }}
+          </button>
+          <button
+            type="button"
+            class="appearance-none border-0 bg-transparent px-2.5 py-1 rounded-full text-xs font-medium text-cover/75 hover:text-cover hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            :disabled="queueLength === 0"
+            @click="clearConfirmOpen = true"
+          >
+            {{ t("playlist.clear") }}
+          </button>
+        </div>
       </div>
     </div>
+
     <!-- 列表 -->
     <div
       v-if="queueLength > 0"
       class="flex-1 min-h-0"
       :style="{
         maskImage:
-          'linear-gradient(180deg, transparent 0px, #000 32px, #000 calc(100% - 32px), transparent 100%)',
+          'linear-gradient(180deg, transparent 0px, #000 20px, #000 calc(100% - 28px), transparent 100%)',
       }"
     >
       <SVirtualList
         ref="listRef"
         :items="queue"
-        :item-height="72"
-        :padding-top="32"
-        :padding-bottom="32"
+        :item-height="64"
+        :padding-top="18"
+        :padding-bottom="28"
         item-fixed
         cover
         height="100%"
-        :default-scroll-index="Math.max(0, statusStore.playIndex)"
+        :default-scroll-index="Math.max(0, playIndex)"
         :get-item-key="(item: Track) => item.id"
       >
         <template #default="{ item, index }: { item: Track; index: number }">
-          <div class="relative pl-1 pr-20 py-1">
+          <div class="relative py-0.5" :class="props.compact ? 'px-1.5' : 'pl-1 pr-18'">
             <div
-              class="group relative flex items-center gap-3 px-2.5 h-16 rounded-xl cursor-pointer transition-[background-color] duration-150"
+              class="group relative flex items-center gap-3 px-2.5 h-15 rounded-xl cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.99]"
               :class="
-                index === statusStore.playIndex
-                  ? 'bg-cover/14 text-cover'
+                index === playIndex
+                  ? 'bg-cover/16 text-cover shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                   : 'hover:bg-cover/8 active:bg-cover/12'
               "
               @click="playAt(index)"
             >
-              <!-- 当前播放：左侧 indicator -->
-              <span
-                v-if="index === statusStore.playIndex"
-                class="absolute left-0 top-3 bottom-3 w-0.5 rounded-full bg-cover"
-              />
-              <SImg :src="item.cover" class="size-12 rounded-lg shrink-0" />
+              <div class="relative size-11 rounded-[9px] overflow-hidden shrink-0 shadow-sm">
+                <SImg :src="item.cover" class="size-full object-cover" />
+                <div
+                  v-if="index === playIndex"
+                  class="absolute inset-0 flex items-center justify-center bg-black/35"
+                >
+                  <span class="size-2.5 rounded-full bg-white shadow-sm animate-pulse" />
+                </div>
+              </div>
               <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-1 min-w-0">
-                  <div class="text-base truncate font-medium leading-snug">{{ item.title }}</div>
+                <div class="flex items-center gap-1 min-w-0 text-[15px] font-medium leading-snug">
+                  <span class="truncate">{{ item.title }}</span>
+                  <ExplicitTag
+                    :explicit="item.explicit"
+                    :content-rating="item.contentRating"
+                    tinted
+                    class="ml-0.5"
+                  />
                   <span
-                    v-if="item.contentRating === 'explicit' || item.explicit"
-                    class="shrink-0 px-1 rounded text-[10px] leading-[14px] font-bold border border-solid text-cover/70 border-cover/30 select-none"
-                    title="Explicit"
-                  >
-                    Explicit
-                  </span>
-                  <span
-                    v-else-if="item.contentRating === 'clean'"
+                    v-if="item.contentRating === 'clean'"
                     class="shrink-0 px-1 rounded text-[9px] leading-[14px] font-bold border border-solid text-cover/60 border-cover/25 select-none"
                     title="Clean"
                   >
@@ -114,8 +258,8 @@ const {
                   </span>
                 </div>
                 <div
-                  class="text-sm truncate leading-snug mt-0.5"
-                  :class="index === statusStore.playIndex ? 'text-cover/70' : 'text-cover/55'"
+                  class="text-[13px] truncate leading-snug mt-0.5"
+                  :class="index === playIndex ? 'text-cover/75' : 'text-cover/55'"
                 >
                   {{ formatArtists(item.artists) }}
                 </div>
@@ -125,7 +269,7 @@ const {
                 variant="ghost"
                 circle
                 size="tiny"
-                class="opacity-0 group-hover:opacity-100"
+                class="opacity-0 group-hover:opacity-100 lt-sm:opacity-70 transition-opacity"
                 @click.stop="removeAt(index)"
               >
                 <template #icon><IconLucideX /></template>
@@ -136,9 +280,9 @@ const {
       </SVirtualList>
     </div>
     <!-- 空 -->
-    <div v-else class="flex-1 flex items-center justify-center text-cover/35">
+    <div v-else class="flex-1 flex items-center justify-center text-cover/40">
       <div class="text-center">
-        <IconLucideListMusic class="size-10 mx-auto mb-2 opacity-40" />
+        <IconLucideListMusic class="size-10 mx-auto mb-2 opacity-45" />
         <div class="text-sm">{{ t("playlist.empty") }}</div>
       </div>
     </div>

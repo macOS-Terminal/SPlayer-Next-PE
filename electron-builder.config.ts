@@ -13,7 +13,7 @@ const fileAssociations = [...SUPPORTED_AUDIO_EXTENSIONS].map((extension) => {
 });
 
 const packageVersion = JSON.parse(readFileSync("package.json", "utf8")).version as string;
-const prereleaseChannel = /-(beta|nightly|dev)(?:\.|$)/.exec(packageVersion)?.[1];
+const prereleaseChannel = /-(beta|nightly|dev)(?:[.\d]|$)/.exec(packageVersion)?.[1];
 // dev 构建只作为 Actions 产物，走 Nightly 通道更新
 const inferredUpdateChannel =
   prereleaseChannel === "dev" ? "nightly" : (prereleaseChannel ?? "latest");
@@ -29,13 +29,23 @@ if (updateChannel !== inferredUpdateChannel) {
   throw new Error(`版本 ${packageVersion} 与更新通道 ${updateChannel} 不匹配`);
 }
 
+/** Linux .desktop 元数据（保持 packageName/desktopName 不变以兼容无缝升级，应用显示名统一为 SPlayer Next Pro） */
+const LINUX_DESKTOP_ENTRY = {
+  Name: "SPlayer Next Pro",
+  "Name[zh_CN]": "SPlayer Next Pro",
+  GenericName: "Music Player",
+  "GenericName[zh_CN]": "音乐播放器",
+  MimeType: "x-scheme-handler/orpheus;",
+};
+
 const config: Configuration = {
   appId: "top.imsyy.splayer-next",
   productName: "SPlayer-Next",
-  copyright: "Copyright © imsyy 2025",
+  copyright: "Copyright © 2024-2026 imsyy / macOS终端",
   directories: { buildResources: "public" },
   fileAssociations,
   afterPack: "./scripts/after-pack.ts",
+  afterAllArtifactBuild: "./scripts/after-all-artifact-build.ts",
   compression: "maximum",
   generateUpdatesFilesForAllChannels: true,
   files: [
@@ -119,9 +129,9 @@ const config: Configuration = {
   win: {
     executableName: "SPlayer-Next",
     icon: "public/icons/logo.ico",
-    artifactName: "${productName}-${version}-${arch}.${ext}",
+    artifactName: "${productName}-${version}-${arch}-portable.${ext}",
     forceCodeSigning: false,
-    target: ["nsis", "portable"],
+    target: ["nsis", "zip"],
     protocols: [{ name: "Orpheus Protocol", schemes: ["orpheus"] }],
   },
   nsis: {
@@ -135,15 +145,12 @@ const config: Configuration = {
     include: "build/installer/installer.nsh",
     installerLanguages: ["en_US", "zh_CN"],
     artifactName: "${productName}-${version}-${arch}-setup.${ext}",
-    shortcutName: "SPlayer Next",
-    uninstallDisplayName: "SPlayer Next",
+    shortcutName: "SPlayer Next Pro",
+    uninstallDisplayName: "SPlayer Next Pro",
     createDesktopShortcut: "always",
     allowElevation: true,
     allowToChangeInstallationDirectory: true,
     license: "build/license.txt",
-  },
-  portable: {
-    artifactName: "${productName}-${version}-${arch}-portable.${ext}",
   },
   mac: {
     executableName: "SPlayer-Next",
@@ -155,9 +162,13 @@ const config: Configuration = {
     darkModeSupport: true,
     category: "public.app-category.music",
     entitlementsInherit: "public/entitlements.mac.plist",
+    extraResources: [{ from: "resources/mac", to: ".", filter: ["*.lproj/InfoPlist.strings"] }],
     extendInfo: {
+      CFBundleDisplayName: "SPlayer Next Pro",
+      CFBundleName: "SPlayer Next Pro",
       NSCameraUsageDescription: "Application requests access to the device's camera.",
-      NSMicrophoneUsageDescription: "Application requests access to the device's microphone.",
+      NSMicrophoneUsageDescription: "Use the microphone to identify music playing nearby.",
+      NSAudioCaptureUsageDescription: "Capture system audio to identify music playing on this Mac.",
       NSDocumentsFolderUsageDescription:
         "Application requests access to the user's Documents folder.",
       NSDownloadsFolderUsageDescription:
@@ -173,17 +184,32 @@ const config: Configuration = {
     executableName: "SPlayer-Next",
     icon: "public/icons/favicon-512x512.png",
     artifactName: "${name}-${version}-${arch}.${ext}",
-    maintainer: "imsyy.top",
+    maintainer: "macOS-Terminal",
     category: "Audio;Music;AudioVideo;",
     target: ["AppImage", "deb", "rpm", "tar.gz", "pacman"],
     syncDesktopName: true,
-    desktop: { entry: { MimeType: "x-scheme-handler/orpheus;" } },
+    desktop: {
+      entry: LINUX_DESKTOP_ENTRY,
+    },
   },
   appImage: {
     artifactName: "${name}-${version}-${arch}.${ext}",
+    desktop: { entry: LINUX_DESKTOP_ENTRY },
+  },
+  deb: {
+    artifactName: "${name}-${version}-${arch}.${ext}",
+    packageName: "splayer-next",
+    desktop: { entry: LINUX_DESKTOP_ENTRY },
+  },
+  rpm: {
+    artifactName: "${name}-${version}-${arch}.${ext}",
+    packageName: "splayer-next",
+    desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
   pacman: {
     artifactName: "${name}-${version}-${arch}.${ext}",
+    packageName: "splayer-next",
+    desktop: { entry: LINUX_DESKTOP_ENTRY },
     depends: [
       "gtk3",
       "libnotify",
@@ -201,8 +227,8 @@ const config: Configuration = {
   },
   publish: {
     provider: "github",
-    owner: "SPlayer-Dev",
-    repo: "SPlayer-Next",
+    owner: "macOS-Terminal",
+    repo: "SPlayer-Next-PE",
     channel: updateChannel,
   },
 };

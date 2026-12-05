@@ -163,6 +163,7 @@ export const initDatabase = (): void => {
       title TEXT NOT NULL,
       description TEXT,
       cover TEXT,
+      custom_cover TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -172,6 +173,7 @@ export const initDatabase = (): void => {
     CREATE TABLE IF NOT EXISTS playlist_tracks (
       playlist_id TEXT NOT NULL,
       track_id TEXT NOT NULL,
+      track_json TEXT,
       position INTEGER NOT NULL,
       added_at INTEGER NOT NULL,
       PRIMARY KEY (playlist_id, track_id)

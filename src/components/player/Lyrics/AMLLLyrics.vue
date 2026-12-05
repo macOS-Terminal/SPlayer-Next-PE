@@ -63,6 +63,7 @@ const emit = defineEmits<Emits>();
 
 const settings = useSettingsStore();
 const status = useStatusStore();
+const appleMusicBlend = computed(() => settings.lyric.lyricBlendMode === "apple-music");
 
 const wrapperRef = ref<HTMLDivElement | null>(null);
 const playerRef = ref<CoreLyricPlayer>();
@@ -83,19 +84,40 @@ const isPreviousHidden = ref(false);
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
-// 处理多语言显隐及音译偏好的本地高效清洗
+// 处理多语言显隐及音译偏好的本地高效清洗（无需裁剪时直接复用原行对象减少 GC）
 const processedLyrics = computed(() => {
   if (!props.lyricLines) return [];
+  if (
+    props.showTranslation &&
+    props.showRomanization &&
+    props.showWordRomanization &&
+    props.showRuby
+  ) {
+    return props.lyricLines.map((line) => {
+      const hasWordRoman = line.words.some((w) => Boolean(w.romanWord?.trim()));
+      if (!hasWordRoman || !line.romanLyric) return line;
+      return { ...line, romanLyric: "" };
+    });
+  }
   return props.lyricLines.map((line) => {
     const hasWordRoman = line.words.some((w) => Boolean(w.romanWord?.trim()));
     const showWordRomanForLine = props.showWordRomanization && hasWordRoman;
     const showLineRomanForLine = props.showRomanization && !showWordRomanForLine;
+    const needModifyWords =
+      (!props.showWordRomanization && line.words.some((w) => w.romanWord !== undefined)) ||
+      (!props.showRuby && line.words.some((w) => w.ruby !== undefined));
+    const needModifyLine =
+      (!props.showTranslation && Boolean(line.translatedLyric)) ||
+      (!showLineRomanForLine && Boolean(line.romanLyric));
+
+    if (!needModifyWords && !needModifyLine) return line;
+
     const newLine = {
       ...line,
       translatedLyric: props.showTranslation ? line.translatedLyric : "",
       romanLyric: showLineRomanForLine ? line.romanLyric : "",
     };
-    if (line.words) {
+    if (needModifyWords) {
       newLine.words = line.words.map((word) => {
         const newWord = { ...word };
         if (!props.showWordRomanization) {
@@ -170,18 +192,57 @@ const syncPlayerOptions = (player = playerRef.value): void => {
   });
 };
 
+const IDLE_PAUSE_DELAY_MS = 850;
+const IDLE_SLEEP_FRAMES = 3;
+let idlePauseTimer: ReturnType<typeof setTimeout> | null = null;
+let consecutiveIdleFrames = 0;
+
+const clearIdlePauseTimer = () => {
+  if (idlePauseTimer !== null) {
+    clearTimeout(idlePauseTimer);
+    idlePauseTimer = null;
+  }
+};
+
 const { resume: resumeRaf, pause: pauseRaf } = useRafFn(
   ({ delta }) => {
-    playerRef.value?.update(delta);
+    const player = playerRef.value;
+    if (!player) return;
+    player.update(delta);
+    if (player.isIdle()) {
+      consecutiveIdleFrames += 1;
+      if (consecutiveIdleFrames >= IDLE_SLEEP_FRAMES) {
+        consecutiveIdleFrames = 0;
+        clearIdlePauseTimer();
+        pauseRaf();
+      }
+    } else {
+      consecutiveIdleFrames = 0;
+    }
   },
   { immediate: false },
 );
+
+/** 短暂唤醒渲染循环，待弹簧与滚动收敛后自动休眠 */
+const wakeRaf = (durationMs = IDLE_PAUSE_DELAY_MS) => {
+  if (isFrozen.value || isPageHidden.value || !initialized.value) return;
+  consecutiveIdleFrames = 0;
+  resumeRaf();
+  clearIdlePauseTimer();
+  if (!props.playing) {
+    idlePauseTimer = setTimeout(() => {
+      idlePauseTimer = null;
+      if (!props.playing) pauseRaf();
+    }, durationMs);
+  }
+};
 
 // 页面隐藏时停止渲染循环，恢复时校准时间线
 const handleVisibility = () => {
   const hidden = document.hidden;
   isPageHidden.value = hidden; // 更新响应式隐藏状态
   if (hidden) {
+    clearIdlePauseTimer();
     pauseRaf();
     playerRef.value?.pause();
     isPreviousHidden.value = true;
@@ -190,8 +251,11 @@ const handleVisibility = () => {
     const currentTime = getCurrentTime() + status.lyricOffsetMs;
     playerRef.value.setCurrentTime(currentTime, true);
     isPreviousHidden.value = false;
+    wakeRaf();
   }
 };
+
+let containerObserver: ResizeObserver | null = null;
 
 onMounted(async () => {
   if (!wrapperRef.value) return;
@@ -221,6 +285,21 @@ onMounted(async () => {
   syncPlayerOptions(player);
   document.addEventListener("visibilitychange", handleVisibility);
 
+  // 容器从 0 宽高进入可视区域或横竖屏切换时主动触发 AMLL 排版与显隐
+  if (typeof ResizeObserver !== "undefined") {
+    containerObserver = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0 || playerRef.value !== player) return;
+      if (initialized.value) {
+        player.calcLayout("resize");
+        player.update(0);
+        contentVisible.value = true;
+        wakeRaf();
+      }
+    });
+    containerObserver.observe(wrapperRef.value);
+  }
+
   await nextTick();
   await nextFrame();
   // RAF 回调先于 ResizeObserver，再等一帧让 Core 获得容器尺寸
@@ -242,7 +321,10 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  containerObserver?.disconnect();
+  containerObserver = null;
   document.removeEventListener("visibilitychange", handleVisibility);
+  clearIdlePauseTimer();
   pauseRaf();
   initialized.value = false;
   contentVisible.value = false;
@@ -254,7 +336,7 @@ onUnmounted(() => {
   }
 });
 
-// 同步播放/冻结状态到 Core 及渲染循环
+// 同步播放/冻结状态到 Core 及渲染循环：暂停期间收敛完毕后自动停止 RAF 节省 CPU/GPU
 watchEffect(() => {
   const player = playerRef.value;
   if (!player || !initialized.value) return;
@@ -264,14 +346,16 @@ watchEffect(() => {
   const hidden = isPageHidden.value; // 使用响应式隐藏状态
 
   if (!frozen && !hidden) {
-    // 只要未冻结且可见，就持续运行 RAF 维持渲染（即使暂停也要保持画面）
-    resumeRaf();
     if (playing) {
+      clearIdlePauseTimer();
+      resumeRaf();
       player.resume();
     } else {
       player.pause();
+      wakeRaf();
     }
   } else {
+    clearIdlePauseTimer();
     pauseRaf();
     player.pause();
   }
@@ -295,7 +379,10 @@ watch(
     settings.lyric.amllScaleSpringStiffness,
     settings.lyric.amllScaleSpringSoft,
   ],
-  () => syncPlayerOptions(),
+  () => {
+    syncPlayerOptions();
+    wakeRaf();
+  },
 );
 
 // 监听处理完的歌词数据变动
@@ -306,7 +393,10 @@ watch(processedLyrics, (newLyrics) => {
   } else {
     const currentTime = getCurrentTime() + status.lyricOffsetMs;
     playerRef.value.setLyricLines(newLyrics, currentTime);
+    playerRef.value.update(0);
     processLyricLanguage();
+    contentVisible.value = true;
+    wakeRaf();
   }
 });
 
@@ -331,11 +421,17 @@ watch(
 
 // 主播放器事件驱动的时间同步接口
 const setCurrentTime = (time: number, isSeek?: boolean) => {
-  playerRef.value?.setCurrentTime(time, isSeek);
+  const player = playerRef.value;
+  if (!player) return;
+  const timelineChanged = player.setCurrentTime(time, isSeek);
+  if (timelineChanged || isSeek || !player.isIdle()) {
+    wakeRaf();
+  }
 };
 
 // 隐藏界面或休眠时调用
 const freeze = () => {
+  clearIdlePauseTimer();
   isFrozen.value = true;
 };
 
@@ -348,10 +444,13 @@ const resume = () => {
   if (pendingLyrics) {
     const currentTime = getCurrentTime() + status.lyricOffsetMs;
     playerRef.value?.setLyricLines(pendingLyrics, currentTime);
+    playerRef.value?.update(0);
     processLyricLanguage();
     pendingLyrics = null;
   }
   isFrozen.value = false;
+  if (initialized.value) contentVisible.value = true;
+  wakeRaf();
 };
 
 defineExpose({
@@ -363,7 +462,14 @@ defineExpose({
 </script>
 
 <template>
-  <div ref="wrapperRef" class="amll-lyrics-container" :class="contentVisible ? 'is-visible' : ''" />
+  <div
+    ref="wrapperRef"
+    class="amll-lyrics-container"
+    :class="[contentVisible ? 'is-visible' : '', appleMusicBlend ? 'is-apple-music-blend' : '']"
+    @wheel.passive="wakeRaf(1000)"
+    @pointerdown.passive="wakeRaf(1000)"
+    @touchstart.passive="wakeRaf(1000)"
+  />
   <Teleport v-if="bottomLineEl" :to="bottomLineEl">
     <slot name="bottom">
       <LyricCredit />
@@ -391,6 +497,41 @@ defineExpose({
   --amll-lp-color: var(--lp-color, #fff);
   width: 100%;
   height: 100%;
+}
+
+/* Apple Music 1:1 混合样式：已唱与未唱高对比度呈现，不透明度柔亮贴合 Apple Music */
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineBright"]) {
+  --bright-mask-alpha: 1;
+  --dark-mask-alpha: 0.64;
+  mix-blend-mode: normal;
+  color: #ffffff;
+  opacity: 1;
+  text-shadow: none !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineDim"]) {
+  opacity: 0.38;
+  mix-blend-mode: plus-lighter;
+  color: #ffffff;
+  text-shadow: none !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="gradientMask"] > [class*="lyricMainLineDim"]) {
+  opacity: 0 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricSubLine"]) {
+  opacity: 0.56;
+  color: rgba(255, 255, 255, 0.94);
+  mix-blend-mode: plus-lighter;
+  text-shadow: none !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="gradientMask"] [class*="lyricSubLine"]) {
+  opacity: 0.96;
+  color: #ffffff;
+  mix-blend-mode: normal;
 }
 
 /* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置 */

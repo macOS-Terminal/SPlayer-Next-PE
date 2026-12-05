@@ -27,6 +27,12 @@ const useTestSettingsStore = defineStore("settings", {
   state: () => ({
     appearance: { showQualitySwitch: false },
     isDesktopLyricOpen: false,
+    player: {
+      karaokeEnabled: false,
+      karaokeVocalGain: 1,
+    },
+    lyric: { showTranslation: false, showRomanization: false, showRuby: false },
+    preset: { hideExplicitTag: false },
     system: { player: { joc: { mode: "off", hrtf: "D2", gainDb: 0 } } },
   }),
   actions: {
@@ -172,15 +178,14 @@ describe("空间声场入口", () => {
     },
   );
 
-  it("Apple 右下角从左侧空间声场打开，关闭后仍可使用最右侧列表开关", async () => {
+  it("Apple 右下角只有隔空投送、歌词、播放列表三个图标，且不再出现空间声场入口", async () => {
     const { wrapper, status } = render({ apple: true });
     const actions = wrapper.get('[data-player-layout="bottom-bar"]');
-    const entry = actions.get('[aria-label="打开空间声场"]');
-    expect(actions.element.firstElementChild).toBe(entry.element);
-    await entry.trigger("click");
-    expect(wrapper.get('[role="dialog"]').attributes("aria-label")).toBe("空间声场");
-    await wrapper.get('[aria-label="关闭"]').trigger("click");
-    await actions.get("button:last-child").trigger("click");
+    const buttons = actions.findAll("button");
+    expect(buttons).toHaveLength(3);
+    // 空间声场入口按设计从播放页移除，只保留工具栏入口
+    expect(actions.find('[aria-label="打开空间声场"]').exists()).toBe(false);
+    await buttons[2]!.trigger("click");
     expect(status.fullQueueOpen).toBe(true);
   });
 

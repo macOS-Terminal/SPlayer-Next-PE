@@ -226,6 +226,19 @@ export class DomLyricPlayer extends LyricPlayerBase {
 		}
 	}
 
+	/**
+	 * 判断当前 DOM 歌词播放器是否所有可见或待排版动画均已收敛
+	 * @returns 是否可以休眠外层 RAF 循环
+	 */
+	public isIdle(): boolean {
+		if (!this.supportMaskImage) return false;
+		if (!this.isTimelineIdle()) return false;
+		for (const group of this.currentLyricGroups) {
+			if (group.hasPendingMotion()) return false;
+		}
+		return true;
+	}
+
 	override update(delta = 0): void {
 		const d = Duration.min(Duration.fromMillis(delta), MAX_FRAME_DELTA);
 		super.update(Duration.asMillis(d));
@@ -237,10 +250,8 @@ export class DomLyricPlayer extends LyricPlayerBase {
 		}
 		if (!this.isPageVisible) return;
 		for (const group of this.currentLyricGroups) {
+			if (!group.isMounted && !group.hasPendingMotion()) continue;
 			group.update(d);
-		}
-
-		for (const group of this.currentLyricGroups) {
 			group.commitChanges();
 		}
 	}

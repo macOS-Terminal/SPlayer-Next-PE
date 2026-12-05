@@ -52,6 +52,7 @@ const kgTrackQuality = (
     fileSize: number,
     bitRate: number,
     bitsPerSample: number,
+    level: AudioQuality["level"],
     sampleRate = 44100,
   ) => ({
     fileSize,
@@ -61,14 +62,15 @@ const kgTrackQuality = (
       channels: 2,
       bitsPerSample,
       bitRate: bitRate || (durationSeconds > 0 ? Math.round((fileSize * 8) / durationSeconds) : 0),
+      level,
     },
   });
 
   const sizes = song.sizes;
-  if (sizes?.flac24bit) return create("flac", sizes.flac24bit, 0, 24, 96000);
-  if (sizes?.flac) return create("flac", sizes.flac, 0, 16);
-  if (sizes?.["320k"]) return create("mp3", sizes["320k"], 320000, 16);
-  if (sizes?.["128k"]) return create("mp3", sizes["128k"], 128000, 16);
+  if (sizes?.flac24bit) return create("flac", sizes.flac24bit, 0, 24, "hi-res", 96000);
+  if (sizes?.flac) return create("flac", sizes.flac, 0, 16, "lossless");
+  if (sizes?.["320k"]) return create("mp3", sizes["320k"], 320000, 16, "hq");
+  if (sizes?.["128k"]) return create("mp3", sizes["128k"], 128000, 16, "lq");
   return undefined;
 };
 
@@ -108,14 +110,19 @@ export const kgSongToTrack = (song: KGSong): Track => {
             id: albumId,
             name: song.album,
             cover: song.cover,
+            artist: song.albumArtist,
+            year: song.year,
           }
         : undefined,
     disc: song.disc,
     discTitle: song.discTitle,
+    track: song.track,
+    year: song.year,
     duration: durationMs,
     quality: audio?.quality,
     fileSize: audio?.fileSize,
     fee: kgTrackFee(song),
+    explicit: song.explicit || undefined,
     cover: song.cover,
     coverOriginal: song.coverOriginal,
   };

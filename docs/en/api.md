@@ -40,6 +40,7 @@ MCP has its own switch, port, and lifecycle and does not depend on this API.
 | `POST` | `/api/stop`        | Stop                                      |
 | `POST` | `/api/next`        | Next track                                |
 | `POST` | `/api/prev`        | Previous track                            |
+| `POST` | `/api/toggle-like` | Toggle like state of the current track    |
 | `POST` | `/api/seek`        | Seek                                      |
 | `POST` | `/api/volume`      | Set volume                                |
 
@@ -121,7 +122,7 @@ GET /api/volume
 GET /api/now-playing
 ```
 
-Returns a lightweight snapshot suitable for frequent polling. `lyricAvailable` indicates whether lyrics exist and `lyricLineCount` is their line count. Fetch `/api/lyrics` only when needed.
+Returns a lightweight snapshot suitable for frequent polling. `liked` indicates whether the current track is liked, `lyricAvailable` indicates whether lyrics exist, and `lyricLineCount` is their line count. Fetch `/api/lyrics` only when needed.
 
 ### Lyrics
 
@@ -141,6 +142,7 @@ POST /api/pause
 POST /api/stop
 POST /api/next
 POST /api/prev
+POST /api/toggle-like
 ```
 
 ### Seek

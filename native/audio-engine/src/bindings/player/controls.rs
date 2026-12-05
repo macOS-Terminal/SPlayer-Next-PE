@@ -5,28 +5,15 @@ impl AudioPlayer {
     /// 恢复播放；如果已停止或播放结束，自动从头重新加载
     #[napi]
     pub async fn play(&self) -> Result<()> {
-        let (revival_source, position) = {
+        let (revival_source, position, generation) = {
             let mut player = self.inner.lock();
             let pos = player.position();
             let src = player.play().into_napi()?;
-            (src, pos)
+            (src, pos, player.playback_generation())
         };
         if let Some(source) = revival_source {
-            let is_remote = source.starts_with("http://") || source.starts_with("https://");
-            if let Err(e) = self.load_for_recovery(source, true).await {
-                // 复活加载被更新的 load/stop 取代不是错误：已有更新的操作接管播放
-                if is_cancelled_napi_error(&e) {
-                    return Ok(());
-                }
-                // 失败事件已在恢复加载提交锁内发出，不能重新读取当前音源。
-                if is_remote && !is_device_napi_error(&e) {
-                    return Ok(());
-                }
-                return Err(e);
-            }
-            if position > 0.0 {
-                let _ = self.seek(position).await;
-            }
+            self.load_at(source, true, None, Some(position), Some(generation))
+                .await?;
         }
         Ok(())
     }
@@ -145,6 +132,15 @@ impl AudioPlayer {
     pub fn set_equalizer_bands(&self, gains_db: Vec<f64>) {
         let bands: Vec<f32> = gains_db.into_iter().map(|v| v as f32).collect();
         self.inner.lock().set_equalizer_bands(&bands);
+    }
+
+    /// 设置人声分离（K歌「可调整人声」）
+    ///
+    /// vocal_gain = 1 / accompaniment_gain = 1 时完全旁路；
+    /// vocal_gain = 0 得到纯伴奏（消除人声），accompaniment_gain = 0 得到纯人声（消除 BGM）。
+    #[napi]
+    pub fn set_vocal_isolation(&self, enabled: bool, vocal_gain: f64, accompaniment_gain: f64) {
+        crate::dsp::vocal::settings().set(enabled, vocal_gain as f32, accompaniment_gain as f32);
     }
 
     /// 获取均衡器各频段当前增益（dB）

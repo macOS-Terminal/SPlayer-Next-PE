@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useSettingsStore } from "@/stores/settings";
+const settings = useSettingsStore();
+
 export interface TabItem {
   /** 唯一标识 */
   key: string;
@@ -49,6 +52,9 @@ const indicatorStyle = ref<Record<string, string>>({});
 const panelHeight = ref<string>("auto");
 /** 切换方向：next（向后）/ prev（向前） */
 const panelDirection = ref<"next" | "prev">("next");
+const liquidGlassPadTabs = computed(() =>
+  props.tabs.map((tab) => ({ key: tab.key, label: tab.label ?? tab.key })),
+);
 /** tab key -> tab 头部节点映射 */
 const tabRefs = shallowRef<Record<string, HTMLElement | null>>({});
 /** 高度动画的起始值（离场面板高度） */
@@ -200,7 +206,14 @@ const panelTransitionClasses = computed(() => {
 </script>
 
 <template>
+  <LiquidGlassPadTabs
+    v-if="settings.appearance.uiStyle === 'liquidGlass' && type === 'segment'"
+    :model-value="modelValue"
+    :tabs="liquidGlassPadTabs"
+    @update:model-value="emit('update:modelValue', $event)"
+  />
   <div
+    v-else
     ref="containerRef"
     role="tablist"
     class="relative items-center select-none"

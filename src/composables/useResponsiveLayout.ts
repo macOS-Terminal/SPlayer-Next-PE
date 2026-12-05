@@ -7,7 +7,7 @@ const SIDEBAR_QUERY = "(max-width: 1199.98px)";
 
 /**
  * 应用级响应式布局状态
- * @returns 紧凑布局标记与侧栏有效折叠状态
+ * @returns 紧凑布局标记、侧栏有效折叠状态与切换方法
  */
 export const useResponsiveLayout = () => {
   const settings = useSettingsStore();
@@ -17,5 +17,10 @@ export const useResponsiveLayout = () => {
   /** 窄窗口强制折叠侧栏，避免主内容区被持续挤压 */
   const sidebarCollapsed = computed(() => settings.appearance.sidebarCollapsed || isNarrow.value);
 
-  return { isCompact, isNarrow, sidebarCollapsed };
+  /** 切换桌面侧边栏折叠状态 */
+  const toggleSidebarCollapsed = (): void => {
+    settings.appearance.sidebarCollapsed = !settings.appearance.sidebarCollapsed;
+  };
+
+  return { isCompact, isNarrow, sidebarCollapsed, toggleSidebarCollapsed };
 };

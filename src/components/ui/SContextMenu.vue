@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "./SDropdownMenu.vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useSettingsStore } from "@/stores/settings";
+import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
 const props = withDefaults(
   defineProps<{
@@ -20,6 +22,20 @@ const emit = defineEmits<{
 }>();
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+const settings = useSettingsStore();
+
+/** 为 Liquid Glass 模式下的右键菜单面板绑定精确光学折射滤镜 */
+const onMenuMounted = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => applyExactGlass(el, "ctxMenu", { maxRadius: 22, fixed: true }));
+};
+
+/** 右键菜单关闭卸载前清理光学滤镜 */
+const onMenuBeforeUnmount = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  clearExactGlass(el);
+};
 
 /** 显示的项 */
 const visibleItems = computed(() =>
@@ -41,7 +57,7 @@ const handleSelect = (item: DropdownMenuItem): void => {
 
 /** 内容区域样式 */
 const contentClass =
-  "min-w-32 max-w-52 rounded-lg bg-surface-bright shadow-lg p-1 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out";
+  "lg-menu-content min-w-32 max-w-52 rounded-lg bg-surface-bright shadow-lg p-1 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out";
 
 /** 菜单项样式 */
 const menuItemClass =
@@ -61,6 +77,8 @@ const menuItemClass =
         :collision-padding="12"
         :style="{ zIndex }"
         :class="contentClass"
+        @vue:mounted="onMenuMounted"
+        @vue:before-unmount="onMenuBeforeUnmount"
       >
         <slot name="header" />
         <SDivider v-if="$slots.header" class="mx-1.5 my-0.5" />
@@ -68,7 +86,11 @@ const menuItemClass =
           <SDivider v-if="item.separator && index > 0" class="mx-1.5 my-0.5" />
           <!-- 子菜单 -->
           <ContextMenuSub v-if="item.children">
-            <ContextMenuSubTrigger :disabled="item.disabled" :class="menuItemClass">
+            <ContextMenuSubTrigger
+              :disabled="item.disabled"
+              :class="menuItemClass"
+              :style="{ '--lg-item-i': index }"
+            >
               <component :is="item.icon" v-if="item.icon" class="size-3.5 opacity-60 shrink-0" />
               <span class="flex-1">{{ item.label }}</span>
               <IconLucideChevronRight class="size-3 opacity-40 shrink-0" />
@@ -80,6 +102,8 @@ const menuItemClass =
                 :collision-padding="12"
                 :style="{ zIndex }"
                 :class="[contentClass, 'max-h-60 overflow-y-auto']"
+                @vue:mounted="onMenuMounted"
+                @vue:before-unmount="onMenuBeforeUnmount"
               >
                 <template v-for="(child, childIndex) in item.children" :key="child.key">
                   <SDivider v-if="child.separator && childIndex > 0" class="mx-1.5 my-0.5" />
@@ -87,6 +111,7 @@ const menuItemClass =
                     v-else
                     :disabled="child.disabled"
                     :class="menuItemClass"
+                    :style="{ '--lg-item-i': childIndex }"
                     @select="handleSelect(child)"
                   >
                     <component
@@ -105,6 +130,7 @@ const menuItemClass =
             v-else
             :disabled="item.disabled"
             :class="menuItemClass"
+            :style="{ '--lg-item-i': index }"
             @select="handleSelect(item)"
           >
             <component :is="item.icon" v-if="item.icon" class="size-3.5 opacity-60 shrink-0" />

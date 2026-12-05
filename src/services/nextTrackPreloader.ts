@@ -15,6 +15,7 @@ import { useMediaStore } from "@/stores/media";
 import * as queue from "@/stores/queue";
 import { isAutoMixReady, connectAutoMixComponents } from "@/services/automix";
 import { AUTOMIX_ARM_LEAD_MS } from "@shared/constants/playback";
+import { seedResolvedMotionCache } from "@/components/player/FullPlayer/shared/PlayerCover.vue";
 
 /** 预载结果 */
 export interface NextTrackPreloadResult {
@@ -138,7 +139,8 @@ export const consumePreloadedTrack = (track: Track): NextTrackPreloadResult | nu
     invalidateNextTrackPreload();
     return null;
   }
-  if (cachedResult.contextKey !== currentKey) {
+  const refreshAt = cachedResult.source?.refreshAt;
+  if (cachedResult.contextKey !== currentKey || (refreshAt != null && refreshAt <= Date.now())) {
     // 上下文已改变（如切换了音质），当前缓存作废
     invalidateNextTrackPreload();
     return null;
@@ -336,6 +338,53 @@ export const scheduleNextTrackPreload = (): void => {
   })();
 };
 
+let motionPreloadToken = 0;
+let lastMotionPreloadKey = "";
+
+/**
+ * 在播放当前歌曲期间始终静默预加载下一首动态封面（默认强制开启，无开关）
+ */
+const scheduleNextTrackMotionCoverPreload = (): void => {
+  const settings = useSettingsStore();
+  const status = useStatusStore();
+  const source = settings.player.motionCoverSource;
+  if (
+    source === "off" ||
+    status.state === "stopped" ||
+    status.state === "idle" ||
+    status.trackLoading
+  ) {
+    return;
+  }
+  const candidateResult = getNextTrackCandidate({
+    playIndex: status.playIndex,
+    queue: queue.queue.value,
+    fmMode: status.fmMode,
+    skipKeywordsSongs: settings.preset.skipKeywordsSongs,
+    skipTrackKeywords: settings.preset.skipTrackKeywords,
+    shuffleMode: status.shuffleMode,
+  });
+  const nextTrack = candidateResult?.track;
+  if (!nextTrack?.title || !nextTrack.artists?.length) return;
+  const isPortraitWindow =
+    typeof window !== "undefined" &&
+    window.innerHeight > 0 &&
+    window.innerWidth / window.innerHeight < 0.85;
+  const variant =
+    isPortraitWindow && settings.player.portraitImmersiveCover !== "off" ? "tall" : "square";
+  const key = `${source}:${variant}:${nextTrack.source}:${nextTrack.serverId ?? ""}:${nextTrack.id}`;
+  if (key === lastMotionPreloadKey) return;
+  lastMotionPreloadKey = key;
+  const token = ++motionPreloadToken;
+  void window.api?.motionCover
+    ?.preload(toRaw(nextTrack), source, variant)
+    .then((result) => {
+      if (token !== motionPreloadToken || !result) return;
+      seedResolvedMotionCache(source, variant, nextTrack, result);
+    })
+    .catch(() => {});
+};
+
 /** 安装预载上下文监听 */
 export const installNextTrackPreloadWatchers = (): void => {
   if (stopContextWatch) return;
@@ -348,6 +397,8 @@ export const installNextTrackPreloadWatchers = (): void => {
   stopContextWatch = watch(
     () => [
       settings.player.preloadNextTrack,
+      settings.player.motionCoverSource,
+      settings.player.portraitImmersiveCover,
       settings.player.transitionMode,
       settings.player.transitionPreference,
       ...(settings.player.transitionMode === "automix"
@@ -359,6 +410,7 @@ export const installNextTrackPreloadWatchers = (): void => {
       settings.player.allowTrialPlay,
       status.playIndex,
       status.state,
+      status.trackLoading,
       status.fmMode,
       status.shuffleMode,
       settings.preset.skipKeywordsSongs,
@@ -371,8 +423,8 @@ export const installNextTrackPreloadWatchers = (): void => {
       settings.lyric.smartPreferOnline,
       settings.lyric.preferPluginLyric,
       settings.system.lyric.enableOnlineTTMLLyric,
-      settings.system.localLyric.enableLocalTTMLOverride,
-      settings.system.localLyric.repoDir,
+      settings.system.localLyric.enableLocalLyricOverride,
+      settings.system.localLyric.repoDirs.join(","),
       plugins.list
         .map((plugin) =>
           JSON.stringify([
@@ -392,6 +444,7 @@ export const installNextTrackPreloadWatchers = (): void => {
         stopAutoMixComponents = null;
       }
       scheduleNextTrackPreload();
+      scheduleNextTrackMotionCoverPreload();
     },
     { flush: "post" },
   );

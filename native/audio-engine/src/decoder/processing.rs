@@ -1,11 +1,14 @@
 use super::stem_processing::StemProcessors;
 use super::*;
 use crate::dsp::limiter::OutputLimiter;
+use crate::dsp::vocal::{VocalChain, VocalSettings};
 
 struct DspState {
     limiter: OutputLimiter,
     scratch: Vec<f32>,
     stems: Option<StemProcessors>,
+    /// K歌人声分离（仅在启用时消耗 CPU）
+    vocal: Option<VocalChain>,
 }
 
 impl DspState {
@@ -16,6 +19,7 @@ impl DspState {
             limiter: OutputLimiter::new(),
             scratch,
             stems: None,
+            vocal: None,
         }
     }
 }
@@ -57,6 +61,11 @@ fn process_audio_chunk(
     }
     drop(eq);
 
+    // 人声分离放在均衡器之后、变速之前：掩码按当前音色估计，变速不会破坏相位关系
+    if let Some(vocal) = &state.vocal {
+        vocal.process(&mut chunk.player_samples);
+    }
+
     let stretched = !tempo.is_bypass();
     if stretched {
         state.scratch.clear();
@@ -81,8 +90,18 @@ fn process_audio_chunk(
 /// @param shared - 解码与输出之间的有界队列
 /// @param equalizer - 用户均衡器
 /// @param tempo - 当前路的变速处理器
-fn run_dsp_loop(shared: &Shared, equalizer: &Mutex<Equalizer>, tempo: &Mutex<StretchProcessor>) {
+fn run_dsp_loop(
+    shared: &Shared,
+    equalizer: &Mutex<Equalizer>,
+    vocal: &Arc<VocalSettings>,
+    tempo: &Mutex<StretchProcessor>,
+) {
     let mut state = DspState::new(shared.take_player_buffer());
+    state.vocal = Some(VocalChain::new(
+        shared.sample_rate(),
+        shared.channels(),
+        Arc::clone(vocal),
+    ));
     let mut source_samples = 0_u64;
     while let Some(mut chunk) = shared.pop_decoded() {
         if let Some(window) = shared.stems() {
@@ -151,10 +170,11 @@ fn run_dsp_loop(shared: &Shared, equalizer: &Mutex<Equalizer>, tempo: &Mutex<Str
 pub(super) fn run_dsp_safely(
     shared: Arc<Shared>,
     equalizer: Arc<Mutex<Equalizer>>,
+    vocal: Arc<VocalSettings>,
     tempo: Arc<Mutex<StretchProcessor>>,
 ) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_dsp_loop(&shared, &equalizer, &tempo);
+        run_dsp_loop(&shared, &equalizer, &vocal, &tempo);
     }));
     if result.is_err() {
         shared.mark_decode_failed();

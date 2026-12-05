@@ -4,6 +4,14 @@ import { useSettingsStore } from "@/stores/settings";
 /** 沉浸模式闲置时间（ms） */
 const IMMERSIVE_IDLE_MS = 3000;
 
+const POPUP_PORTAL_SELECTOR =
+  '.lg-menu-portal, [role="menu"], [role="dialog"], [data-reka-popper-content-wrapper]';
+
+const hasOpenPopupOverlay = (related?: EventTarget | null): boolean => {
+  if (related instanceof Element && related.closest(POPUP_PORTAL_SELECTOR)) return true;
+  return Boolean(document.querySelector(".lg-menu-portal.open"));
+};
+
 /**
  * 全屏播放器沉浸模式
  * 闲置指定时间后自动隐藏顶栏/底栏，鼠标移动时恢复
@@ -23,15 +31,22 @@ export const useImmersiveMode = (isPlayerExpanded: Ref<boolean>) => {
     immersive.value = false;
     if (!enabled.value) return;
     idleTimer = setTimeout(() => {
-      if (!barHovered.value) immersive.value = true;
+      if (!barHovered.value && !document.querySelector(".lg-menu-portal.open")) {
+        immersive.value = true;
+      }
     }, IMMERSIVE_IDLE_MS);
   };
 
   const onPlayerMouseEnter = (): void => armIdle();
 
-  const onPlayerMouseLeave = (): void => {
+  const onPlayerMouseLeave = (event?: MouseEvent): void => {
     clearTimeout(idleTimer);
-    if (enabled.value) immersive.value = true;
+    if (!enabled.value) return;
+    if (barHovered.value || hasOpenPopupOverlay(event?.relatedTarget)) {
+      immersive.value = false;
+      return;
+    }
+    immersive.value = true;
   };
 
   const onMainMove = (): void => {

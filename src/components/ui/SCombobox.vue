@@ -194,7 +194,7 @@ const compareByValue = (a: unknown, b: unknown): boolean => {
         :side-offset="4"
         :collision-padding="12"
         :style="{ zIndex }"
-        class="w-[var(--reka-popper-anchor-width)] overflow-hidden rounded-xl bg-surface-bright shadow-lg data-[state=open]:animate-select-in data-[state=closed]:animate-select-out"
+        class="lg-menu-content w-[var(--reka-popper-anchor-width)] overflow-hidden rounded-xl bg-surface-bright shadow-lg data-[state=open]:animate-select-in data-[state=closed]:animate-select-out"
       >
         <!-- 搜索框 -->
         <div

@@ -347,33 +347,6 @@ const buildSplayer = (record: PluginContextRecord, spec: LoadSpec): HostApi => (
     getNowPlaying: () =>
       hostCall(record, "player.getNowPlaying", []) as ReturnType<PluginPlayerApi["getNowPlaying"]>,
   },
-
-  appleMusic: {
-    getStreamUrl: (
-      adamId: string,
-      m3u8Url: string,
-      upstreamUrl: string,
-      token?: string,
-    ): Promise<string> =>
-      hostCall(record, "appleMusic.getStreamUrl", [
-        adamId,
-        m3u8Url,
-        upstreamUrl,
-        token,
-      ]) as Promise<string>,
-    prewarm: (
-      adamId: string,
-      m3u8Url: string,
-      upstreamUrl: string,
-      token?: string,
-    ): Promise<void> =>
-      hostCall(record, "appleMusic.prewarm", [
-        adamId,
-        m3u8Url,
-        upstreamUrl,
-        token,
-      ]) as Promise<void>,
-  },
   music: {
     /**
      * 通过宿主搜索在线曲目

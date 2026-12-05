@@ -6,10 +6,12 @@ import icon from "../../../public/icons/favicon.png?asset";
  * 获取默认窗口配置
  */
 const getDefaultOptions = (): BrowserWindowConstructorOptions => ({
+  title: "SPlayer Next Pro",
   width: 1280,
   height: 800,
-  minWidth: 900,
-  minHeight: 600,
+  // 允许缩到手机竖屏比例（9:16）以使用竖屏播放界面；再小则主体界面无法排布
+  minWidth: 380,
+  minHeight: 480,
   autoHideMenuBar: true,
   show: false,
   backgroundColor: nativeTheme.shouldUseDarkColors ? "#101014" : "#f6f6f6",

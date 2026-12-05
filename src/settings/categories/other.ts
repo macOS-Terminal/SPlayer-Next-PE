@@ -61,20 +61,6 @@ const otherCategory: SettingCategory = {
             type: "warning",
           },
         },
-        {
-          key: "amStorefront",
-          type: "select",
-          binding: { store: "settings", path: "system.system.amStorefront" },
-          options: [
-            { value: "cn", labelKey: "settings.amStorefront.cn" },
-            { value: "us", labelKey: "settings.amStorefront.us" },
-            { value: "ca", labelKey: "settings.amStorefront.ca" },
-            { value: "tr", labelKey: "settings.amStorefront.tr" },
-            { value: "jp", labelKey: "settings.amStorefront.jp" },
-            { value: "kr", labelKey: "settings.amStorefront.kr" },
-          ],
-          defaultValue: "cn",
-        },
       ],
     },
     {
@@ -95,6 +81,12 @@ const otherCategory: SettingCategory = {
           key: "hideQualityTag",
           type: "switch",
           binding: { store: "settings", path: "preset.hideQualityTag" },
+          defaultValue: false,
+        },
+        {
+          key: "hideExplicitTag",
+          type: "switch",
+          binding: { store: "settings", path: "preset.hideExplicitTag" },
           defaultValue: false,
         },
         {

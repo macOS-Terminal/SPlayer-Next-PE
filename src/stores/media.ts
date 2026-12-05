@@ -1,4 +1,10 @@
-import type { MediaInfo, PlaybackContext, Track, TrackDetail } from "@shared/types/player";
+import type {
+  AudioQuality,
+  MediaInfo,
+  PlaybackContext,
+  Track,
+  TrackDetail,
+} from "@shared/types/player";
 import type { LyricFormat, LyricInput, LyricLine } from "lyric-kit";
 import type { LyricData } from "@shared/types/lyrics";
 
@@ -15,7 +21,7 @@ import {
 } from "lyric-kit";
 import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
-import { isEAC3Codec } from "@/utils/quality";
+import { isEAC3Codec, isLosslessCodec } from "@/utils/quality";
 import { applySpatialLyricOffset, extractTTMLSpatialOffset } from "@/utils/lyric/spatialOffset";
 
 export const useMediaStore = defineStore("media", () => {
@@ -75,8 +81,10 @@ export const useMediaStore = defineStore("media", () => {
    * @param newDetail - 新的歌曲详细信息；省略则保留现有 detail
    */
   const setTrack = (newTrack: Track, newDetail?: TrackDetail): void => {
+    const trackChanged = track.value?.id !== newTrack.id || track.value?.source !== newTrack.source;
     track.value = newTrack;
     if (newDetail) detail.value = newDetail;
+    else if (trackChanged) detail.value = null;
   };
 
   /**
@@ -85,6 +93,31 @@ export const useMediaStore = defineStore("media", () => {
    */
   const setPlaybackContext = (context?: PlaybackContext): void => {
     playbackContext.value = context;
+  };
+
+  /**
+   * 合并引擎实测音质与云端档位
+   * 引擎只能给出采样率 / 位深，无法区分云端是 SQ 还是 Hi-Res，
+   * 因此云端档位（level）在与实际编码一致时必须保留，否则 48 kHz 的 SQ 会被误标成高解析度
+   * @param engine - 引擎解析出的实际音质
+   * @param cloud - Track 上已有的云端音质
+   * @returns 合并后的音质
+   */
+  const mergeEngineQuality = (
+    engine: AudioQuality | undefined,
+    cloud: AudioQuality | undefined,
+  ): AudioQuality | undefined => {
+    if (!engine) return cloud;
+    const level = cloud?.level;
+    if (!level) return engine;
+    const lossless = isLosslessCodec(engine.codec);
+    const consistent =
+      level === "dolby"
+        ? isEAC3Codec(engine.codec)
+        : level === "lossless" || level === "hi-res"
+          ? lossless
+          : !lossless && !isEAC3Codec(engine.codec);
+    return consistent ? { ...engine, level } : engine;
   };
 
   /**
@@ -102,6 +135,8 @@ export const useMediaStore = defineStore("media", () => {
     const stem = fileName.replace(/\.[^.]+$/, "");
     const hasExplicitTitle = !!track.value.title && track.value.title !== stem;
     const hasExplicitArtists = track.value.artists && track.value.artists.length > 0;
+    const cloudQuality = track.value.quality;
+    const mergedQuality = mergeEngineQuality(info.quality, cloudQuality);
     track.value = {
       ...track.value,
       title: hasExplicitTitle ? track.value.title : info.title || track.value.title,
@@ -113,9 +148,16 @@ export const useMediaStore = defineStore("media", () => {
       album: track.value.album ?? info.album,
       duration: track.value.duration > 0 ? track.value.duration : info.duration,
       cover: isStreaming ? track.value.cover : (track.value.cover ?? info.cover),
-      quality: track.value.quality ?? info.quality,
+      // 云端档位与引擎实测编码一致时保留，避免无 Hi-Res 却被采样率反推成高解析度
+      quality: mergedQuality,
     };
-    if (newDetail) detail.value = newDetail;
+    if (newDetail) {
+      detail.value = {
+        ...newDetail,
+        quality:
+          mergeEngineQuality(newDetail.quality ?? info.quality, cloudQuality) ?? newDetail.quality,
+      };
+    }
 
     const nextCodec = detail.value?.quality?.codec || track.value?.quality?.codec;
     if (

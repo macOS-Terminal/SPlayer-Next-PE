@@ -43,6 +43,7 @@ export const defaultSystemConfig: SystemConfig = {
     scanDirs: [],
   },
   desktopLyric: {
+    orientation: "horizontal",
     fontSize: 24,
     fontWeight: 600,
     fontFamily: "",
@@ -101,8 +102,8 @@ export const defaultSystemConfig: SystemConfig = {
     amllDbServer: "",
   },
   localLyric: {
-    enableLocalTTMLOverride: false,
-    repoDir: "",
+    enableLocalLyricOverride: false,
+    repoDirs: [],
     matchLevel: "standard",
   },
   cache: {
@@ -163,7 +164,6 @@ export const defaultSystemConfig: SystemConfig = {
     agreedAgreementVersion: 1,
     neteaseRealIp: false,
     kugouLoginVersion: "standard",
-    amStorefront: "cn",
     networkProxy: {
       protocol: "off",
       host: "127.0.0.1",

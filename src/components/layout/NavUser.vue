@@ -7,6 +7,14 @@ import IconLucideListMusic from "~icons/lucide/list-music";
 import IconLucideDisc3 from "~icons/lucide/disc-3";
 import IconLucideUserRound from "~icons/lucide/user-round";
 
+const props = withDefaults(
+  defineProps<{
+    /** 竖屏窄顶栏紧凑头像模式 */
+    compact?: boolean;
+  }>(),
+  { compact: false },
+);
+
 const { t } = useI18n();
 const router = useRouter();
 const user = useUserStore();
@@ -88,10 +96,16 @@ const handleLogout = async (): Promise<void> => {
   >
     <template #trigger>
       <div
-        class="app-no-drag inline-flex items-center gap-2 h-10 pl-1 pr-3 lt-sidebar:pr-1 rounded-full bg-on-surface/6 hover:bg-on-surface/10 transition-colors cursor-pointer select-none"
+        class="app-no-drag inline-flex items-center rounded-full bg-on-surface/6 hover:bg-on-surface/10 transition-colors cursor-pointer select-none"
+        :class="
+          props.compact
+            ? 'justify-center size-8.5 p-0.5 lg-nav-glass-btn'
+            : 'gap-2 h-10 pl-1 pr-3 lt-sidebar:pr-1'
+        "
       >
         <span
-          class="size-8 rounded-full overflow-hidden bg-on-surface/10 flex items-center justify-center"
+          class="rounded-full overflow-hidden bg-on-surface/10 flex items-center justify-center shrink-0"
+          :class="props.compact ? 'size-7.5' : 'size-8'"
         >
           <img
             v-if="user.profile?.avatarUrl"
@@ -102,16 +116,18 @@ const handleLogout = async (): Promise<void> => {
           />
           <IconLucideUserRound v-else class="size-4 text-on-surface-variant" />
         </span>
-        <span class="text-sm text-on-surface max-w-[7rem] truncate lt-sidebar:hidden">
-          {{ user.profile?.nickname || t("login.unknownUser") }}
-        </span>
-        <img v-if="isVip" :src="vipImg" alt="VIP" class="h-4 shrink-0 lt-sidebar:hidden" />
-        <IconLucideChevronDown
-          :class="[
-            'size-3 text-on-surface-variant transition-transform duration-200 lt-sidebar:hidden',
-            popoverOpen && 'rotate-180',
-          ]"
-        />
+        <template v-if="!props.compact">
+          <span class="text-sm text-on-surface max-w-[7rem] truncate lt-sidebar:hidden">
+            {{ user.profile?.nickname || t("login.unknownUser") }}
+          </span>
+          <img v-if="isVip" :src="vipImg" alt="VIP" class="h-4 shrink-0 lt-sidebar:hidden" />
+          <IconLucideChevronDown
+            :class="[
+              'size-3 text-on-surface-variant transition-transform duration-200 lt-sidebar:hidden',
+              popoverOpen && 'rotate-180',
+            ]"
+          />
+        </template>
       </div>
     </template>
 
@@ -175,7 +191,15 @@ const handleLogout = async (): Promise<void> => {
     </div>
   </SPopover>
 
-  <SButton v-else class="app-no-drag" variant="tertiary" :size="40" circle @click="onTriggerClick">
+  <SButton
+    v-else
+    class="app-no-drag shrink-0 lg-nav-glass-btn"
+    variant="tertiary"
+    :size="props.compact ? 34 : 40"
+    :icon-size="props.compact ? 17 : 20"
+    circle
+    @click="onTriggerClick"
+  >
     <template #icon><IconLucideUserRound /></template>
   </SButton>
 

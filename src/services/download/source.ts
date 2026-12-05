@@ -71,5 +71,6 @@ export const resolveDownloadSource = async (
     const res = await resolveByPlugin(track, level);
     if (res.ok && !res.isTrial) return { url: res.url };
   }
+
   return null;
 };

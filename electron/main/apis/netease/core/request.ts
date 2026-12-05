@@ -259,8 +259,14 @@ export const createRequest = async (
         headers["X-antiCheatToken"] = antiCheatToken;
       }
       headers["Cookie"] = cookieObjToString(header);
+      // UA 必须与 os 头一致：os=pc 搭配 iPhone UA 会被判定为伪造客户端（-460），杜比取流因此失败
       headers["User-Agent"] =
-        options.ua || (cookie.os === "osx" ? OSX_USER_AGENT : chooseUserAgent("api", "iphone"));
+        options.ua ||
+        (cookie.os === "osx"
+          ? OSX_USER_AGENT
+          : cookie.os === "pc"
+            ? chooseUserAgent("api", "pc")
+            : chooseUserAgent("api", "iphone"));
 
       if (crypto === "eapi") {
         (data as Record<string, unknown>).header = header;

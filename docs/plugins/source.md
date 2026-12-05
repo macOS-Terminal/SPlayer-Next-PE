@@ -8,6 +8,8 @@
 
 来源声明 `musicSearch` 后，会显示在搜索页的「插件」入口中。插件启用并就绪时，用户可从下拉框选择来源进行单曲搜索；其余内容分类显示空状态。声明 `musicUrl` 可播放该来源的歌曲，歌词和封面也由所属插件提供。
 
+只补充元数据、不提供可播放音频的来源应额外声明 `kind: "metadata"`。这类来源仍可注册 `musicSearch` 供宿主内部按歌名匹配候选（例如 Apple Music 歌词取自 AMLL TTML DB），但不会出现在搜索页的来源下拉框中。`kind` 缺省视为 `library`。
+
 宿主把搜索候选转换为 [Track](/types#track)，记录插件 ID、source key 和候选数据。播放队列保存这些信息，重启应用后仍向原插件获取播放地址。保持插件 ID、source key 和歌曲 ID 稳定，已入队的歌曲才能继续使用。
 
 插件关闭或卸载后，队列中的歌曲会保留，但无法播放；重新启用或安装相同插件后可继续使用。
@@ -84,6 +86,7 @@ splayer.on("musicPic", async ({ musicInfo }) => ({
 - `args.sources`（`Record<string, SourceCapability>`）：音源能力，键为插件内的 source key
 - `args.sources[key].name`（`string`）：必填，音源展示名称
 - `args.sources[key].actions`（`PluginAction[]`）：必填，从[支持动作](#actions)中选择
+- `args.sources[key].kind`（`"library" | "metadata"`）：可选，缺省为 `library`。`metadata` 表示该源只补充歌词 / 封面等元数据，不提供可播放音频，即使注册了 `musicSearch` 也不会出现在搜索页的来源下拉框
 - `args.sources[key].qualities`（[Quality[]](#qualities)）：可选，支持的音质
 
 **返回：** `void`。多个源共用同一动作处理器，根据请求的 `source` 分发。
@@ -228,6 +231,8 @@ splayer.on("musicSearch", async ({ keyword, page = 1, limit = 20 }) => {
 独立来源的歌词和封面直接调用所属插件，`musicInfo` 为原始搜索候选，不再搜索匹配。候选已包含 `cover` 时直接使用；没有封面时才调用 `musicPic`。
 
 为其他来源补充元数据时，注册 `musicSearch`，再按需要注册 `musicLyric`、`musicPic` 或 `musicComment`。宿主先搜索并按歌名、艺术家、专辑和时长选择候选，再把候选作为 `musicInfo` 传给后续处理器。同平台可直接使用平台歌曲 ID，跳过搜索。
+
+此类来源应声明 `kind: "metadata"`，否则宿主会把它当作可播放的独立来源显示在搜索页。声明后仍可正常参与元数据匹配，只是不再出现在来源下拉框中。
 
 歌词在内置来源或流媒体服务器未命中时尝试插件；封面只在曲目没有封面时补充。评论来源会显示在评论界面，需要同时声明 `musicSearch` 和 `musicComment`。
 

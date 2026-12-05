@@ -4,14 +4,15 @@ import { getQualityLevel, type QualityLevel } from "@/utils/quality";
 import { kugouCall } from "@/apis/kugou";
 
 export type KugouPlayUrlResult =
-  { available: true; url: string; isTrial: boolean } | { available: false; errorCode: ErrorCode };
+  | { available: true; url: string; isTrial: boolean; level?: QualityLevel }
+  | { available: false; errorCode: ErrorCode };
 
 interface SongUrlResponse {
   code: number;
-  data?: { url?: string };
+  data?: { url?: string; level?: QualityLevel };
 }
 
-const QUALITY_ORDER: QualityLevel[] = ["lq", "sq", "hq", "lossless", "hi-res"];
+const QUALITY_ORDER: QualityLevel[] = ["lq", "sq", "hq", "lossless", "hi-res", "dolby"];
 
 const clampQuality = (requested: QualityLevel, track: Track): QualityLevel => {
   const available = getQualityLevel(track.quality);
@@ -32,7 +33,12 @@ export const resolveKugouUrl = async (
       level: clampQuality(level, track),
     });
     if (result.code === 200 && result.data?.url) {
-      return { available: true, url: result.data.url, isTrial: false };
+      return {
+        available: true,
+        url: result.data.url,
+        isTrial: false,
+        level: result.data.level,
+      };
     }
   } catch (error) {
     console.warn("[kugou] resolve URL failed:", error);

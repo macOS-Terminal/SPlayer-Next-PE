@@ -313,7 +313,38 @@ const extractColorFromImageElement = (img: HTMLImageElement): string | null => {
 };
 
 /**
+ * 为 Liquid Glass 悬浮底栏生成独立的高对比度强调色（不影响全局 --s-primary）
+ * @param sourceHex - 主题源色 HEX
+ * @param isDark - 当前是否为暗色模式
+ * @param useSolid - 是否处于纯色中性主题模式
+ * @returns 空格分隔的 RGB 字符串
+ */
+export const computeLiquidGlassDockAccent = (
+  sourceHex: string,
+  isDark: boolean,
+  useSolid = false,
+): string => {
+  if (useSolid) {
+    return isDark ? "255 255 255" : "24 24 27";
+  }
+  const safeHex =
+    typeof sourceHex === "string" && sourceHex.startsWith("#") ? sourceHex : DEFAULT_PRIMARY;
+  const hct = Hct.fromInt(argbFromHex(safeHex));
+  if (hct.chroma < 8) {
+    const argb = Hct.from(hct.hue, hct.chroma, isDark ? 92 : 18).toInt();
+    return `${(argb >> 16) & 0xff} ${(argb >> 8) & 0xff} ${argb & 0xff}`;
+  }
+  const tone = isDark ? 60 : 48;
+  const chroma = Math.min(84, Math.max(hct.chroma * 1.15, 54));
+  const argb = Hct.from(hct.hue, chroma, tone).toInt();
+  return `${(argb >> 16) & 0xff} ${(argb >> 8) & 0xff} ${argb & 0xff}`;
+};
+
+/**
  * 将色板和封面主色写入 CSS 自定义属性，并切换明暗 class
+ * @param palette - 生成的主题色板
+ * @param coverColorHex - 封面取色 HEX
+ * @param isDark - 是否为暗色模式
  */
 export const applyThemeToDOM = (
   palette: ThemePalette,

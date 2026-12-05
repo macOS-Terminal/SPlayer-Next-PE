@@ -2,7 +2,7 @@
 layout: home
 
 hero:
-  name: "SPlayer-Next"
+  name: "SPlayer-Next: Professional Edition"
   text: "Music, the way it should be"
   tagline: A clean and refined cross-platform desktop music player with broad format support, expressive lyrics, deep performance optimization, and carefully crafted details.
   actions:
@@ -14,9 +14,21 @@ hero:
       link: /en/guide
     - theme: alt
       text: GitHub
-      link: https://github.com/SPlayer-Dev/SPlayer-Next
+      link: https://github.com/macOS-Terminal/SPlayer-Next-PE
 
 features:
+  - icon: 🎼
+    title: AM Lyrics & Immersive Covers
+    details: Apple Music-inspired lyric player with landscape/portrait immersive covers, Apple Music Modern/Classic and Quicksand backgrounds.
+  - icon: 🎤
+    title: Clean Karaoke & Smart Sub-Lyrics
+    details: Stereo-coherence vocal separation without clicks; on-demand Romanization, Translation and Ruby toggles.
+  - icon: ⚡
+    title: High-Perf AMLL + AutoMix
+    details: Optimized lyric rendering, Dolby Atmos decoding, Matugen dynamic theming, and smart-mix transitions.
+  - icon: 📱
+    title: Portrait UI, Android & Liquid Glass
+    details: Dedicated portrait layout, Android phone & tablet WebView/JSBridge adaptation, swipe gestures, and switchable low-overhead Liquid Glass interface.
   - icon: 🎵
     title: Broad format support
     details: A high-performance FFmpeg + Rust audio engine supporting MP3, FLAC, WAV, AAC, OGG, APE, and more, with fades, loudness normalization, and an equalizer.

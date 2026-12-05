@@ -31,6 +31,49 @@ export const getNetworkProxyUrl = (): string | null => {
   return `${config.protocol}://${host}:${port}`;
 };
 
+/**
+ * 解析 Windows 注册表 `reg query` 输出的代理服务器地址
+ * @param output - 注册表查询文本输出
+ * @returns 标准化后的代理 URL，未启用或无效时返回 null
+ */
+export const parseWindowsProxyOutput = (output: string): string | null => {
+  const enabledMatch = output.match(/ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/i);
+  const isEnabled = enabledMatch ? parseInt(enabledMatch[1], 16) === 1 : false;
+  if (!isEnabled) return null;
+
+  const serverMatch = output.match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
+  if (!serverMatch || !serverMatch[1]) return null;
+
+  const raw = serverMatch[1].trim();
+  if (!raw) return null;
+
+  const normalizeProxyValue = (val: string, defaultScheme = "http://"): string | null => {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (/^(https?|socks5h?):\/\//i.test(trimmed)) return trimmed;
+    return `${defaultScheme}${trimmed}`;
+  };
+
+  if (raw.includes("=")) {
+    const parts = raw.split(";").map((item) => item.trim());
+    const httpsPart = parts.find((s) => /^https=/i.test(s));
+    if (httpsPart) {
+      return normalizeProxyValue(httpsPart.slice(6), "http://");
+    }
+    const httpPart = parts.find((s) => /^http=/i.test(s));
+    if (httpPart) {
+      return normalizeProxyValue(httpPart.slice(5), "http://");
+    }
+    const socksPart = parts.find((s) => /^socks=/i.test(s));
+    if (socksPart) {
+      return normalizeProxyValue(socksPart.slice(6), "socks5://");
+    }
+    return null;
+  }
+
+  return normalizeProxyValue(raw, "http://");
+};
+
 /** 从 Windows 注册表读取当前系统代理配置（非 Windows 或未启用时返回 null） */
 export const getSystemProxyUrl = (): string | null => {
   if (process.platform !== "win32") return null;
@@ -39,26 +82,13 @@ export const getSystemProxyUrl = (): string | null => {
       'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"',
       { encoding: "utf-8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] },
     );
-    const enabledMatch = output.match(/ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)/i);
-    const isEnabled = enabledMatch ? parseInt(enabledMatch[1], 16) === 1 : false;
-    if (!isEnabled) return null;
-
-    const serverMatch = output.match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
-    if (!serverMatch || !serverMatch[1]) return null;
-
-    const raw = serverMatch[1].trim();
-    if (raw.includes("=")) {
-      const httpPart = raw.split(";").find((s) => s.trim().startsWith("http="));
-      if (httpPart) {
-        const val = httpPart.split("=")[1]?.trim();
-        return val
-          ? val.startsWith("http://") || val.startsWith("https://")
-            ? val
-            : `http://${val}`
-          : null;
-      }
+    const parsed = parseWindowsProxyOutput(output);
+    if (parsed) return parsed;
+    const pacMatch = output.match(/AutoConfigURL\s+REG_SZ\s+([^\r\n]+)/i);
+    if (pacMatch && pacMatch[1]?.trim()) {
+      systemLog.info(`[proxy] 检测到系统 PAC 自动配置: ${pacMatch[1].trim()}`);
     }
-    return raw.startsWith("http://") || raw.startsWith("https://") ? raw : `http://${raw}`;
+    return null;
   } catch {
     return null;
   }
@@ -131,7 +161,7 @@ export const fetchWithProxy = async (
   input: string | URL,
   init?: RequestInit,
 ): Promise<Response> => {
-  const url = isDirectUrl(input) ? null : getNetworkProxyUrl();
+  const url = isDirectUrl(input) ? null : getEffectiveProxyUrl();
   let dispatcher: Dispatcher;
   if (url) {
     dispatcher = getProxyAgent(url);
@@ -155,9 +185,9 @@ export const fetchWithProxy = async (
   >[1]) as unknown as Promise<Response>;
 };
 
-/** 让全局 fetch 跟随代理设置；未配置代理时不改动全局连接池 */
+/** 让全局 fetch 跟随有效代理设置；未配置时恢复内置直连 */
 export const applyGlobalFetchProxy = async (): Promise<void> => {
-  const url = getNetworkProxyUrl();
+  const url = getEffectiveProxyUrl();
   if (url === globalProxyUrl) return;
   if (url) {
     setGlobalDispatcher(getProxyAgent(url));
@@ -171,12 +201,12 @@ export const applyGlobalFetchProxy = async (): Promise<void> => {
 };
 
 /**
- * 为 Chromium 会话应用代理设置；关闭时强制直连，不跟随系统代理
+ * 为 Chromium 会话应用代理设置；未配置手动/静态系统代理时交由系统代理策略处理
  * @param ses - 目标会话
  */
 const applySessionProxy = (ses: Session): Promise<void> => {
-  const url = getNetworkProxyUrl();
-  return ses.setProxy(url ? { mode: "fixed_servers", proxyRules: url } : { mode: "direct" });
+  const url = getEffectiveProxyUrl();
+  return ses.setProxy(url ? { mode: "fixed_servers", proxyRules: url } : { mode: "system" });
 };
 
 /** 将代理设置同步到所有已存在的 Chromium 会话 */
@@ -190,6 +220,7 @@ export const applySessionsProxy = async (): Promise<void> => {
 
 /** 新建的会话创建时即应用代理设置，需在 app ready 之前调用 */
 export const initNetworkProxy = (): void => {
+  syncProxyEnv();
   applyGlobalFetchProxy().catch((err) => systemLog.warn("[proxy] apply fetch proxy failed", err));
   app.on("session-created", (ses) => {
     applySessionProxy(ses).catch((err) =>

@@ -1,4 +1,5 @@
 import os from "os";
+import type { LyricFormat } from "lyric-kit";
 import type { JocControls } from "@shared/types/joc";
 import type { PlayerEvent } from "@shared/types/player";
 import type { PlaybackQueueSnapshot } from "@shared/types/music";
@@ -16,6 +17,7 @@ import type {
 } from "@shared/types/plugin";
 import type { HotkeyActionId, HotkeyBinding, HotkeyConflict } from "@shared/types/hotkey";
 import type {
+  AlbumCoverOption,
   LoadOptions,
   MotionCoverResult,
   MotionCoverSource,
@@ -40,7 +42,9 @@ import type { AiModelSaveInput } from "@shared/types/ai";
 import type { DesktopLyricUnlockButtonBounds, TaskbarLyricLayoutEvent } from "@shared/types/window";
 import type {
   LegacyPlaylistRecord,
+  PlaylistAddTracksOptions,
   PlaylistCreateInput,
+  PlaylistExportZipOptions,
   PlaylistUpdateInput,
 } from "@shared/types/playlist";
 import type { CjkTransformMode } from "@shared/types/opencc";
@@ -64,7 +68,7 @@ const subscribe = <T>(channel: string, callback: (data: T) => void): (() => void
  * @returns nsis | portable | appx | dmg | appimage
  */
 const getInstallType = (): "nsis" | "portable" | "appx" | "dmg" | "appimage" => {
-  if (process.env.PORTABLE_EXECUTABLE_DIR) return "portable";
+  if (process.env.SPLAYER_PORTABLE === "1") return "portable";
   if (process.execPath.includes("WindowsApps")) return "appx";
   if (process.platform === "darwin") return "dmg";
   if (process.platform === "linux") return "appimage";
@@ -218,6 +222,9 @@ const api = {
     // 更新均衡器各频段增益（dB 数组，长度 10）
     setEqualizerBands: (gainsDb: number[]) =>
       ipcRenderer.invoke("player:setEqualizerBands", gainsDb),
+    // 设置人声分离（K歌）：人声 / 伴奏增益 0..1
+    setVocalIsolation: (enabled: boolean, vocalGain: number, accompanimentGain: number) =>
+      ipcRenderer.invoke("player:setVocalIsolation", enabled, vocalGain, accompanimentGain),
     // 设置前级增益（dB）
     setPreampGain: (preampDb: number) => ipcRenderer.invoke("player:setPreampGain", preampDb),
     // 设置播放速度（0.5 ~ 2.0），引擎侧自动 clamp
@@ -249,6 +256,13 @@ const api = {
      * @param index - 当前队列索引，无当前队列项时为 -1
      */
     syncQueueIndex: (index: number) => ipcRenderer.send("player:syncQueueIndex", index),
+    /**
+     * 回传外部定位请求的结果
+     * @param requestId - 定位请求标识
+     * @param success - 是否已定位到目标位置
+     */
+    respondSeek: (requestId: string, success: boolean) =>
+      ipcRenderer.send(`player:seek-response:${requestId}`, success),
     // 同步当前歌曲喜欢状态到主进程（供托盘菜单显示）
     syncLikeState: (liked: boolean) => ipcRenderer.send("player:syncLikeState", liked),
     // 广播播放控制事件到所有渲染进程
@@ -383,10 +397,15 @@ const api = {
     update: (id: string, input: PlaylistUpdateInput) =>
       ipcRenderer.invoke("playlist:update", id, input),
     remove: (id: string) => ipcRenderer.invoke("playlist:remove", id),
-    addTracks: (id: string, trackIds: string[]) =>
-      ipcRenderer.invoke("playlist:addTracks", id, trackIds),
+    addTracks: (id: string, items: Array<Track | string>, options?: PlaylistAddTracksOptions) =>
+      ipcRenderer.invoke("playlist:addTracks", id, items, options),
     removeTracks: (id: string, trackIds: string[]) =>
       ipcRenderer.invoke("playlist:removeTracks", id, trackIds),
+    setCustomCover: (id: string) => ipcRenderer.invoke("playlist:setCustomCover", id),
+    clearCustomCover: (id: string) => ipcRenderer.invoke("playlist:clearCustomCover", id),
+    exportZip: (id: string, options?: PlaylistExportZipOptions) =>
+      ipcRenderer.invoke("playlist:exportZip", id, options),
+    importZip: () => ipcRenderer.invoke("playlist:importZip"),
     importLegacy: (records: LegacyPlaylistRecord[]) =>
       ipcRenderer.invoke("playlist:importLegacy", records),
     clear: () => ipcRenderer.invoke("playlist:clear"),
@@ -447,6 +466,9 @@ const api = {
       subscribe("desktopLyric:configChange", callback),
     // 将窗口高度锁定到指定像素
     setHeight: (height: number) => ipcRenderer.invoke("desktopLyric:setHeight", height),
+    // 根据排列方向更新窗口锁定边尺寸
+    setLayout: (orientation: "horizontal" | "vertical", fixedSize: number) =>
+      ipcRenderer.invoke("desktopLyric:setLayout", orientation, fixedSize),
     // 上报解锁按钮在窗口内容区内的命中区域
     setUnlockButtonBounds: (bounds: DesktopLyricUnlockButtonBounds) =>
       ipcRenderer.send("desktopLyric:setUnlockButtonBounds", bounds),
@@ -595,9 +617,15 @@ const api = {
       ipcRenderer.invoke("lyrics:fetchTTMLOverlay", track, platform),
     // 按元数据搜索 AMLL TTML DB
     searchTTML: (track: unknown) => ipcRenderer.invoke("lyrics:searchTTML", track),
-    // 在本地 TTML 歌词库目录中按元信息匹配
-    matchLocalTTML: (track: unknown) => ipcRenderer.invoke("lyrics:matchLocalTTML", track),
-    // 选择本地 TTML 歌词库目录
+    /**
+     * 在本地歌词库中选择符合格式偏好的歌词
+     * @param track - 当前歌曲
+     * @param order - 格式优先级
+     * @returns 歌词原文读取结果
+     */
+    matchLocalLyric: (track: unknown, order: readonly LyricFormat[]) =>
+      ipcRenderer.invoke("lyrics:matchLocalLyric", track, order),
+    // 选择本地歌词库目录
     pickLyricRepoDir: () => ipcRenderer.invoke("lyrics:pickLyricRepoDir"),
   },
   opencc: {
@@ -670,6 +698,17 @@ const api = {
     onLyricOffsetChange: (callback: (data: unknown) => void) =>
       subscribe("nowPlaying:lyric-offset-change", callback),
   },
+  matugen: {
+    /** 读取 Matugen 当前种子色 */
+    read: (custom?: string) => ipcRenderer.invoke("matugen:read", custom),
+    /** 开始监听颜色文件 */
+    start: (custom?: string) => ipcRenderer.invoke("matugen:start", custom),
+    /** 停止监听 */
+    stop: () => ipcRenderer.invoke("matugen:stop"),
+    /** 颜色变化订阅 */
+    onChanged: (callback: (color: string) => void) =>
+      subscribe<string>("matugen:changed", callback),
+  },
   motionCover: {
     // 解析曲目的动态封面
     resolve: (
@@ -678,6 +717,18 @@ const api = {
       variant: MotionCoverVariant = "square",
     ): Promise<MotionCoverResult | null> =>
       ipcRenderer.invoke("motionCover:resolve", track, source, variant),
+    // 后台静默预载下一首动态封面
+    preload: (
+      track: Track,
+      source: MotionCoverSource,
+      variant: MotionCoverVariant = "square",
+    ): Promise<MotionCoverResult | null> =>
+      ipcRenderer.invoke("motionCover:preload", track, source, variant),
+  },
+  albumCovers: {
+    // 查询数字专辑可选封面列表
+    get: (track: Track): Promise<AlbumCoverOption[]> =>
+      ipcRenderer.invoke("albumCovers:get", track),
   },
   theme: {
     // 弹出文件选择框

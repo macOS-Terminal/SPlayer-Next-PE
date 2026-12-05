@@ -1,0 +1,9 @@
+Lyricify-Backgrounds 来源与移植声明
+
+来源：https://github.com/WXRIW/Lyricify-Backgrounds
+二级移植来源：https://github.com/zhr166/SPlayer-Next
+参考提交：bdd31b5c5f678bbdf8946c6258883291f6b58657
+原项目许可证：Apache License 2.0（同目录 Lyricify-Backgrounds.txt）。
+
+SPlayer-Next PE 将该项目新版及经典版 Apple Music 风格背景的控制点、细分网格算法与着色管线改写为高性能 WebGL2 实现（4 细分曲面优化 + 2x 降采样 17-tap 可分离高斯模糊 + 经典版节拍跳动适配）。
+本声明随软件分发，不代表原作者对本项目的背书或认可。

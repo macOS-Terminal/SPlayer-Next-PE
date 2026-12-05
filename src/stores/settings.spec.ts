@@ -1,19 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createApp, nextTick } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, nextTick, watch } from "vue";
 import { createPinia, disposePinia, type Pinia } from "pinia";
 import persistedState from "pinia-plugin-persistedstate";
+import { defaultSystemConfig } from "@shared/defaults/settings";
 import { useSettingsStore } from "./settings";
 
 let pinia: Pinia;
 let originalApi: PropertyDescriptor | undefined;
+const mockGetAll = vi.fn();
 
 beforeEach(() => {
   localStorage.clear();
+  mockGetAll.mockReset();
+  mockGetAll.mockResolvedValue(structuredClone(defaultSystemConfig));
   originalApi = Object.getOwnPropertyDescriptor(window, "api");
   const subscribe = () => () => {};
   Object.defineProperty(window, "api", {
     configurable: true,
     value: {
+      config: { getAll: mockGetAll, set: vi.fn() },
       desktopLyric: { onConfigChange: subscribe },
       dynamicIsland: { onConfigChange: subscribe },
       window: {
@@ -62,7 +67,7 @@ describe("旧设置存档迁移", () => {
     expect(saved.player).not.toHaveProperty("dynamicCover");
   });
 
-  it.each(["off", "ncm", "am", "amFirst"])(
+  it.each(["off", "ncm", "qm", "am", "amFirst"])(
     "旧开关不能覆盖用户显式保存的来源 %s",
     (motionCoverSource) => {
       localStorage.setItem(
@@ -77,6 +82,23 @@ describe("旧设置存档迁移", () => {
       );
     },
   );
+
+  it.each([
+    { legacy: true, expected: "always" },
+    { legacy: false, expected: "off" },
+  ])("旧竖屏沉浸封面布尔值 $legacy 迁移为三档模式且横屏默认为 dynamic", ({ legacy, expected }) => {
+    localStorage.setItem(
+      "settings",
+      JSON.stringify({ player: { portraitImmersiveCover: legacy } }),
+    );
+    const settings = useSettingsStore(pinia);
+    expect(settings.player.portraitImmersiveCover).toBe(expected);
+    expect(settings.player.landscapeImmersiveCover).toBe("dynamic");
+    settings.$persist();
+    const saved = JSON.parse(localStorage.getItem("settings")!);
+    expect(saved.player.portraitImmersiveCover).toBe(expected);
+    expect(saved.player.landscapeImmersiveCover).toBe("dynamic");
+  });
 
   it("废弃过渡模式迁至关闭，但保留交叉淡化与 AutoMix", () => {
     localStorage.setItem("settings", JSON.stringify({ player: { transitionMode: "gapless" } }));
@@ -166,5 +188,41 @@ describe("设置原位重置", () => {
     settings.$reset();
     expect(settings.lyric.lyricSourceOrder).toEqual(lyricOrder);
     expect(settings.appearance.sidebarNavGroups[0]!.keys).toEqual(sidebarKeys);
+  });
+});
+
+describe("系统配置同步", () => {
+  it("内容未变的重新同步不产生任何响应式写入", async () => {
+    const config = structuredClone(defaultSystemConfig);
+    config.library.scanDirs = ["D:/Music"];
+    config.player.equalizer.bands = [1, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+    mockGetAll.mockImplementation(async () => structuredClone(config));
+    const settings = useSettingsStore(pinia);
+    await settings.syncSystem();
+
+    const onChange = vi.fn();
+    watch(() => settings.system, onChange, { deep: true, flush: "sync" });
+    await settings.syncSystem();
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("只写入真实变化的字段，未变化的数组保持原引用", async () => {
+    const config = structuredClone(defaultSystemConfig);
+    config.library.scanDirs = ["D:/Music"];
+    config.player.equalizer.bands = [1, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+    mockGetAll.mockImplementation(async () => structuredClone(config));
+    const settings = useSettingsStore(pinia);
+    await settings.syncSystem();
+    const bands = settings.system.player.equalizer.bands;
+
+    const onChange = vi.fn();
+    watch(() => settings.system, onChange, { deep: true, flush: "sync" });
+    config.library.scanDirs = ["D:/Music", "E:/Music"];
+    await settings.syncSystem();
+
+    expect(onChange).toHaveBeenCalled();
+    expect(settings.system.library.scanDirs).toEqual(["D:/Music", "E:/Music"]);
+    expect(settings.system.player.equalizer.bands).toBe(bands);
   });
 });

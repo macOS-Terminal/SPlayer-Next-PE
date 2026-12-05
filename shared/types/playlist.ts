@@ -10,6 +10,8 @@ export interface PlaylistSummary {
   title: string;
   description?: string;
   cover?: string;
+  /** 用户手动设置的自定义封面（未设置时 cover 默认取首曲封面） */
+  customCover?: string;
   trackCount: number;
   createTime: number;
   updateTime: number;
@@ -34,6 +36,27 @@ export interface PlaylistUpdateInput {
   cover?: string;
 }
 
+/** 添加歌曲参数 */
+export interface PlaylistAddTracksOptions {
+  /** 是否按原顺序追加到歌单末尾（用于一键导入待播列表或 ZIP 导入） */
+  append?: boolean;
+}
+
+/** ZIP 导出 / 导入参数 */
+export interface PlaylistExportZipOptions {
+  /** 是否排除本地音频文件，仅导出元数据与封面 */
+  excludeLocalAudio?: boolean;
+  /** 是否排除云盘歌曲音频文件 */
+  excludeCloudAudio?: boolean;
+}
+
+/** ZIP 导出 / 导入结果 */
+export interface PlaylistZipActionResult {
+  canceled?: boolean;
+  filePath?: string;
+  playlist?: PlaylistSummary;
+}
+
 /** 旧版 renderer 歌单迁移记录 */
 export interface LegacyPlaylistRecord {
   id: string;
@@ -52,8 +75,16 @@ export interface PlaylistApi {
   create: (input: PlaylistCreateInput) => Promise<PlaylistSummary>;
   update: (id: string, input: PlaylistUpdateInput) => Promise<PlaylistSummary | null>;
   remove: (id: string) => Promise<void>;
-  addTracks: (id: string, trackIds: string[]) => Promise<number>;
+  addTracks: (
+    id: string,
+    items: Array<Track | string>,
+    options?: PlaylistAddTracksOptions,
+  ) => Promise<number>;
   removeTracks: (id: string, trackIds: string[]) => Promise<number>;
+  setCustomCover: (id: string) => Promise<PlaylistSummary | null>;
+  clearCustomCover: (id: string) => Promise<PlaylistSummary | null>;
+  exportZip: (id: string, options?: PlaylistExportZipOptions) => Promise<PlaylistZipActionResult>;
+  importZip: () => Promise<PlaylistZipActionResult>;
   importLegacy: (records: LegacyPlaylistRecord[]) => Promise<void>;
   clear: () => Promise<void>;
 }

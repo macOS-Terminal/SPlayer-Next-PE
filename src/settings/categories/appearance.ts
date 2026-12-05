@@ -4,6 +4,7 @@ import { useThemeStore } from "@/stores/theme";
 import FontConfig from "@/components/settings/custom/FontConfig.vue";
 import BackgroundImagePicker from "@/components/settings/custom/BackgroundImagePicker.vue";
 import SidebarCustomizeConfig from "@/components/settings/custom/SidebarCustomizeConfig.vue";
+import LiquidGlassEntryRow from "@/components/settings/custom/LiquidGlassEntryRow.vue";
 import IconLucidePalette from "~icons/lucide/palette";
 
 const appearanceCategory: SettingCategory = {
@@ -13,6 +14,31 @@ const appearanceCategory: SettingCategory = {
     {
       id: "theme",
       items: [
+        {
+          key: "uiStyle",
+          type: "select",
+          binding: { store: "settings", path: "appearance.uiStyle" },
+          options: [
+            { value: "native", labelKey: "settings.uiStyle.native" },
+            { value: "liquidGlass", labelKey: "settings.uiStyle.liquidGlass" },
+          ],
+          defaultValue: "native",
+          confirm: {
+            when: (next) => next === "liquidGlass",
+            titleKey: "settings.confirm.highResourceTitle",
+            contentKey: "settings.confirm.liquidGlassHighResourceContent",
+            type: "warning",
+          },
+        },
+        {
+          key: "liquidGlassOpacity",
+          type: "custom",
+          fullWidth: true,
+          component: LiquidGlassEntryRow,
+          binding: { store: "settings", path: "appearance.liquidGlassOpacity" },
+          defaultValue: 0.5,
+          visible: () => useSettingsStore().appearance.uiStyle === "liquidGlass",
+        },
         {
           key: "themeMode",
           type: "select",
@@ -35,6 +61,7 @@ const appearanceCategory: SettingCategory = {
             { value: "custom", labelKey: "settings.themeSource.custom" },
             { value: "cover", labelKey: "settings.themeSource.cover" },
             { value: "solid", labelKey: "settings.themeSource.solid" },
+            { value: "matugen", labelKey: "settings.themeSource.matugen" },
           ],
           defaultValue: "default",
           childrenCondition: () => useThemeStore().source === "custom",
@@ -49,6 +76,14 @@ const appearanceCategory: SettingCategory = {
               colorFormat: "hex",
             },
           ],
+        },
+        {
+          key: "matugenPath",
+          type: "text",
+          binding: { store: "theme", path: "matugenPath" },
+          defaultValue: "",
+          placeholderKey: "settings.matugenPath.placeholder",
+          visible: () => useThemeStore().source === "matugen",
         },
         {
           key: "globalTint",
@@ -149,12 +184,6 @@ const appearanceCategory: SettingCategory = {
           defaultValue: "comfortable",
         },
         {
-          key: "sidebarCollapsed",
-          type: "switch",
-          binding: { store: "settings", path: "appearance.sidebarCollapsed" },
-          defaultValue: false,
-        },
-        {
           key: "sidebarPlaylistCover",
           type: "switch",
           binding: { store: "settings", path: "appearance.sidebarPlaylistCover" },
@@ -181,6 +210,12 @@ const appearanceCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "appearance.reduceMotion" },
           defaultValue: false,
+        },
+        {
+          key: "marqueeScroll",
+          type: "switch",
+          binding: { store: "settings", path: "appearance.marqueeScroll" },
+          defaultValue: true,
         },
         {
           key: "routeTransition",
@@ -313,6 +348,7 @@ const appearanceCategory: SettingCategory = {
           options: [
             { value: "off", labelKey: "settings.motionCover.off" },
             { value: "ncm", labelKey: "settings.motionCover.ncm" },
+            { value: "qm", labelKey: "settings.motionCover.qm" },
             { value: "am", labelKey: "settings.motionCover.am" },
             { value: "amFirst", labelKey: "settings.motionCover.amFirst" },
           ],
@@ -324,6 +360,28 @@ const appearanceCategory: SettingCategory = {
           type: "switch",
           binding: { store: "settings", path: "player.autoImmersive" },
           defaultValue: false,
+        },
+        {
+          key: "landscapeImmersiveCover",
+          type: "select",
+          binding: { store: "settings", path: "player.landscapeImmersiveCover" },
+          options: [
+            { value: "always", labelKey: "settings.immersiveCoverMode.always" },
+            { value: "dynamic", labelKey: "settings.immersiveCoverMode.dynamic" },
+            { value: "off", labelKey: "settings.immersiveCoverMode.off" },
+          ],
+          defaultValue: "dynamic",
+        },
+        {
+          key: "portraitImmersiveCover",
+          type: "select",
+          binding: { store: "settings", path: "player.portraitImmersiveCover" },
+          options: [
+            { value: "always", labelKey: "settings.immersiveCoverMode.always" },
+            { value: "dynamic", labelKey: "settings.immersiveCoverMode.dynamic" },
+            { value: "off", labelKey: "settings.immersiveCoverMode.off" },
+          ],
+          defaultValue: "always",
         },
         {
           key: "keepScreenAwake",
@@ -344,23 +402,31 @@ const appearanceCategory: SettingCategory = {
             { value: "blur", labelKey: "settings.playerBgType.blur" },
             { value: "solid", labelKey: "settings.playerBgType.solid" },
             { value: "animation", labelKey: "settings.playerBgType.animation" },
+            { value: "apple-music", labelKey: "settings.playerBgType.appleMusic" },
+            { value: "apple-music-classic", labelKey: "settings.playerBgType.appleMusicClassic" },
           ],
           defaultValue: "blur",
           confirm: {
-            when: (next) => next === "animation",
+            when: (next) =>
+              next === "animation" || next === "apple-music" || next === "apple-music-classic",
             titleKey: "settings.confirm.highResourceTitle",
             contentKey: "settings.confirm.highResourceContent",
             type: "warning",
           },
-          childrenCondition: () => useSettingsStore().player.playerBgType === "animation",
+          childrenCondition: () =>
+            ["animation", "apple-music", "apple-music-classic"].includes(
+              useSettingsStore().player.playerBgType,
+            ),
           hideChildren: true,
           children: [
             {
               key: "playerBgRenderer",
               type: "select",
               binding: { store: "settings", path: "player.playerBgRenderer" },
+              visible: () => useSettingsStore().player.playerBgType === "animation",
               options: [
                 { value: "mesh", labelKey: "settings.playerBgRenderer.mesh" },
+                { value: "titanium", labelKey: "settings.playerBgRenderer.titanium" },
                 { value: "isolation", labelKey: "settings.playerBgRenderer.isolation" },
                 { value: "pixi", labelKey: "settings.playerBgRenderer.pixi" },
               ],
@@ -406,7 +472,14 @@ const appearanceCategory: SettingCategory = {
               key: "playerBgBeat",
               type: "switch",
               binding: { store: "settings", path: "player.playerBgBeat" },
-              visible: () => useSettingsStore().player.playerBgRenderer === "mesh",
+              visible: () => {
+                const p = useSettingsStore().player;
+                return (
+                  p.playerBgType === "apple-music" ||
+                  p.playerBgType === "apple-music-classic" ||
+                  (p.playerBgType === "animation" && p.playerBgRenderer === "mesh")
+                );
+              },
               defaultValue: false,
             },
           ],

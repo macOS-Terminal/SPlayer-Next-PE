@@ -48,7 +48,7 @@ impl Settings {
                 self.scene = None;
             }
             if let Some(callback) = &self.callback {
-                callback(PlayerEvent::JocStateChanged { active });
+                callback(PlayerEvent::JocStateChanged { active }, 0);
             }
         }
     }

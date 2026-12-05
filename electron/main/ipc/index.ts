@@ -24,6 +24,8 @@ import { registerPlaylistIpc } from "./playlist";
 import { registerRecognitionIpc } from "./recognition";
 import { registerOpenccIpc } from "./opencc";
 import { registerMotionCoverIpc } from "./motionCover";
+import { registerAlbumCoversIpc } from "./albumCovers";
+import { registerMatugenIpc } from "./matugen";
 import { registerAutoMixIpc } from "./automix";
 
 /**
@@ -45,6 +47,8 @@ export const registerIpcHandlers = (onStartupComplete: () => void): void => {
   registerLyricsIpc();
   registerOpenccIpc();
   registerMotionCoverIpc();
+  registerAlbumCoversIpc();
+  registerMatugenIpc();
   registerHotkeyIpc();
   registerThemeIpc();
   registerStreamingIpc();

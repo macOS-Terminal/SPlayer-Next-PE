@@ -8,6 +8,8 @@ Provide an independent catalog with search and playback, or add playback URLs, l
 
 A source declaring `musicSearch` appears under **Plugins** on the search page while its plugin is enabled and ready. Choose a source from the dropdown to search songs; other categories show the existing empty state. Declare `musicUrl` to play tracks from that source. Lyrics and covers also come from the owning plugin.
 
+Sources that only supply metadata and no playable audio should also declare `kind: "metadata"`. They may still register `musicSearch` so the host can match candidates by title (for example Apple Music lyrics taken from the AMLL TTML DB), but they are not listed in the search page source dropdown. An omitted `kind` means `library`.
+
 The host converts search candidates into [Track](/en/types#track) objects, retaining the plugin ID, source key, and candidate data. The queue saves this information so playback can request a fresh URL from the same plugin after an application restart. Keep plugin IDs, source keys, and track IDs stable across updates.
 
 Disabling or uninstalling the plugin keeps its tracks in the queue, but makes them unavailable for playback. Enable or reinstall the same plugin to use them again.
@@ -84,6 +86,7 @@ Declares source capabilities during initialization.
 - `args.sources` (`Record<string, SourceCapability>`): Source capabilities indexed by a source key within the plugin
 - `args.sources[key].name` (`string`): Required display name
 - `args.sources[key].actions` (`PluginAction[]`): Required; choose from [supported actions](#actions)
+- `args.sources[key].kind` (`"library" | "metadata"`): Optional, defaults to `library`. `metadata` marks a source that only supplies lyrics or covers and no playable audio; even with `musicSearch` registered it never appears in the search page source dropdown
 - `args.sources[key].qualities` ([Quality[]](#qualities)): Optional supported qualities
 
 **Returns:** `void`. Multiple sources share each action handler; dispatch using the request's `source`.
@@ -230,6 +233,8 @@ splayer.on("musicSearch", async ({ keyword, page = 1, limit = 20 }) => {
 Independent source lyrics and covers call the owning plugin directly with the original search candidate as `musicInfo`, without another search. A candidate's `cover` is used directly; `musicPic` is called only when no cover is available.
 
 To add metadata for other sources, register `musicSearch` and any of `musicLyric`, `musicPic`, or `musicComment`. The host matches candidates by title, artist, album, and duration, then passes the selected candidate as `musicInfo`. A matching platform can use its track ID directly and skip search.
+
+Such sources should declare `kind: "metadata"`, otherwise the host lists them as playable independent sources on the search page. Declaring it keeps metadata matching working while hiding the source from the dropdown.
 
 Lyrics fall back to plugins after built-in providers or the streaming server. Cover fallback runs only when a track has no cover. Comment sources appear in the comments view and require both `musicSearch` and `musicComment`.
 

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useSettingsStore } from "@/stores/settings";
 import { useSpatialStore } from "@/stores/spatial";
+import { useMediaStore } from "@/stores/media";
+import { useAlbumCoversStore } from "@/stores/albumCovers";
 
 const SpatialScene = defineAsyncComponent(
   () => import("@/components/player/SpatialScene/SpatialScene.vue"),
@@ -8,6 +10,21 @@ const SpatialScene = defineAsyncComponent(
 const spatial = useSpatialStore();
 
 const settings = useSettingsStore();
+const media = useMediaStore();
+const albumCovers = useAlbumCoversStore();
+
+watch(
+  () => media.track,
+  (track) => {
+    if (!track) return;
+    const patched = albumCovers.withAppliedOverride(track);
+    if (patched !== track) {
+      media.track = patched;
+    }
+    void albumCovers.ensureLoaded(patched);
+  },
+  { immediate: true },
+);
 
 watchEffect(() => {
   document.documentElement.toggleAttribute("data-reduced-motion", settings.reducedMotion);
@@ -19,7 +36,10 @@ watchEffect(() => {
 </script>
 
 <template>
-  <AppBackground />
-  <RouterView />
-  <SpatialScene v-if="spatial.open" />
+  <LiquidGlassProvider>
+    <AppBackground />
+    <RouterView />
+    <SDialogProvider />
+    <SpatialScene v-if="spatial.open" />
+  </LiquidGlassProvider>
 </template>

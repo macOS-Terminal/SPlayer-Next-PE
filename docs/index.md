@@ -3,7 +3,7 @@
 layout: home
 
 hero:
-  name: "SPlayer-Next"
+  name: "SPlayer-Next: Professional Edition"
   text: "听音乐，本该如此"
   tagline: 一款简洁而精致的多平台桌面音乐播放器。支持多种音频格式与丰富的歌词展现形式，性能经过深度优化，每一处细节都恰到好处。
   actions:
@@ -15,9 +15,21 @@ hero:
       link: /guide
     - theme: alt
       text: GitHub
-      link: https://github.com/SPlayer-Dev/SPlayer-Next
+      link: https://github.com/macOS-Terminal/SPlayer-Next-PE
 
 features:
+  - icon: 🎼
+    title: 仿 AM 歌词与沉浸封面
+    details: 还原 Apple Music 歌词体验，支持横竖屏动态沉浸封面、Apple Music 流体/经典背景与流沙效果。
+  - icon: 🎤
+    title: 实时 K 歌与智能歌词开关
+    details: 立体声相位相干人声分离无杂音残响；音译 / 翻译 / Ruby 开关按需显隐并全局生效。
+  - icon: ⚡
+    title: 高性能 AMLL + AutoMix
+    details: 深度优化歌词渲染与 Dolby Atmos 解码支持，配合 Matugen 动态配色与智能混音切歌。
+  - icon: 📱
+    title: 竖屏界面、Android 适配与 Liquid Glass
+    details: 专属竖屏抽屉布局、Android 手机/平板横竖屏 JSBridge 适配、流畅滑动手势与低开销 Liquid Glass 界面材质自由切换。
   - icon: 🎵
     title: 广泛的格式支持
     details: 基于 FFmpeg + Rust 的高性能音频引擎，支持 MP3、FLAC、WAV、AAC、OGG、APE 等众多格式，渐入渐出、音量均衡、均衡器一应俱全。

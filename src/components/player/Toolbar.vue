@@ -184,6 +184,7 @@ const onMoreMenuSelect = (key: string): void => {
       </SPopover>
     </div>
     <SButton
+      v-if="!settings.appearance.hideSpatialScene"
       :type="buttonType"
       variant="ghost"
       size="large"

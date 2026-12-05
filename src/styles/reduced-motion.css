@@ -42,7 +42,6 @@ html[data-reduced-motion] {
     [class*="animate-dialog-"],
     [class*="animate-panel-"],
     [class*="animate-select-"],
-    [class*="animate-drawer-"],
     [class*="animate-overlay-"]
   ) {
     animation-duration: 150ms;
