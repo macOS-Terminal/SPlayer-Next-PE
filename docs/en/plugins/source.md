@@ -146,15 +146,23 @@ Provides a playable URL.
 - `musicInfo.storefront` (`string | undefined`): Storefront country code (e.g., `cn` / `us`, currently forwarded for Apple Music)
 - `musicInfo.meta` (`object`): Additional album, cover, and other metadata
 
-**Returns:** `Promise<{ url: string; quality?: Quality; expire?: number }>`.
+**Returns:** `Promise<{ url: string; quality?: Quality; expire?: number; headers?: Record<string, string>; qmcKey?: string }>`.
 
-| Result field | Type      | Description                                       |
-| ------------ | --------- | ------------------------------------------------- |
-| `url`        | `string`  | Required non-empty playback URL                   |
-| `quality`    | `Quality` | Optional actual quality                           |
-| `expire`     | `number`  | Optional URL expiration timestamp in milliseconds |
+| Result field | Type                     | Description                                       |
+| ------------ | ------------------------ | ------------------------------------------------- |
+| `url`        | `string`                 | Required non-empty playback URL                   |
+| `quality`    | `Quality`                | Optional actual quality                           |
+| `expire`     | `number`                 | Optional URL expiration timestamp in milliseconds |
+| `headers`    | `Record<string, string>` | Optional headers sent with upstream requests      |
+| `qmcKey`     | `string`                 | Optional QMC decryption key, base64 encoded       |
 
 See [Quick start](#quick-start) for a call example. If the requested quality is unavailable, return a lower quality and identify it in `quality`.
+
+The audio engine only accepts `http(s)` URLs and local file paths, and it does not send custom headers. When you return `headers` (for example a Bilibili CDN that requires `Referer`) or `qmcKey` (an encrypted container that must be decrypted while streaming), the host starts a loopback server on `127.0.0.1`, fetches upstream on the plugin's behalf, and hands the loopback URL to the player:
+
+- The upstream must support range requests; the host needs `HTTP 206` to determine the total length. Otherwise it falls back to the original URL.
+- `qmcKey` is the base64 encoded raw QMC key (a 256-byte map key or a 512-byte segmented RC4 key); the host picks the cipher from the key length. Derive the key from `ekey` inside the plugin and never deliver anything but the key itself.
+- Returning `url` together with `qmcKey` or `headers` enables the proxy. On proxy failure the host logs a warning and uses the original `url`.
 
 #### Local Apple Music decryption
 

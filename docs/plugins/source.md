@@ -146,15 +146,24 @@ splayer.on("musicPic", async ({ musicInfo }) => ({
 - `musicInfo.storefront`（`string | undefined`）：商店地区代码（如 `cn` / `us`，当前仅 Apple Music 平台透传）
 - `musicInfo.meta`（`object`）：专辑、封面等附加信息
 
-**返回：** `Promise<{ url: string; quality?: Quality; expire?: number }>`。
+**返回：** `Promise<{ url: string; quality?: Quality; expire?: number; headers?: Record<string, string>; qmcKey?: string }>`。
 
-| 结果字段  | 类型      | 说明                       |
-| --------- | --------- | -------------------------- |
-| `url`     | `string`  | 必填，非空播放地址         |
-| `quality` | `Quality` | 可选，实际返回的音质       |
-| `expire`  | `number`  | 可选，地址过期时间戳，毫秒 |
+| 结果字段  | 类型                     | 说明                       |
+| --------- | ------------------------ | -------------------------- |
+| `url`     | `string`                 | 必填，非空播放地址         |
+| `quality` | `Quality`                | 可选，实际返回的音质       |
+| `expire`  | `number`                 | 可选，地址过期时间戳，毫秒 |
+| `headers` | `Record<string, string>` | 可选，请求上游时附带的头部 |
+| `qmcKey`  | `string`                 | 可选，QMC 解密密钥（base64） |
 
 调用示例见[快速开始](#快速开始)。请求音质不可用时，可返回较低音质并注明 `quality`。
+
+音频引擎只接受 `http(s)` 地址与本地文件路径，且请求时不携带自定义头部。因此返回 `headers`（例如 B 站 CDN 要求 `Referer`）或 `qmcKey`（加密容器需要边拉边解密）时，宿主会在 `127.0.0.1` 上开一个本地回环服务代发上游请求，并把地址换成该回环地址提供给播放器：
+
+- 上游必须支持分段请求，宿主需要 `HTTP 206` 才能确定总长度；不支持时回退到原始地址。
+- `qmcKey` 为 QMC 原始密钥的 base64（256 字节 Map 密钥或 512 字节分段 RC4 密钥），宿主按长度自动选择解密算法。插件应自行从 `ekey` 推导该密钥，不要交付明文密钥以外的东西。
+- 同时给出 `url` 与 `qmcKey` | `headers` 即启用；代理失败时记录警告并使用原始 `url`。
+
 
 #### Apple Music 本地解密扩展
 
