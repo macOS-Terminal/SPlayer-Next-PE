@@ -224,7 +224,7 @@ jobs:
           ls -1 release-assets
 
       # 用官方 gh CLI 确定性创建 Release
-      # 正式版保持草稿，预览版直接发布为 prerelease
+      # 正式版直接发布，预览版标记为 prerelease
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -250,6 +250,5 @@ jobs:
               --title "$TITLE" \
               --generate-notes \
               --verify-tag \
-              --draft \
               release-assets/*
           fi
