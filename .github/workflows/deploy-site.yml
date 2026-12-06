@@ -1,12 +1,13 @@
-# 部署赞助页到 GitHub Pages
-name: Deploy sponsor page to Pages
+# 部署官网到 GitHub Pages，捐赠链接在部署时由 secret 注入
+name: Deploy Site to Pages
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
     paths:
-      - "docs/**"
-      - ".github/workflows/deploy-pages.yml"
+      - "docs/site.html"
+      - "docs/images/**"
+      - ".github/workflows/deploy-site.yml"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +15,7 @@ permissions:
   pages: write
   id-token: write
 
-# 与 docs.yml 共用同一个 Pages 环境，串行执行避免互相覆盖
+# 与其它 Pages 工作流串行执行，避免互相覆盖
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -23,18 +24,25 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout code
         uses: actions/checkout@v5
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      # 只发布赞助页相关静态资源，不构建 VitePress 站点
-      - name: Prepare sponsor page
+      # 捐赠链接只存在于 secret，部署产物中替换，仓库提交里不保留真实地址
+      - name: Prepare site
+        env:
+          SPONSOR_IFDIAN_URL: ${{ secrets.SPONSOR_IFDIAN_URL }}
+          SPONSOR_ALIPAY_URL: ${{ secrets.SPONSOR_ALIPAY_URL }}
+          SPONSOR_ALIPAY_DEEPLINK: ${{ secrets.SPONSOR_ALIPAY_DEEPLINK }}
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p _site/images
-          cp docs/index.html _site/index.html
+          cp docs/site.html _site/index.html
           if [ -d docs/images ]; then cp -r docs/images/. _site/images/; fi
+          python3 scripts/inject-sponsor-links.py
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4

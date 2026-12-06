@@ -1,0 +1,2645 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SPlayer-Next: Professional Edition — 听音乐，本该如此</title>
+    <meta
+      name="description"
+      content="SPlayer-Next: Professional Edition (PE) 是基于 SPlayer-Dev/SPlayer-Next 深度增强的跨平台音乐播放器，支持 Apple Music 流体背景、中性光学 Liquid Glass、Dolby Atmos 空间声场、实时 K 歌与高性能 AMLL + AutoMix。"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Ccircle cx='502' cy='542' r='406' fill='%23FA3E37'/%3E%3Ccircle cx='502' cy='542' r='74' fill='%231b1b1f'/%3E%3Cpath fill='%23FBC5CB' d='M786 44l-166 37a66 66 0 0 0-52 65v282a186 186 0 1 0 112 114V250h98a28 28 0 0 0 28-28V70a28 28 0 0 0-20-26z'/%3E%3Crect x='590' y='674' width='346' height='214' rx='58' fill='%23F9C922'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        --bg: #1b1b1f;
+        --bg-alt: #161618;
+        --bg-elev: #202127;
+        --bg-soft: #26272e;
+        --bg-nav: rgba(27, 27, 31, 0.82);
+        --border: rgba(255, 255, 255, 0.08);
+        --border-hover: rgba(250, 62, 55, 0.45);
+        --text-1: rgba(255, 255, 245, 0.92);
+        --text-2: rgba(235, 235, 245, 0.64);
+        --text-3: rgba(235, 235, 245, 0.42);
+        --brand: #fa524c;
+        --brand-strong: #fa3e37;
+        --brand-soft: rgba(250, 62, 55, 0.14);
+        --gold: #f9c922;
+        --gold-ink: #141416;
+        --purple: #9333ea;
+        --purple-2: #a855f7;
+        --code-bg: #141418;
+        --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.22);
+        --shadow-lg: 0 20px 54px rgba(0, 0, 0, 0.48);
+        --hero-glow-1: rgba(250, 62, 55, 0.16);
+        --hero-glow-2: rgba(249, 201, 34, 0.09);
+        --radius: 14px;
+        --radius-lg: 20px;
+        --max-w: 1152px;
+      }
+
+      [data-theme="light"] {
+        --bg: #ffffff;
+        --bg-alt: #f6f6f7;
+        --bg-elev: #f6f6f7;
+        --bg-soft: #ededf0;
+        --bg-nav: rgba(255, 255, 255, 0.84);
+        --border: rgba(17, 24, 39, 0.09);
+        --border-hover: rgba(232, 54, 47, 0.42);
+        --text-1: #1c1c22;
+        --text-2: #52525e;
+        --text-3: #838391;
+        --brand: #e53935;
+        --brand-strong: #d32f2f;
+        --brand-soft: rgba(229, 57, 53, 0.1);
+        --gold: #f5be0b;
+        --gold-ink: #141416;
+        --purple: #7c3aed;
+        --purple-2: #9333ea;
+        --code-bg: #f1f2f6;
+        --shadow-sm: 0 4px 14px rgba(17, 24, 39, 0.06);
+        --shadow-lg: 0 20px 50px rgba(17, 24, 39, 0.12);
+        --hero-glow-1: rgba(250, 62, 55, 0.11);
+        --hero-glow-2: rgba(249, 201, 34, 0.12);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 78px;
+      }
+
+      body {
+        margin: 0;
+        font-family:
+          "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--text-1);
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+        transition:
+          background-color 0.22s ease,
+          color 0.22s ease;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+
+      code,
+      pre {
+        font-family:
+          "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          monospace;
+      }
+
+      /* Navbar */
+      .navbar {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        height: 64px;
+        background: var(--bg-nav);
+        border-bottom: 1px solid var(--border);
+        backdrop-filter: blur(16px) saturate(150%);
+        -webkit-backdrop-filter: blur(16px) saturate(150%);
+      }
+
+      .nav-inner {
+        max-width: var(--max-w);
+        height: 100%;
+        margin: 0 auto;
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .nav-left {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        min-width: 0;
+      }
+
+      .brand-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 15.5px;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+      }
+
+      .brand-link svg {
+        width: 26px;
+        height: 26px;
+        flex-shrink: 0;
+      }
+
+      .pe-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 6px;
+        background: var(--gold);
+        color: var(--gold-ink);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        line-height: 1.5;
+      }
+
+      .search-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        height: 36px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg-elev);
+        color: var(--text-2);
+        font-size: 13px;
+        transition:
+          border-color 0.18s ease,
+          color 0.18s ease;
+      }
+
+      .search-trigger:hover {
+        border-color: var(--brand);
+        color: var(--text-1);
+      }
+
+      .search-trigger kbd {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-3);
+      }
+
+      .nav-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .nav-links a {
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--text-2);
+        white-space: nowrap;
+        transition:
+          color 0.16s ease,
+          background-color 0.16s ease;
+      }
+
+      .nav-links a:hover,
+      .nav-links a.active {
+        color: var(--brand);
+        background: var(--brand-soft);
+      }
+
+      .nav-divider {
+        width: 1px;
+        height: 20px;
+        background: var(--border);
+        margin: 0 6px;
+      }
+
+      .icon-btn {
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--text-2);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition:
+          background-color 0.16s ease,
+          color 0.16s ease,
+          border-color 0.16s ease;
+      }
+
+      .icon-btn:hover {
+        color: var(--text-1);
+        background: var(--bg-elev);
+        border-color: var(--border);
+      }
+
+      .theme-switch {
+        position: relative;
+        width: 44px;
+        height: 24px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-soft);
+        padding: 0;
+        display: inline-flex;
+        align-items: center;
+        transition: border-color 0.2s ease;
+      }
+
+      .theme-switch:hover {
+        border-color: var(--brand);
+      }
+
+      .theme-knob {
+        position: absolute;
+        left: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: var(--bg);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        display: grid;
+        place-items: center;
+        transition: transform 0.22s ease;
+      }
+
+      [data-theme="dark"] .theme-knob {
+        transform: translateX(20px);
+      }
+
+      .menu-btn {
+        display: none;
+      }
+
+      /* Mobile Menu Drawer */
+      .mobile-menu {
+        display: none;
+        position: fixed;
+        inset: 64px 0 0 0;
+        z-index: 45;
+        background: var(--bg);
+        padding: 20px 24px 32px;
+        border-top: 1px solid var(--border);
+        overflow-y: auto;
+      }
+
+      .mobile-menu.open {
+        display: block;
+      }
+
+      .mobile-menu a {
+        display: block;
+        padding: 13px 12px;
+        border-bottom: 1px solid var(--border);
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--text-1);
+      }
+
+      .mobile-menu a:hover {
+        color: var(--brand);
+      }
+
+      /* Main Layout */
+      .container {
+        max-width: var(--max-w);
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+
+      /* Hero */
+      .hero {
+        position: relative;
+        padding: clamp(56px, 8vw, 96px) 0 clamp(44px, 6vw, 68px);
+        overflow: hidden;
+      }
+
+      .hero::before {
+        content: "";
+        position: absolute;
+        inset: -120px -10% auto -10%;
+        height: 460px;
+        background:
+          radial-gradient(40% 60% at 24% 35%, var(--hero-glow-1), transparent 72%),
+          radial-gradient(35% 55% at 76% 25%, var(--hero-glow-2), transparent 72%);
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .hero-grid {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+        align-items: center;
+        gap: clamp(28px, 5vw, 56px);
+      }
+
+      .hero-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-elev);
+        color: var(--text-2);
+        font-size: 12.5px;
+        font-weight: 500;
+        margin-bottom: 18px;
+      }
+
+      .hero-badge .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--brand);
+        box-shadow: 0 0 10px var(--brand);
+      }
+
+      .hero-title {
+        margin: 0;
+        font-size: clamp(36px, 5.4vw, 56px);
+        font-weight: 800;
+        line-height: 1.12;
+        letter-spacing: -0.025em;
+      }
+
+      .hero-brand-name {
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        background: linear-gradient(120deg, #fa3e37 15%, #ff8274 85%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .hero-subtitle {
+        display: block;
+        margin-top: 6px;
+        color: var(--text-1);
+      }
+
+      .hero-tagline {
+        margin: 18px 0 0;
+        max-width: 560px;
+        font-size: clamp(15.5px, 2vw, 18px);
+        color: var(--text-2);
+        line-height: 1.7;
+      }
+
+      .hero-actions {
+        margin-top: 28px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 22px;
+        border-radius: 999px;
+        font-size: 14.5px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        transition:
+          transform 0.16s ease,
+          background-color 0.16s ease,
+          border-color 0.16s ease,
+          box-shadow 0.16s ease;
+      }
+
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+
+      .btn-brand {
+        background: var(--brand);
+        color: #ffffff;
+        box-shadow: 0 8px 24px rgba(250, 62, 55, 0.28);
+      }
+
+      .btn-brand:hover {
+        background: var(--brand-strong);
+        box-shadow: 0 12px 28px rgba(250, 62, 55, 0.36);
+      }
+
+      .btn-alt {
+        background: var(--bg-soft);
+        color: var(--text-1);
+        border-color: var(--border);
+      }
+
+      .btn-alt:hover {
+        border-color: var(--border-hover);
+      }
+
+      .btn-ghost {
+        background: transparent;
+        color: var(--text-2);
+        padding: 10px 14px;
+      }
+
+      .btn-ghost:hover {
+        color: var(--brand);
+      }
+
+      .hero-meta {
+        margin-top: 22px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        font-size: 13px;
+        color: var(--text-3);
+      }
+
+      .hero-meta span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      /* Hero Visual Showcase Card (Liquid Glass Player Mockup) */
+      .hero-card {
+        position: relative;
+        border-radius: 24px;
+        padding: 24px;
+        background:
+          radial-gradient(circle at 18% 18%, rgba(250, 62, 55, 0.22), transparent 55%),
+          radial-gradient(circle at 86% 80%, rgba(249, 201, 34, 0.15), transparent 55%),
+          var(--bg-elev);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+        backdrop-filter: blur(20px);
+      }
+
+      .mockup-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 18px;
+      }
+
+      .traffic-lights {
+        display: flex;
+        gap: 7px;
+      }
+
+      .traffic-lights i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        display: block;
+      }
+
+      .tl-r {
+        background: #ff5f57;
+      }
+      .tl-y {
+        background: #febc2e;
+      }
+      .tl-g {
+        background: #28c840;
+      }
+
+      .mockup-chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .mini-chip {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border);
+        color: var(--text-2);
+      }
+
+      [data-theme="light"] .mini-chip {
+        background: rgba(255, 255, 255, 0.72);
+      }
+
+      .mockup-body {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .mockup-logo-box {
+        width: 84px;
+        height: 84px;
+        border-radius: 20px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .mockup-logo-box svg {
+        width: 62px;
+        height: 62px;
+      }
+
+      .mockup-lyrics {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .lyric-line {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--text-3);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .lyric-line.active {
+        font-size: 17px;
+        font-weight: 700;
+        color: var(--text-1);
+        margin: 4px 0;
+      }
+
+      .lyric-trans {
+        margin: 0 0 4px;
+        font-size: 12px;
+        color: var(--text-2);
+      }
+
+      .mockup-bar {
+        margin-top: 18px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--bg-soft);
+        overflow: hidden;
+      }
+
+      .mockup-bar-fill {
+        width: 64%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--brand), var(--gold));
+      }
+
+      .mockup-footer {
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid var(--border);
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        text-align: center;
+      }
+
+      .stat-item strong {
+        display: block;
+        font-size: 14px;
+        color: var(--text-1);
+      }
+
+      .stat-item span {
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+
+      /* Section Common */
+      section.block {
+        padding: 56px 0;
+      }
+
+      .section-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-bottom: 28px;
+      }
+
+      .section-kicker {
+        display: inline-block;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--brand);
+        margin-bottom: 6px;
+      }
+
+      .section-title {
+        margin: 0;
+        font-size: clamp(24px, 3.2vw, 32px);
+        font-weight: 750;
+        letter-spacing: -0.02em;
+      }
+
+      .section-desc {
+        margin: 8px 0 0;
+        color: var(--text-2);
+        font-size: 15px;
+        max-width: 680px;
+      }
+
+      /* Filter Pills */
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .filter-pill {
+        padding: 7px 14px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-elev);
+        color: var(--text-2);
+        font-size: 13px;
+        font-weight: 600;
+        transition:
+          background-color 0.16s ease,
+          color 0.16s ease,
+          border-color 0.16s ease;
+      }
+
+      .filter-pill:hover {
+        color: var(--text-1);
+        border-color: var(--border-hover);
+      }
+
+      .filter-pill.active {
+        background: var(--brand);
+        color: #ffffff;
+        border-color: var(--brand);
+      }
+
+      /* Feature Grids */
+      .feature-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .feature-card {
+        background: var(--bg-elev);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        transition:
+          border-color 0.18s ease,
+          transform 0.18s ease,
+          box-shadow 0.18s ease;
+      }
+
+      .feature-card:hover {
+        border-color: var(--border-hover);
+        transform: translateY(-2px);
+        box-shadow: var(--shadow-sm);
+      }
+
+      .feature-card.hidden {
+        display: none;
+      }
+
+      .feature-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .feature-icon {
+        width: 44px;
+        height: 44px;
+        border-radius: 11px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+        font-size: 20px;
+        flex-shrink: 0;
+      }
+
+      .feature-tag {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--brand-soft);
+        color: var(--brand);
+      }
+
+      .feature-card h3 {
+        margin: 4px 0 0;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--text-1);
+      }
+
+      .feature-card p {
+        margin: 0;
+        font-size: 13.8px;
+        color: var(--text-2);
+        line-height: 1.62;
+      }
+
+      /* Comparison Table */
+      .compare-wrap {
+        margin-top: 28px;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-elev);
+        overflow-x: auto;
+      }
+
+      .compare-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 620px;
+        font-size: 14px;
+      }
+
+      .compare-table th,
+      .compare-table td {
+        padding: 13px 18px;
+        text-align: left;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .compare-table th {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--text-2);
+        background: var(--bg-soft);
+      }
+
+      .compare-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .badge-yes {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: rgba(34, 197, 94, 0.14);
+        color: #22c55e;
+      }
+
+      [data-theme="light"] .badge-yes {
+        color: #15803d;
+      }
+
+      .badge-pe {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        background: var(--brand-soft);
+        color: var(--brand);
+      }
+
+      .badge-muted {
+        font-size: 12.5px;
+        color: var(--text-3);
+      }
+
+      /* Download Section */
+      .panel {
+        background: var(--bg-elev);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: clamp(20px, 4vw, 32px);
+      }
+
+      .release-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 14px;
+        padding: 16px 20px;
+        border-radius: 14px;
+        background: var(--bg-soft);
+        border: 1px solid var(--border);
+        margin-bottom: 22px;
+      }
+
+      .release-info {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .release-status-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--gold);
+        flex-shrink: 0;
+      }
+
+      .release-status-dot.live {
+        background: #22c55e;
+      }
+
+      .tab-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 14px;
+        margin-bottom: 22px;
+      }
+
+      .tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 8px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text-2);
+        font-size: 13.5px;
+        font-weight: 600;
+        transition: all 0.16s ease;
+      }
+
+      .tab-btn:hover {
+        color: var(--text-1);
+        border-color: var(--border-hover);
+      }
+
+      .tab-btn.active {
+        background: var(--brand);
+        color: #ffffff;
+        border-color: var(--brand);
+      }
+
+      .tab-pane {
+        display: none;
+      }
+
+      .tab-pane.active {
+        display: block;
+      }
+
+      .dl-cards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .dl-card {
+        padding: 18px 20px;
+        border-radius: var(--radius);
+        background: var(--bg);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 14px;
+      }
+
+      .dl-card h4 {
+        margin: 0 0 6px;
+        font-size: 15.5px;
+      }
+
+      .dl-card p {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--text-2);
+      }
+
+      .code-box {
+        position: relative;
+        margin-top: 14px;
+        padding: 14px 48px 14px 16px;
+        border-radius: 12px;
+        background: var(--code-bg);
+        border: 1px solid var(--border);
+        font-size: 12.8px;
+        line-height: 1.6;
+        overflow-x: auto;
+        color: var(--text-1);
+      }
+
+      .copy-btn {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        padding: 5px 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--bg-elev);
+        color: var(--text-2);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .copy-btn:hover {
+        color: var(--text-1);
+        border-color: var(--brand);
+      }
+
+      /* Guide Grid */
+      .guide-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .guide-item {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 20px;
+      }
+
+      .guide-item h4 {
+        margin: 0 0 8px;
+        font-size: 15.5px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .guide-item p,
+      .guide-item li {
+        font-size: 13.8px;
+        color: var(--text-2);
+      }
+
+      .guide-item ul {
+        margin: 8px 0 0;
+        padding-left: 18px;
+      }
+
+      /* Sponsor Section */
+      .sponsor-hero {
+        text-align: center;
+        padding: clamp(24px, 4vw, 38px) clamp(18px, 4vw, 36px);
+        border-radius: var(--radius-lg);
+        background:
+          radial-gradient(60% 90% at 15% 0%, rgba(147, 51, 234, 0.16), transparent 65%),
+          radial-gradient(60% 90% at 85% 100%, rgba(250, 62, 55, 0.13), transparent 65%),
+          var(--bg-elev);
+        border: 1px solid var(--border);
+      }
+
+      .sponsor-cta {
+        margin-top: 20px;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 26px;
+        border-radius: 999px;
+        font-size: 15px;
+        font-weight: 650;
+        color: #ffffff;
+        background: linear-gradient(135deg, var(--purple), var(--purple-2));
+        box-shadow: 0 12px 28px rgba(124, 58, 237, 0.34);
+        transition:
+          transform 0.18s ease,
+          filter 0.18s ease;
+      }
+
+      .sponsor-cta:hover {
+        transform: translateY(-2px);
+        filter: brightness(1.06);
+      }
+
+      .qr-grid {
+        margin-top: 20px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+
+      .qr-card {
+        background: var(--bg-elev);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 24px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .qr-card h3 {
+        margin: 0 0 4px;
+        font-size: 17px;
+      }
+
+      .qr-hint {
+        margin: 0 0 16px;
+        font-size: 13.5px;
+        color: var(--text-2);
+      }
+
+      .qr-frame {
+        position: relative;
+        width: min(220px, 100%);
+        aspect-ratio: 1 / 1;
+        border-radius: 16px;
+        overflow: hidden;
+        background: #ffffff;
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+      }
+
+      .qr-frame img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+
+      .qr-fallback {
+        position: absolute;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 16px;
+        text-align: center;
+        background: var(--bg-soft);
+        color: var(--text-2);
+        font-size: 13px;
+      }
+
+      .qr-fallback code {
+        font-size: 11.5px;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        color: var(--brand);
+        word-break: break-all;
+      }
+
+      .qr-actions {
+        width: 100%;
+        max-width: 260px;
+        margin-top: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .qr-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 9px 14px;
+        border-radius: 11px;
+        font-size: 13.5px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: var(--bg-soft);
+        color: var(--text-1);
+        transition:
+          border-color 0.16s ease,
+          transform 0.16s ease;
+      }
+
+      .qr-btn:hover {
+        border-color: var(--purple-2);
+        transform: translateY(-1px);
+      }
+
+      .qr-btn.primary {
+        border-color: transparent;
+        background: linear-gradient(135deg, var(--purple), var(--purple-2));
+        color: #ffffff;
+      }
+
+      /* Footer */
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--border);
+        padding: 34px 24px 44px;
+        text-align: center;
+        color: var(--text-2);
+        font-size: 13.5px;
+        background: var(--bg-alt);
+      }
+
+      .footer-links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 8px 14px;
+        margin-bottom: 10px;
+      }
+
+      .footer-link-btn {
+        background: none;
+        border: none;
+        padding: 0;
+        color: var(--text-2);
+        font-size: 13.5px;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .footer-link-btn:hover,
+      footer a:hover {
+        color: var(--brand);
+      }
+
+      footer a {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      .footer-copy {
+        margin: 6px 0 0;
+        font-size: 12.5px;
+        color: var(--text-3);
+      }
+
+      /* Modal & Search Dialog */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        background: rgba(0, 0, 0, 0.62);
+        backdrop-filter: blur(6px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal-card {
+        width: min(680px, 100%);
+        max-height: 82vh;
+        background: var(--bg-elev);
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .modal-head h3 {
+        margin: 0;
+        font-size: 16.5px;
+      }
+
+      .modal-body {
+        padding: 20px;
+        overflow-y: auto;
+        font-size: 14px;
+        color: var(--text-2);
+        line-height: 1.72;
+      }
+
+      .modal-body h4 {
+        margin: 16px 0 6px;
+        color: var(--text-1);
+        font-size: 15px;
+      }
+
+      .modal-body h4:first-child {
+        margin-top: 0;
+      }
+
+      .search-input-wrap {
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .search-input-wrap input {
+        flex: 1;
+        border: none;
+        outline: none;
+        background: transparent;
+        color: var(--text-1);
+        font-size: 15px;
+      }
+
+      .search-results {
+        padding: 10px;
+        overflow-y: auto;
+        max-height: 54vh;
+      }
+
+      .search-hit {
+        width: 100%;
+        text-align: left;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        padding: 11px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .search-hit:hover {
+        background: var(--bg-soft);
+        border-color: var(--border);
+      }
+
+      .search-hit strong {
+        font-size: 14px;
+        color: var(--text-1);
+      }
+
+      .search-hit span {
+        font-size: 12.5px;
+        color: var(--text-2);
+      }
+
+      /* Toast */
+      .toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%) translateY(16px);
+        z-index: 100;
+        padding: 10px 18px;
+        border-radius: 999px;
+        background: var(--text-1);
+        color: var(--bg);
+        font-size: 13.5px;
+        font-weight: 600;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.2s ease,
+          transform 0.2s ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      /* Responsive */
+      @media (max-width: 980px) {
+        .hero-grid {
+          grid-template-columns: 1fr;
+        }
+        .feature-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .nav-links,
+        .nav-divider {
+          display: none;
+        }
+        .menu-btn {
+          display: inline-flex;
+        }
+      }
+
+      @media (max-width: 680px) {
+        .feature-grid,
+        .dl-cards,
+        .guide-grid,
+        .qr-grid {
+          grid-template-columns: 1fr;
+        }
+        .search-trigger span.search-label,
+        .search-trigger kbd {
+          display: none;
+        }
+        .nav-inner {
+          padding: 0 16px;
+        }
+        .container {
+          padding: 0 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Top Navbar -->
+    <header class="navbar">
+      <div class="nav-inner">
+        <div class="nav-left">
+          <a class="brand-link" href="#home" aria-label="SPlayer-Next PE 首页">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
+              <defs>
+                <mask id="nav-disc-hole">
+                  <rect width="1024" height="1024" fill="white" />
+                  <circle cx="502" cy="542" r="74" fill="black" />
+                </mask>
+              </defs>
+              <g mask="url(#nav-disc-hole)">
+                <circle cx="502" cy="542" r="406" fill="#FA3E37" />
+                <path
+                  fill="#FBC5CB"
+                  d="M786 44l-166 37a66 66 0 0 0-52 65v282a186 186 0 1 0 112 114V250h98a28 28 0 0 0 28-28V70a28 28 0 0 0-20-26z"
+                />
+              </g>
+              <rect x="590" y="674" width="346" height="214" rx="58" fill="#F9C922" />
+              <g fill="#0A0A0A">
+                <path
+                  d="M648 724h58c34 0 56 18 56 47 0 29-22 47-56 47h-25v34h-33V724zm33 67h22c16 0 26-8 26-20 0-13-10-20-26-20h-22v40z"
+                />
+                <path d="M784 724h92v28h-59v22h52v27h-52v23h61v28h-94V724z" />
+              </g>
+            </svg>
+            <span>SPlayer-Next</span>
+            <span class="pe-pill">PE</span>
+          </a>
+
+          <button type="button" class="search-trigger" id="openSearchBtn" aria-label="搜索站内文档与功能">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <span class="search-label">搜索功能与指南</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+        </div>
+
+        <div class="nav-right">
+          <nav class="nav-links" aria-label="主导航">
+            <a href="#home">首页</a>
+            <a href="#pe-features">PE 特色</a>
+            <a href="#features">核心功能</a>
+            <a href="#download">下载</a>
+            <a href="#guide">使用指南</a>
+            <a href="#sponsor">赞助支持</a>
+          </nav>
+
+          <div class="nav-divider" aria-hidden="true"></div>
+
+          <button
+            type="button"
+            class="theme-switch"
+            id="themeToggle"
+            role="switch"
+            aria-checked="true"
+            aria-label="切换深浅色主题"
+            title="切换深色 / 浅色模式"
+          >
+            <span class="theme-knob" id="themeIcon" aria-hidden="true">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            </span>
+          </button>
+
+          <a
+            class="icon-btn"
+            href="https://github.com/macOS-Terminal/SPlayer-Next-PE"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub 仓库"
+            title="GitHub: macOS-Terminal/SPlayer-Next-PE"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"
+              />
+            </svg>
+          </a>
+
+          <button type="button" class="icon-btn menu-btn" id="mobileMenuBtn" aria-label="展开导航菜单">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile Menu -->
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="#home">首页</a>
+      <a href="#pe-features">PE 特色功能</a>
+      <a href="#features">核心基础能力</a>
+      <a href="#download">下载与构建</a>
+      <a href="#guide">使用指南与生态</a>
+      <a href="#sponsor">赞助支持</a>
+      <a href="https://github.com/macOS-Terminal/SPlayer-Next-PE" target="_blank" rel="noopener noreferrer">
+        GitHub 仓库 ↗
+      </a>
+    </div>
+
+    <main>
+      <!-- Hero Section -->
+      <section class="hero" id="home">
+        <div class="container">
+          <div class="hero-grid">
+            <div>
+              <div class="hero-badge">
+                <span class="dot" aria-hidden="true"></span>
+                <span>v2.1.0 · 基于 SPlayer-Next 二次开发 · AGPL-3.0 开源</span>
+              </div>
+
+              <h1 class="hero-title">
+                <span class="hero-brand-name">SPlayer-Next</span>
+                <span class="hero-subtitle">听音乐，本该如此</span>
+              </h1>
+
+              <p class="hero-tagline">
+                <strong>SPlayer-Next: Professional Edition</strong> 是一款面向跨平台的深度增强音乐播放器。在完整继承
+                FFmpeg + Rust 高性能音频内核的基础上，新增 Apple Music 流体背景、中性光学 Liquid Glass、Dolby Atmos
+                空间声场、实时 K 歌人声分离与高性能 AMLL + AutoMix。
+              </p>
+
+              <div class="hero-actions">
+                <a class="btn btn-brand" href="#download">立即下载</a>
+                <a class="btn btn-alt" href="#pe-features">探索 PE 特色</a>
+                <a
+                  class="btn btn-alt"
+                  href="https://github.com/macOS-Terminal/SPlayer-Next-PE"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  GitHub
+                </a>
+                <a class="btn btn-ghost" href="#sponsor">💖 支持开发</a>
+              </div>
+
+              <div class="hero-meta">
+                <span>Windows / macOS / Linux / Android 适配</span>
+                <span>•</span>
+                <span>FFmpeg + Rust 原生引擎</span>
+                <span>•</span>
+                <span>开源免费</span>
+              </div>
+            </div>
+
+            <!-- Visual Preview Card -->
+            <div class="hero-card" aria-label="SPlayer-Next PE 特性概览卡片">
+              <div class="mockup-top">
+                <div class="traffic-lights" aria-hidden="true">
+                  <i class="tl-r"></i>
+                  <i class="tl-y"></i>
+                  <i class="tl-g"></i>
+                </div>
+                <div class="mockup-chips">
+                  <span class="mini-chip">Liquid Glass</span>
+                  <span class="mini-chip">Dolby Atmos</span>
+                  <span class="mini-chip">AMLL</span>
+                </div>
+              </div>
+
+              <div class="mockup-body">
+                <div class="mockup-logo-box">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
+                    <defs>
+                      <mask id="hero-disc-hole">
+                        <rect width="1024" height="1024" fill="white" />
+                        <circle cx="502" cy="542" r="74" fill="black" />
+                      </mask>
+                    </defs>
+                    <g mask="url(#hero-disc-hole)">
+                      <circle cx="502" cy="542" r="406" fill="#FA3E37" />
+                      <path
+                        fill="#FBC5CB"
+                        d="M786 44l-166 37a66 66 0 0 0-52 65v282a186 186 0 1 0 112 114V250h98a28 28 0 0 0 28-28V70a28 28 0 0 0-20-26z"
+                      />
+                    </g>
+                    <rect x="590" y="674" width="346" height="214" rx="58" fill="#F9C922" />
+                    <g fill="#0A0A0A">
+                      <path
+                        d="M648 724h58c34 0 56 18 56 47 0 29-22 47-56 47h-25v34h-33V724zm33 67h22c16 0 26-8 26-20 0-13-10-20-26-20h-22v40z"
+                      />
+                      <path d="M784 724h92v28h-59v22h52v27h-52v23h61v28h-94V724z" />
+                    </g>
+                  </svg>
+                </div>
+
+                <div class="mockup-lyrics">
+                  <p class="lyric-line">AutoMix 智能混音 · 无缝封面过渡</p>
+                  <p class="lyric-line active">听音乐，本该如此</p>
+                  <p class="lyric-trans">SPlayer-Next: Professional Edition</p>
+                  <p class="lyric-line">立体声相干人声分离 · 实时 K 歌伴奏</p>
+                </div>
+              </div>
+
+              <div class="mockup-bar" aria-hidden="true">
+                <div class="mockup-bar-fill"></div>
+              </div>
+
+              <div class="mockup-footer">
+                <div class="stat-item">
+                  <strong>8 个原生模块</strong>
+                  <span>Rust + FFmpeg</span>
+                </div>
+                <div class="stat-item">
+                  <strong>9 项 PE 专属</strong>
+                  <span>深度视觉与音频增强</span>
+                </div>
+                <div class="stat-item">
+                  <strong>AGPL-3.0</strong>
+                  <span>开放源码与协议</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PE Exclusive Features -->
+      <section class="block" id="pe-features">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">Why Professional Edition</span>
+              <h2 class="section-title">相对于 SPlayer-Next 的 PE 特色功能</h2>
+              <p class="section-desc">
+                在原版 SPlayer-Next 的基础上，PE 针对歌词视觉、空间音频、K 歌算法、光学玻璃材质与竖屏/移动端体验进行了系统级重构。
+              </p>
+            </div>
+            <div class="filter-bar" role="group" aria-label="按分类筛选 PE 特色">
+              <button type="button" class="filter-pill active" data-filter="all">全部 (9)</button>
+              <button type="button" class="filter-pill" data-filter="visual">视觉与歌词</button>
+              <button type="button" class="filter-pill" data-filter="audio">音频与声场</button>
+              <button type="button" class="filter-pill" data-filter="ux">交互与多端</button>
+            </div>
+          </div>
+
+          <div class="feature-grid" id="peFeatureGrid">
+            <article class="feature-card" data-cat="visual">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🎼</div>
+                <span class="feature-tag">视觉与歌词</span>
+              </div>
+              <h3>仿 AM 歌词播放与沉浸封面</h3>
+              <p>
+                还原 Apple Music 歌词高亮混合模式，移植并深度优化 Apple Music 流体背景与经典背景，支持横竖屏动态沉浸封面。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="visual">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🫧</div>
+                <span class="feature-tag">视觉与歌词</span>
+              </div>
+              <h3>纯正中性光学 Liquid Glass</h3>
+              <p>
+                支持在原生 SPlayer-Next UI 与低开销中性光学 Liquid Glass 间自由切换，提供清透到着色滑块调节，重构设置页与竖屏界面。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="audio">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🔊</div>
+                <span class="feature-tag">音频与声场</span>
+              </div>
+              <h3>Dolby Atmos 解码与空间声场</h3>
+              <p>
+                原生音频引擎扩展多声道与 JOC 空间音频对象解码，支持双耳 HRTF（默认 D2）渲染与可视化空间声场监控面板。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="audio">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🎤</div>
+                <span class="feature-tag">音频与声场</span>
+              </div>
+              <h3>升级版实时 K 歌人声分离</h3>
+              <p>
+                基于立体声相干性与频谱平滑掩码算法，实时干净抑制原唱人声、无明显杂音残响，同时保留饱满乐器伴奏。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="audio">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">⚡</div>
+                <span class="feature-tag">音频与声场</span>
+              </div>
+              <h3>高性能 AMLL + AutoMix 智能混音</h3>
+              <p>
+                空闲休眠调度与模糊量化深度优化大幅降低渲染开销；配合仿 iOS/iPadOS 26/27 播放页与待播清单，实现丝滑封面与音频混音过渡。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="visual">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🎨</div>
+                <span class="feature-tag">视觉与歌词</span>
+              </div>
+              <h3>Matugen 动态配色支持</h3>
+              <p>
+                原生适配 Matugen 动态主题取色流程，让播放器色彩无缝跟随桌面壁纸与系统主题风格。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="visual">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">🔤</div>
+                <span class="feature-tag">视觉与歌词</span>
+              </div>
+              <h3>音译 / 翻译 / Ruby 智能显隐</h3>
+              <p>
+                根据当前曲目歌词能力动态显示控制开关并全局同步生效；支持 AMLL 正文 Pangu 化自动添加中西文视觉间距。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="ux">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">📱</div>
+                <span class="feature-tag">交互与多端</span>
+              </div>
+              <h3>竖屏界面与 Android 适配</h3>
+              <p>
+                提供可折叠侧栏抽屉、iOS/iPadOS 风格竖屏胶囊导航与滑动切歌/下拉手势，支持 Android 手机与平板横竖屏 WebView/JSBridge 适配。
+              </p>
+            </article>
+
+            <article class="feature-card" data-cat="ux">
+              <div class="feature-top">
+                <div class="feature-icon" aria-hidden="true">💿</div>
+                <span class="feature-tag">交互与多端</span>
+              </div>
+              <h3>数字专辑多封面直切</h3>
+              <p>
+                右键一级菜单即可直达切换数字专辑主封面与 A/B 封面，操作零层级阻碍，随时预览并切换心仪封面。
+              </p>
+            </article>
+          </div>
+
+          <!-- Comparison Table -->
+          <div class="compare-wrap">
+            <table class="compare-table" aria-label="SPlayer-Next 与 SPlayer-Next PE 功能对比">
+              <thead>
+                <tr>
+                  <th>能力维度</th>
+                  <th>SPlayer-Next（上游原版）</th>
+                  <th>SPlayer-Next: PE（本项目）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>核心解码引擎、多格式支持与插件生态</td>
+                  <td><span class="badge-yes">完整支持</span></td>
+                  <td><span class="badge-yes">完整继承并同步</span></td>
+                </tr>
+                <tr>
+                  <td>Apple Music 流体/经典背景 &amp; 横竖屏沉浸封面</td>
+                  <td><span class="badge-muted">基础播放背景</span></td>
+                  <td><span class="badge-pe">PE 移植与深度性能优化</span></td>
+                </tr>
+                <tr>
+                  <td>中性光学 Liquid Glass 与清透度滑块</td>
+                  <td><span class="badge-muted">标准原生 UI</span></td>
+                  <td><span class="badge-pe">PE 专属（可自由切换）</span></td>
+                </tr>
+                <tr>
+                  <td>Dolby Atmos 对象解码与空间声场面板</td>
+                  <td><span class="badge-muted">未内置</span></td>
+                  <td><span class="badge-pe">PE 原生 JOC + 双耳 HRTF</span></td>
+                </tr>
+                <tr>
+                  <td>实时 K 歌人声分离 &amp; 数字专辑多封面直切</td>
+                  <td><span class="badge-muted">未内置</span></td>
+                  <td><span class="badge-pe">PE 专属内置</span></td>
+                </tr>
+                <tr>
+                  <td>竖屏抽屉交互、胶囊导航与 Android 适配</td>
+                  <td><span class="badge-muted">桌面端布局为主</span></td>
+                  <td><span class="badge-pe">PE 竖屏手势 + Android JSBridge</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Core Features (Matching SPlayer-Next 6-card layout, updated to PE standards) -->
+      <section class="block" id="features">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">Core Capabilities</span>
+              <h2 class="section-title">完整继承并打磨的核心能力</h2>
+              <p class="section-desc">
+                保留 SPlayer-Next 广受好评的跨平台基础架构与扩展生态，每一处细节均符合 SPlayer-Next-PE 标准。
+              </p>
+            </div>
+          </div>
+
+          <div class="feature-grid">
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">🎵</div>
+              <h3>广泛的格式支持</h3>
+              <p>
+                基于 FFmpeg + Rust 高性能音频引擎，支持 MP3、FLAC、MFLAC、WAV、AAC、OGG、APE 等格式，渐入渐出、音量均衡、均衡器与变速变调一应俱全。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">📝</div>
+              <h3>丰富的歌词展现</h3>
+              <p>
+                支持 LRC / QRC / YRC / TTML 多种歌词及 AMLL TTML DB / 本地 TTML 歌词库，提供桌面歌词、灵动岛、Windows 任务栏歌词等多种窗口形式。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">🌐</div>
+              <h3>流媒体服务</h3>
+              <p>
+                原生接入 Subsonic / Navidrome / Jellyfin / Emby 等自建流媒体服务器，支持多服务器管理与自动连接，随时随地畅听私人曲库。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">🎧</div>
+              <h3>系统级集成</h3>
+              <p>
+                深度对接 Windows SMTC、Linux MPRIS、macOS Now Playing、Discord RPC 与 Last.fm Scrobble，锁屏、通知栏与耳机线控皆可顺畅掌控。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">🎨</div>
+              <h3>自适应主题与频谱</h3>
+              <p>
+                封面取色驱动全站着色，支持 Light / Dark / Auto 自动切换、Matugen 系统联动与实时 FFT 音乐频谱可视化。
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">🧩</div>
+              <h3>可扩展能力</h3>
+              <p>
+                内置插件系统、外部 HTTP + WebSocket API 与独立本机 MCP 接口，支持脚本扩展音源、本地元信息编辑与内置下载管理。
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Download Center -->
+      <section class="block" id="download">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">Download</span>
+              <h2 class="section-title">下载 SPlayer-Next: PE</h2>
+              <p class="section-desc">
+                安装包将统一发布至 GitHub Releases，页面会自动检测最新版本与你的操作系统；你也可以随时通过源码在本地构建。
+              </p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="release-banner">
+              <div class="release-info">
+                <span class="release-status-dot" id="releaseDot" aria-hidden="true"></span>
+                <div>
+                  <strong id="releaseTitle">正在检查 GitHub Releases 最新版本…</strong>
+                  <div style="font-size: 13px; color: var(--text-2)" id="releaseSubtitle">
+                    仓库：macOS-Terminal/SPlayer-Next-PE · 当前源码版本 v2.1.0
+                  </div>
+                </div>
+              </div>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap">
+                <a
+                  class="btn btn-brand"
+                  id="primaryReleaseBtn"
+                  href="https://github.com/macOS-Terminal/SPlayer-Next-PE/releases"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  前往 GitHub Releases ↗
+                </a>
+                <a
+                  class="btn btn-alt"
+                  href="https://github.com/macOS-Terminal/SPlayer-Next-PE/actions"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Actions 构建产物
+                </a>
+              </div>
+            </div>
+
+            <div class="tab-row" role="tablist" aria-label="按平台选择安装方式">
+              <button type="button" class="tab-btn active" data-dl-tab="win">Windows</button>
+              <button type="button" class="tab-btn" data-dl-tab="mac">macOS</button>
+              <button type="button" class="tab-btn" data-dl-tab="linux">Linux</button>
+              <button type="button" class="tab-btn" data-dl-tab="source">Android / 源码构建</button>
+            </div>
+
+            <div class="tab-pane active" id="dl-win">
+              <div class="dl-cards">
+                <div class="dl-card">
+                  <div>
+                    <h4>Windows 安装版（推荐）</h4>
+                    <p>支持自动更新、系统托盘、Windows SMTC 媒体控制与原生任务栏歌词。</p>
+                  </div>
+                  <a
+                    class="btn btn-brand"
+                    href="https://github.com/macOS-Terminal/SPlayer-Next-PE/releases"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    在 GitHub Releases 获取 .exe ↗
+                  </a>
+                </div>
+                <div class="dl-card">
+                  <div>
+                    <h4>Windows 便携版（Portable）</h4>
+                    <p>解压即用，适合 U 盘携带或多版本并行测试，不写入系统安装目录。</p>
+                  </div>
+                  <a
+                    class="btn btn-alt"
+                    href="https://github.com/macOS-Terminal/SPlayer-Next-PE/releases"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    查看全部 Windows 资产 ↗
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-pane" id="dl-mac">
+              <div class="dl-cards">
+                <div class="dl-card">
+                  <div>
+                    <h4>Apple Silicon (arm64) / Intel (x64)</h4>
+                    <p>支持 macOS Now Playing 系统媒体集成与中性光学 Liquid Glass 视觉体验。</p>
+                  </div>
+                  <a
+                    class="btn btn-brand"
+                    href="https://github.com/macOS-Terminal/SPlayer-Next-PE/releases"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    在 GitHub Releases 获取 .dmg ↗
+                  </a>
+                </div>
+                <div class="dl-card">
+                  <div>
+                    <h4>首次打开提示「应用已损坏」？</h4>
+                    <p>开源自签名应用在 macOS 首次启动可能触发 Gatekeeper，可执行下方命令解除隔离属性。</p>
+                    <div class="code-box">
+                      <code>sudo xattr -rd com.apple.quarantine "/Applications/SPlayer-Next.app"</code>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy='sudo xattr -rd com.apple.quarantine "/Applications/SPlayer-Next.app"'
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-pane" id="dl-linux">
+              <div class="dl-cards">
+                <div class="dl-card">
+                  <div>
+                    <h4>多格式包支持</h4>
+                    <p>
+                      构建产物覆盖 <strong>AppImage</strong>（通用免安装）、<strong>deb</strong>（Debian/Ubuntu）、<strong>rpm</strong>（Fedora/openSUSE）、<strong>pacman</strong>（Arch/Manjaro）与
+                      <strong>tar.gz</strong>。
+                    </p>
+                  </div>
+                  <a
+                    class="btn btn-brand"
+                    href="https://github.com/macOS-Terminal/SPlayer-Next-PE/releases"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    前往 Releases 下载 Linux 包 ↗
+                  </a>
+                </div>
+                <div class="dl-card">
+                  <div>
+                    <h4>常用安装命令参考</h4>
+                    <p>不确定发行版时优先使用 AppImage；已支持 MPRIS 与 Matugen 配色联动。</p>
+                    <div class="code-box">
+                      <pre style="margin: 0">chmod +x ./SPlayer-Next-*.AppImage &amp;&amp; ./SPlayer-Next-*.AppImage</pre>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy="chmod +x ./SPlayer-Next-*.AppImage && ./SPlayer-Next-*.AppImage"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-pane" id="dl-source">
+              <div class="dl-cards">
+                <div class="dl-card">
+                  <div>
+                    <h4>本地开发与打包（Node &gt;= 22 / pnpm &gt;= 10 / Rust）</h4>
+                    <p>若仅做 UI 调试跳过 Rust 原生模块编译，可附带环境变量 <code>SKIP_NATIVE_BUILD=true</code>。</p>
+                    <div class="code-box">
+                      <pre style="margin: 0">git clone https://github.com/macOS-Terminal/SPlayer-Next-PE.git
+cd SPlayer-Next-PE
+pnpm install
+pnpm build</pre>
+                      <button
+                        type="button"
+                        class="copy-btn"
+                        data-copy="git clone https://github.com/macOS-Terminal/SPlayer-Next-PE.git && cd SPlayer-Next-PE && pnpm install && pnpm build"
+                      >
+                        复制
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="dl-card">
+                  <div>
+                    <h4>Android 横竖屏 WebView / JSBridge 适配</h4>
+                    <p>PE 内置竖屏抽屉、胶囊导航与手势切歌，完整 Android 宿主桥接方案请查看仓库内 <code>docs/android.md</code>。</p>
+                  </div>
+                  <a
+                    class="btn btn-alt"
+                    href="https://github.com/macOS-Terminal/SPlayer-Next-PE/blob/master/docs/android.md"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    查看 Android 适配指南 ↗
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Usage Guide & Ecosystem -->
+      <section class="block" id="guide">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <span class="section-kicker">Documentation</span>
+              <h2 class="section-title">使用指南与开发生态</h2>
+              <p class="section-desc">快速了解 PE 的关键设置项、高质量 TTML 歌词来源、空间声场入口与外部接口能力。</p>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="tab-row" role="tablist" aria-label="文档分类">
+              <button type="button" class="tab-btn active" data-guide-tab="basics">快速上手</button>
+              <button type="button" class="tab-btn" data-guide-tab="lyrics">TTML 歌词与空间声场</button>
+              <button type="button" class="tab-btn" data-guide-tab="dev">插件 / API / MCP</button>
+            </div>
+
+            <div class="tab-pane active" id="guide-basics">
+              <div class="guide-grid">
+                <div class="guide-item">
+                  <h4>🎼 切换 Liquid Glass 与 AM 流体背景</h4>
+                  <ul>
+                    <li>在 <strong>设置 → 外观</strong> 中可于原生 SPlayer-Next UI 与中性光学 Liquid Glass 间一键切换。</li>
+                    <li>支持调节清透到着色滑块，并可搭配 Matugen 动态配色与 Apple Music 流体/经典背景。</li>
+                  </ul>
+                </div>
+                <div class="guide-item">
+                  <h4>🎤 开启实时 K 歌与 AutoMix</h4>
+                  <ul>
+                    <li>播放页工具栏可直接切换实时 K 歌模式，算法自动分离原唱并保留伴奏动态。</li>
+                    <li>开启 <strong>AutoMix 智能混音</strong> 后，切歌自动进行节拍与音量过渡并配合仿 iOS/iPadOS 封面动效。</li>
+                  </ul>
+                </div>
+                <div class="guide-item">
+                  <h4>📂 本地曲库与数字专辑封面</h4>
+                  <ul>
+                    <li>在 <strong>设置 → 本地音乐</strong> 添加文件夹即可扫描音频并编辑标签与内嵌封面。</li>
+                    <li>数字专辑支持右键一级菜单直接切换主封面与 A/B 封面。</li>
+                  </ul>
+                </div>
+                <div class="guide-item">
+                  <h4>🌐 自建流媒体服务器</h4>
+                  <ul>
+                    <li>支持 Subsonic、Navidrome、Jellyfin、Emby 多服务器并行配置与自动重连。</li>
+                    <li>凭据默认通过操作系统安全存储加密保存在本地，绝不上传第三方服务器。</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-pane" id="guide-lyrics">
+              <div class="guide-grid">
+                <div class="guide-item">
+                  <h4>✨ 在线与本地 TTML 歌词库</h4>
+                  <ul>
+                    <li>支持配置 <strong>AMLL TTML DB</strong> 模板地址（含 <code>%p</code> 平台与 <code>%s</code> 歌曲 ID 占位符）。</li>
+                    <li>开启 <strong>本地 TTML 歌词库</strong> 后，命中本地 <code>.ttml</code> 文件将优先覆盖在线歌词，并支持严格匹配模式。</li>
+                    <li>可在 AMLL 设置中开启 <strong>Pangu 化</strong>，自动在中西文边界增加视觉间距。</li>
+                  </ul>
+                </div>
+                <div class="guide-item">
+                  <h4>🔊 Dolby Atmos 空间声场入口</h4>
+                  <ul>
+                    <li>在播放栏、标准全屏播放器或 Apple 风格全屏播放页右下角均可点击轨道图标进入空间声场。</li>
+                    <li>在 <strong>播放设置 → 杜比全景声对象渲染</strong> 中选择双耳模式与 HRTF（默认 D2），带 JOC 元数据的音源将实时展示对象位置与电平。</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div class="tab-pane" id="guide-dev">
+              <div class="guide-grid">
+                <div class="guide-item">
+                  <h4>🧩 插件系统与扩展音源</h4>
+                  <ul>
+                    <li>内置开放插件系统，支持通过脚本扩展音源、播放控制、事件订阅与自定义菜单。</li>
+                    <li>支持兼容社区主流音源脚本格式，使用第三方插件时请注意核实来源与权限。</li>
+                  </ul>
+                </div>
+                <div class="guide-item">
+                  <h4>🔌 HTTP / WebSocket API 与 MCP</h4>
+                  <ul>
+                    <li>提供可选的外部 <strong>HTTP + WebSocket API</strong> 以及独立的本机 <strong>MCP 服务</strong>，方便桌面组件、脚本或 AI 助手查询播放状态与远程控制。</li>
+                    <li>完整接口定义与示例请查阅仓库内 <code>docs/api.md</code>、<code>docs/socket.md</code> 与 <code>docs/mcp.md</code>。</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sponsor Section (Preserves exact ./images/wechat_qr.png and ./images/alipay_qr.png paths) -->
+      <section class="block" id="sponsor">
+        <div class="container">
+          <div class="sponsor-hero">
+            <span class="section-kicker">Sponsor</span>
+            <h2 class="section-title">支持 SPlayer-Next: PE 开发</h2>
+            <p class="section-desc" style="margin: 10px auto 0">
+              本项目完全免费开源，所有赞助均为自愿无偿支持，用于日常维护、设备适配与新功能持续迭代。
+            </p>
+            <a
+              class="sponsor-cta"
+              href="{{SPONSOR_IFDIAN_URL}}"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              💜 前往爱发电赞助（支持微信 / 支付宝）
+            </a>
+          </div>
+
+          <div class="qr-grid">
+            <div class="qr-card">
+              <h3>微信赞赏</h3>
+              <p class="qr-hint">微信扫一扫，直接赞赏本项目</p>
+              <div class="qr-frame">
+                <img
+                  class="qr-img"
+                  src="./images/wechat_qr.png"
+                  alt="微信赞赏码"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div class="qr-fallback">
+                  <span>收款码即将上线，上传后自动显示</span>
+                  <code>docs/images/wechat_qr.png</code>
+                </div>
+              </div>
+            </div>
+
+            <div class="qr-card">
+              <h3>支付宝收款</h3>
+              <p class="qr-hint">支付宝扫一扫，或用手机浏览器直接打开</p>
+              <div class="qr-frame">
+                <img
+                  class="qr-img"
+                  src="./images/alipay_qr.png"
+                  alt="支付宝收款码"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <div class="qr-fallback">
+                  <span>收款码即将上线，上传后自动显示</span>
+                  <code>docs/images/alipay_qr.png</code>
+                </div>
+              </div>
+              <div class="qr-actions">
+                <a
+                  class="qr-btn primary"
+                  href="{{SPONSOR_ALIPAY_URL}}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  手机浏览器打开支付宝
+                </a>
+                <a
+                  class="qr-btn"
+                  href="{{SPONSOR_ALIPAY_DEEPLINK}}"
+                >
+                  一键直达支付宝 App
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer>
+      <div class="container">
+        <div class="footer-links">
+          <span>
+            基于
+            <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">AGPL-3.0</a>
+            许可发布
+          </span>
+          <span>|</span>
+          <button type="button" class="footer-link-btn" data-modal="agreement">用户协议与免责声明</button>
+          <span>|</span>
+          <button type="button" class="footer-link-btn" data-modal="privacy">隐私政策</button>
+          <span>|</span>
+          <button type="button" class="footer-link-btn" data-modal="credits">特别鸣谢</button>
+          <span>|</span>
+          <a href="https://github.com/macOS-Terminal/SPlayer-Next-PE" target="_blank" rel="noopener noreferrer">
+            GitHub 仓库
+          </a>
+        </div>
+        <p class="footer-copy">
+          SPlayer-Next: Professional Edition 由
+          <a href="https://github.com/macOS-Terminal/SPlayer-Next-PE" target="_blank" rel="noopener noreferrer">
+            macOS-Terminal
+          </a>
+          维护 · 基于原上游项目
+          <a href="https://github.com/SPlayer-Dev/SPlayer-Next" target="_blank" rel="noopener noreferrer">
+            SPlayer-Dev/SPlayer-Next
+          </a>
+          （Copyright © 2025-present imsyy）二次开发并遵循 AGPL-3.0 协议
+        </p>
+      </div>
+    </footer>
+
+    <!-- Quick Search Modal -->
+    <div class="modal-backdrop" id="searchModal" role="dialog" aria-modal="true" aria-labelledby="searchModalTitle">
+      <div class="modal-card">
+        <div class="search-input-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            type="text"
+            id="searchInput"
+            placeholder="搜索功能、Dolby Atmos、Liquid Glass、下载、赞助…"
+            aria-label="搜索关键词"
+          />
+          <button type="button" class="icon-btn" id="closeSearchBtn" aria-label="关闭搜索">✕</button>
+        </div>
+        <h3 id="searchModalTitle" style="position: absolute; width: 1px; height: 1px; overflow: hidden">站内搜索</h3>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+    </div>
+
+    <!-- Info Modal (Agreement / Privacy / Credits) -->
+    <div class="modal-backdrop" id="infoModal" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="infoModalTitle">详情</h3>
+          <button type="button" class="icon-btn" id="closeInfoBtn" aria-label="关闭弹窗">✕</button>
+        </div>
+        <div class="modal-body" id="infoModalBody"></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script>
+      (function () {
+        const html = document.documentElement;
+        const themeToggle = document.getElementById("themeToggle");
+        const themeIcon = document.getElementById("themeIcon");
+        const toastEl = document.getElementById("toast");
+
+        let toastTimer = null;
+        function showToast(msg) {
+          toastEl.textContent = msg;
+          toastEl.classList.add("show");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2200);
+        }
+
+        // Theme Toggle with safe localStorage
+        const sunSvg =
+          '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>';
+        const moonSvg =
+          '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+        function applyTheme(theme) {
+          html.setAttribute("data-theme", theme);
+          themeToggle.setAttribute("aria-checked", theme === "dark" ? "true" : "false");
+          themeIcon.innerHTML = theme === "dark" ? moonSvg : sunSvg;
+          try {
+            localStorage.setItem("splayer-pe-theme", theme);
+          } catch (_) {}
+        }
+
+        let initialTheme = "dark";
+        try {
+          const saved = localStorage.getItem("splayer-pe-theme");
+          if (saved === "light" || saved === "dark") {
+            initialTheme = saved;
+          }
+        } catch (_) {}
+        applyTheme(initialTheme);
+
+        themeToggle.addEventListener("click", () => {
+          const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          applyTheme(next);
+        });
+
+        // Mobile Menu
+        const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+        const mobileMenu = document.getElementById("mobileMenu");
+        mobileMenuBtn.addEventListener("click", () => {
+          mobileMenu.classList.toggle("open");
+        });
+        mobileMenu.querySelectorAll("a").forEach((link) => {
+          link.addEventListener("click", () => mobileMenu.classList.remove("open"));
+        });
+
+        // QR Image Graceful Fallback (for missing ./images/wechat_qr.png and ./images/alipay_qr.png)
+        document.querySelectorAll(".qr-img").forEach((img) => {
+          const showFallback = () => {
+            img.style.display = "none";
+            if (img.nextElementSibling) {
+              img.nextElementSibling.style.display = "flex";
+            }
+          };
+          img.addEventListener("error", showFallback);
+          if (img.complete && img.naturalWidth === 0) {
+            showFallback();
+          }
+        });
+
+        // PE Feature Category Filter
+        const filterBtns = document.querySelectorAll(".filter-pill");
+        const peCards = document.querySelectorAll("#peFeatureGrid .feature-card");
+        filterBtns.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const cat = btn.getAttribute("data-filter");
+            filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+            peCards.forEach((card) => {
+              const show = cat === "all" || card.getAttribute("data-cat") === cat;
+              card.classList.toggle("hidden", !show);
+            });
+          });
+        });
+
+        // Download Platform Tabs + OS Auto-Detection
+        const dlTabs = document.querySelectorAll("[data-dl-tab]");
+        const dlPanes = document.querySelectorAll("#download .tab-pane");
+        function activateDlTab(key) {
+          dlTabs.forEach((b) => b.classList.toggle("active", b.getAttribute("data-dl-tab") === key));
+          dlPanes.forEach((p) => p.classList.toggle("active", p.id === "dl-" + key));
+        }
+        dlTabs.forEach((btn) => {
+          btn.addEventListener("click", () => activateDlTab(btn.getAttribute("data-dl-tab")));
+        });
+
+        const ua = (navigator.userAgent || "").toLowerCase();
+        if (ua.includes("android")) activateDlTab("source");
+        else if (ua.includes("mac")) activateDlTab("mac");
+        else if (ua.includes("linux")) activateDlTab("linux");
+        else activateDlTab("win");
+
+        // Guide Tabs
+        const guideTabs = document.querySelectorAll("[data-guide-tab]");
+        const guidePanes = document.querySelectorAll("#guide .tab-pane");
+        guideTabs.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const key = btn.getAttribute("data-guide-tab");
+            guideTabs.forEach((b) => b.classList.toggle("active", b === btn));
+            guidePanes.forEach((p) => p.classList.toggle("active", p.id === "guide-" + key));
+          });
+        });
+
+        // Copy Buttons with execCommand fallback
+        document.querySelectorAll(".copy-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const text = btn.getAttribute("data-copy") || "";
+            let copied = false;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              try {
+                await navigator.clipboard.writeText(text);
+                copied = true;
+              } catch (_) {}
+            }
+            if (!copied) {
+              const ta = document.createElement("textarea");
+              ta.value = text;
+              ta.style.position = "fixed";
+              ta.style.opacity = "0";
+              document.body.appendChild(ta);
+              ta.select();
+              try {
+                document.execCommand("copy");
+                copied = true;
+              } catch (_) {}
+              document.body.removeChild(ta);
+            }
+            showToast(copied ? "已复制命令到剪贴板" : "复制失败，请手动选中复制");
+          });
+        });
+
+        // Live GitHub Releases Check (graceful fallback when no release yet)
+        const releaseDot = document.getElementById("releaseDot");
+        const releaseTitle = document.getElementById("releaseTitle");
+        const releaseSubtitle = document.getElementById("releaseSubtitle");
+        const primaryReleaseBtn = document.getElementById("primaryReleaseBtn");
+
+        async function checkLatestRelease() {
+          try {
+            const res = await fetch(
+              "https://api.github.com/repos/macOS-Terminal/SPlayer-Next-PE/releases/latest",
+              { headers: { Accept: "application/vnd.github+json" } }
+            );
+            if (!res.ok) {
+              throw new Error("No release yet");
+            }
+            const data = await res.json();
+            if (data && data.tag_name) {
+              releaseDot.classList.add("live");
+              releaseTitle.textContent = "最新版本：" + data.tag_name;
+              const dateStr = data.published_at ? data.published_at.slice(0, 10) : "";
+              releaseSubtitle.textContent =
+                "已同步 GitHub Releases" + (dateStr ? " · 发布日期 " + dateStr : "");
+              if (data.html_url) {
+                primaryReleaseBtn.href = data.html_url;
+                primaryReleaseBtn.textContent = "下载 " + data.tag_name + " ↗";
+              }
+              return;
+            }
+            throw new Error("Empty release");
+          } catch (_) {
+            releaseTitle.textContent = "即将发布首个 GitHub Releases 安装包";
+            releaseSubtitle.textContent =
+              "当前源码版本 v2.1.0 · 上传 Release 后此处将自动展示下载直链，现在也可通过源码构建";
+          }
+        }
+        checkLatestRelease();
+
+        // Quick Search Modal
+        const searchIndex = [
+          {
+            title: "仿 AM 歌词播放与沉浸封面",
+            desc: "Apple Music 流体/经典背景、横竖屏动态沉浸封面与高亮混合模式",
+            target: "#pe-features",
+          },
+          {
+            title: "纯正中性光学 Liquid Glass",
+            desc: "原生 UI 与 Liquid Glass 一键切换、清透到着色滑块调节",
+            target: "#pe-features",
+          },
+          {
+            title: "Dolby Atmos 解码与空间声场",
+            desc: "JOC 空间音频对象渲染、双耳 HRTF D2 与可视化空间声场",
+            target: "#pe-features",
+          },
+          {
+            title: "升级版实时 K 歌人声分离",
+            desc: "立体声相干性与频谱平滑掩码算法，干净抑制原唱保留伴奏",
+            target: "#pe-features",
+          },
+          {
+            title: "高性能 AMLL + AutoMix 智能混音",
+            desc: "空闲休眠调度优化，仿 iOS/iPadOS 26/27 播放页与无缝封面过渡",
+            target: "#pe-features",
+          },
+          {
+            title: "Matugen 动态配色 & 数字专辑多封面",
+            desc: "系统壁纸联动取色、右键一级菜单直切 A/B 封面",
+            target: "#pe-features",
+          },
+          {
+            title: "竖屏界面与 Android 适配",
+            desc: "可折叠侧栏抽屉、竖屏胶囊导航、滑动切歌与 Android WebView/JSBridge",
+            target: "#pe-features",
+          },
+          {
+            title: "下载中心（GitHub Releases）",
+            desc: "Windows / macOS / Linux 多格式安装包与本地源码构建指令",
+            target: "#download",
+          },
+          {
+            title: "使用指南 · TTML 歌词与插件 API",
+            desc: "AMLL TTML DB、本地 TTML 歌词库、HTTP/WebSocket API 与 MCP",
+            target: "#guide",
+          },
+          {
+            title: "赞助支持（爱发电 / 微信 / 支付宝）",
+            desc: "自愿无偿支持 SPlayer-Next: PE 日常维护与功能迭代",
+            target: "#sponsor",
+          },
+        ];
+
+        const searchModal = document.getElementById("searchModal");
+        const searchInput = document.getElementById("searchInput");
+        const searchResults = document.getElementById("searchResults");
+        const openSearchBtn = document.getElementById("openSearchBtn");
+        const closeSearchBtn = document.getElementById("closeSearchBtn");
+
+        function renderSearch(query) {
+          const q = (query || "").trim().toLowerCase();
+          const list = q
+            ? searchIndex.filter(
+                (item) =>
+                  item.title.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q)
+              )
+            : searchIndex;
+          searchResults.innerHTML = "";
+          if (!list.length) {
+            const empty = document.createElement("p");
+            empty.style.padding = "16px";
+            empty.style.margin = "0";
+            empty.style.color = "var(--text-3)";
+            empty.textContent = "未找到匹配内容，请尝试搜索“歌词”、“杜比”、“下载”或“赞助”。";
+            searchResults.appendChild(empty);
+            return;
+          }
+          list.forEach((item) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "search-hit";
+            btn.innerHTML = "<strong>" + item.title + "</strong><span>" + item.desc + "</span>";
+            btn.addEventListener("click", () => {
+              closeSearch();
+              const el = document.querySelector(item.target);
+              if (el) el.scrollIntoView({ behavior: "smooth" });
+            });
+            searchResults.appendChild(btn);
+          });
+        }
+
+        function openSearch() {
+          searchModal.classList.add("open");
+          searchInput.value = "";
+          renderSearch("");
+          setTimeout(() => searchInput.focus(), 40);
+        }
+
+        function closeSearch() {
+          searchModal.classList.remove("open");
+        }
+
+        openSearchBtn.addEventListener("click", openSearch);
+        closeSearchBtn.addEventListener("click", closeSearch);
+        searchModal.addEventListener("click", (e) => {
+          if (e.target === searchModal) closeSearch();
+        });
+        searchInput.addEventListener("input", () => renderSearch(searchInput.value));
+
+        // Info Modal (Agreement / Privacy / Credits)
+        const infoModal = document.getElementById("infoModal");
+        const infoModalTitle = document.getElementById("infoModalTitle");
+        const infoModalBody = document.getElementById("infoModalBody");
+        const closeInfoBtn = document.getElementById("closeInfoBtn");
+
+        const modalContent = {
+          agreement: {
+            title: "SPlayer-Next: PE 用户协议与免责声明",
+            html: `
+              <h4>1. 软件性质与定位</h4>
+              <p>SPlayer-Next: Professional Edition 是一款免费、开源的纯客户端音乐播放器工具软件。本软件自身不提供、不存储、不分发任何音频内容资源，亦不内置任何在线平台账号或受版权保护的内容。</p>
+              <h4>2. 开源许可（AGPL-3.0）</h4>
+              <p>本软件基于 <strong>GNU Affero General Public License v3.0 (AGPL-3.0)</strong> 许可开源。任何修改、分发或通过网络提供交互服务的派生作品均须同样采用 AGPL-3.0 并提供完整对应源代码，且必须保留原始版权声明与许可信息。</p>
+              <h4>3. 上游关系与托管地址</h4>
+              <p>本项目仓库位于 <strong>https://github.com/macOS-Terminal/SPlayer-Next-PE</strong>，基于原上游项目 <strong>SPlayer-Dev/SPlayer-Next</strong> 二次开发。</p>
+              <h4>4. 免责声明</h4>
+              <p>本项目仅供个人学习与研究使用，禁止用于商业及非法用途。部分功能依赖第三方 API 或用户自行导入的插件，使用者须自行确保使用行为符合当地法律法规及对应服务协议。</p>
+            `,
+          },
+          privacy: {
+            title: "SPlayer-Next: PE 隐私政策",
+            html: `
+              <h4>1. 本地优先与最小必要原则</h4>
+              <p>您的音乐库元数据、播放历史、本地歌词库与界面偏好默认均保存在您自己的设备本地，绝不用于广告推送、用户画像或向任何开发者服务器上传。</p>
+              <h4>2. 第三方凭据存储</h4>
+              <p>当您连接自建媒体服务器（Subsonic / Navidrome / Jellyfin / Emby）、Last.fm 或配置 AI 模型时，凭据优先通过操作系统原生安全机制加密并仅存储在本地。</p>
+              <h4>3. 第三方服务与插件</h4>
+              <p>自建服务器、Discord RPC、Last.fm 以及第三方社区插件由对应服务方或作者独立维护，其网络请求与数据处理行为受各自隐私政策约束，请在导入插件前核实来源与权限。</p>
+            `,
+          },
+          credits: {
+            title: "特别鸣谢",
+            html: `
+              <h4>源项目与社区贡献</h4>
+              <ul>
+                <li><strong>SPlayer-Dev/SPlayer-Next</strong> —— 源项目（基础架构、核心播放器与完整生态，Copyright © 2025-present imsyy）</li>
+                <li><strong>kid141252010/SPlayer-Next</strong> —— Dolby Atmos 解码支持（空间音频对象渲染与 AM TTML 参考）</li>
+                <li><strong>zhr166/SPlayer-Next &amp; WXRIW/Lyricify-Backgrounds</strong> —— Apple Music 与经典版流体背景移植参考</li>
+                <li><strong>Steve-xmh/applemusic-like-lyrics</strong> —— 类 Apple Music 歌词显示组件库（AMLL）</li>
+                <li><strong>NeteaseCloudMusicApiEnhanced</strong> —— 网易云音乐 API 备份与增强</li>
+              </ul>
+            `,
+          },
+        };
+
+        document.querySelectorAll("[data-modal]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const key = btn.getAttribute("data-modal");
+            const data = modalContent[key];
+            if (!data) return;
+            infoModalTitle.textContent = data.title;
+            infoModalBody.innerHTML = data.html;
+            infoModal.classList.add("open");
+          });
+        });
+
+        function closeInfo() {
+          infoModal.classList.remove("open");
+        }
+        closeInfoBtn.addEventListener("click", closeInfo);
+        infoModal.addEventListener("click", (e) => {
+          if (e.target === infoModal) closeInfo();
+        });
+
+        // Global keyboard shortcuts
+        document.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+            e.preventDefault();
+            if (searchModal.classList.contains("open")) closeSearch();
+            else openSearch();
+          } else if (e.key === "Escape") {
+            closeSearch();
+            closeInfo();
+            mobileMenu.classList.remove("open");
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>
