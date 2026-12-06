@@ -37,7 +37,7 @@
 
 ## 功能特性
 
-- 🎵 **广泛的格式支持** —— MP3、FLAC、WAV、AAC、OGG、APE 等，基于 FFmpeg 解码
+- 🎵 **广泛的格式支持** —— MP3、FLAC、MFLAC、WAV、AAC、OGG、APE 等，基于 FFmpeg 解码
 - 📝 **丰富的歌词** —— LRC / QRC / YRC / TTML，逐字高亮与翻译，支持桌面、灵动岛、任务栏歌词窗口
 - 🌐 **流媒体服务** —— Subsonic / Navidrome / Jellyfin / Emby（多服务器、自动连接）
 - 🖥️ **跨平台** —— Windows / macOS / Linux / Android（支持手机与平板横竖屏 WebView/JSBridge 适配，详见 [Android 适配指南](./docs/android.md)）
@@ -109,6 +109,16 @@ pnpm build:native     # 仅构建 Rust 原生模块（加 `--dev` 为 debug 构�
 - [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) 与 [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) —— Apple Music 与经典版流体背景移植参考
 - [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) —— 类 Apple Music 歌词显示组件库
 - [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) —— 网易云音乐 API 备份 + 增强
+
+## 💖 支持开发（Sponsor）
+
+本项目完全免费开源，所有赞助均为自愿无偿支持，用于日常维护与功能迭代。
+
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E7%88%B1%E5%8F%91%E7%94%B5-7c3aed?style=for-the-badge&logo=ifdian&logoColor=white)](https://ifdian.net/a/macOS-Terminal)
+[![Sponsor Page](https://img.shields.io/badge/Sponsor%20Page-%E5%BE%AE%E4%BF%A1%20%2F%20%E6%94%AF%E4%BB%98%E5%AE%9D-ff69b4?style=for-the-badge)](https://macOS-Terminal.github.io/SPlayer-Next-PE/)
+
+- **[爱发电](https://ifdian.net/a/macOS-Terminal)** —— 一键赞助，支持微信 / 支付宝
+- **[微信 / 支付宝双码打赏页](https://macOS-Terminal.github.io/SPlayer-Next-PE/)** —— 在打赏页直接扫码
 
 ## 开源许可
 

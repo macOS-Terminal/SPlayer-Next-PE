@@ -37,7 +37,7 @@
 
 ## Features
 
-- 🎵 **Broad format support** — MP3, FLAC, WAV, AAC, OGG, APE, and more, decoded via FFmpeg
+- 🎵 **Broad format support** — MP3, FLAC, MFLAC, WAV, AAC, OGG, APE, and more, decoded via FFmpeg
 - 📝 **Rich lyrics** — LRC / QRC / YRC / TTML, word-by-word highlighting and translations, with desktop, dynamic-island, and taskbar lyric windows
 - 🌐 **Streaming servers** — Subsonic / Navidrome / Jellyfin / Emby (multi-server, auto-connect)
 - 🖥️ **Cross-platform** — Windows / macOS / Linux / Android (phone & tablet portrait/landscape WebView/JSBridge adaptation; see [Android Guide](./docs/en/android.md))
@@ -109,6 +109,16 @@ Special thanks to the upstream and open-source projects that make SPlayer-Next: 
 - [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) & [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) — Apple Music & Classic WebGL2 background reference
 - [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) — Apple Music-style lyrics display component library
 - [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) — NetEase Cloud Music API (backup + enhanced)
+
+## 💖 Support Development (Sponsor)
+
+This project is free and open source. Sponsorship is entirely voluntary and non-obligatory, used for routine maintenance and feature iteration.
+
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E7%88%B1%E5%8F%91%E7%94%B5-7c3aed?style=for-the-badge&logo=ifdian&logoColor=white)](https://ifdian.net/a/macOS-Terminal)
+[![Sponsor Page](https://img.shields.io/badge/Sponsor%20Page-WeChat%20%2F%20Alipay-ff69b4?style=for-the-badge)](https://macOS-Terminal.github.io/SPlayer-Next-PE/)
+
+- **[爱发电 / Afdian](https://ifdian.net/a/macOS-Terminal)** — one-click sponsorship, supports WeChat / Alipay
+- **[微信 / 支付宝双码打赏页](https://macOS-Terminal.github.io/SPlayer-Next-PE/)** — scan the QR codes directly on the sponsor page
 
 ## License
 
