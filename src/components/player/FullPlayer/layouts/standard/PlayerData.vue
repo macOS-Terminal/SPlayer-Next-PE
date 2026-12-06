@@ -45,8 +45,6 @@ const lyricSourceOptions = computed<SSelectOption[]>(() => [
     value: platform,
     label: t(`settings.lyricSourcePreference.${platform}`),
   })),
-  // Apple Music 只提供歌词（AMLL TTML DB），不是可播放音源
-  { value: "am", label: t("settings.lyricSourcePreference.am") },
   { value: "self", label: t("settings.lyricSourcePreference.self") },
 ]);
 

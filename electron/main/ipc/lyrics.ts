@@ -144,8 +144,7 @@ const searchSource = async (
         ...song,
         extra: song.extra.hash,
       }));
-    // Apple Music 歌词来自 AMLL TTML DB，与旧版 ttml 来源共用同一套检索
-    case "am":
+    // TTML 歌词来自 AMLL TTML DB
     case "ttml":
       return searchTTMLCandidates(keyword, track);
   }
@@ -166,8 +165,8 @@ const resolveCandidates = async (
   try {
     const candidates = await searchSource(platform, keyword, track);
     const best = pickBestCandidate(candidates, track);
-    // AMLL 条目（Apple Music / 旧版 ttml）不参与平台自动匹配缓存，只能靠打分标记
-    const isAmll = platform === "ttml" || platform === "am";
+    // AMLL 条目不参与平台自动匹配缓存，只能靠打分标记
+    const isAmll = platform === "ttml";
     const autoIds = isAmll
       ? []
       : [

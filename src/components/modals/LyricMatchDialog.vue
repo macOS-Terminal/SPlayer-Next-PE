@@ -29,12 +29,9 @@ const settings = useSettingsStore();
 const status = useStatusStore();
 
 const TTML_LABEL = "TTML";
-/** Apple Music 歌词来自 AMLL TTML DB，只提供歌词，不是可播放音源 */
-const AM_LABEL = "Apple Music";
 
 /** 不属于可播放平台的歌词来源标签 */
 const AMLL_LABELS: Partial<Record<LyricMatchSource, string>> = {
-  am: AM_LABEL,
   ttml: TTML_LABEL,
 };
 
@@ -65,7 +62,7 @@ const TAG_LABEL_KEYS: Record<LyricCandidateTag, string> = {
   duration: "player.lyricMatch.tagDuration",
 };
 
-/** 歌词来源分页，Apple Music 与旧版 TTML 都跟随在线 TTML 开关 */
+/** 歌词来源分页，TTML 分页跟随在线 TTML 开关 */
 const sourceTabs = computed<{ key: LyricMatchSource; label: string }[]>(() => [
   ...searchPlatforms.value.map((platform) => ({
     key: platform,
@@ -73,7 +70,6 @@ const sourceTabs = computed<{ key: LyricMatchSource; label: string }[]>(() => [
   })),
   ...(settings.system.lyric.enableOnlineTTMLLyric
     ? [
-        { key: "am" as const, label: AM_LABEL },
         { key: "ttml" as const, label: TTML_LABEL },
       ]
     : []),
@@ -114,8 +110,8 @@ const isCurrent = (match: LyricSearchCandidate): boolean => {
   if (currentMatch.value) return isSameMatch(currentMatch.value, match);
   const active = media.activeLyric;
   if (active?.source !== "online" || !match.autoMatched) return false;
-  // AMLL TTML 歌词没有平台标识，Apple Music 与旧版 ttml 两种来源都按 ttml 判断
-  if (active.format === "ttml") return match.platform === "am" || match.platform === "ttml";
+  // AMLL TTML 歌词没有平台标识，按 ttml 来源判断
+  if (active.format === "ttml") return match.platform === "ttml";
   return match.platform === active.platform;
 };
 
@@ -358,8 +354,8 @@ watch(
     const active = media.activeLyric;
     const currentSource =
       currentMatch.value?.platform ??
-      // 自动命中的 AMLL 歌词没有平台标识，统一落到 Apple Music 分页
-      (active?.source === "online" && active.format === "ttml" ? "am" : active?.platform);
+      // 自动命中的 AMLL 歌词没有平台标识，统一落到 TTML 分页
+      (active?.source === "online" && active.format === "ttml" ? "ttml" : active?.platform);
     activePlatform.value =
       sourceTabs.value.find((tab) => tab.key === currentSource)?.key ??
       searchPlatforms.value[0] ??

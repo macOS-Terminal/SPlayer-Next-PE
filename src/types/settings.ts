@@ -39,10 +39,9 @@ export type PlayBehavior = "current" | "all";
  * 歌词来源偏好
  * - auto：智能选择（按打分结果）
  * - Platform（netease / qqmusic / kugou…）：优先该平台
- * - am：优先 Apple Music 歌词（AMLL TTML DB，纯歌词来源）
  * - self：跟随歌曲自身来源平台
  */
-export type LyricSourcePreference = Platform | "am" | "auto" | "self";
+export type LyricSourcePreference = Platform | "auto" | "self";
 
 /** 布局模式 */
 export type LayoutMode = "default" | "sidebar-full" | "floating";

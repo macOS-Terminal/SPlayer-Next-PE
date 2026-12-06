@@ -8,15 +8,13 @@ import LyricFormatOrderConfig from "@/components/settings/custom/LyricFormatOrde
 import ExcludeLyricsConfig from "@/components/settings/custom/ExcludeLyricsConfig.vue";
 import IconLucideMic2 from "~icons/lucide/mic-2";
 
-/** 来源偏好选项：auto + 全部平台（来自平台总表）+ Apple Music + self */
+/** 来源偏好选项：auto + 全部平台（来自平台总表）+ self */
 const lyricSourcePreferenceOptions = [
   { value: "auto", labelKey: "settings.lyricSourcePreference.auto" },
   ...ALL_PLATFORMS.map((platform) => ({
     value: platform,
     labelKey: `settings.lyricSourcePreference.${platform}`,
   })),
-  // Apple Music 只提供歌词（AMLL TTML DB），不是可播放音源
-  { value: "am", labelKey: "settings.lyricSourcePreference.am" },
   { value: "self", labelKey: "settings.lyricSourcePreference.self" },
 ];
 

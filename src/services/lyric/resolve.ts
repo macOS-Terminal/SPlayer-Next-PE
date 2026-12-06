@@ -21,7 +21,7 @@ const TTML_PLATFORMS = ["netease", "qqmusic"] as const;
 
 /**
  * 单个来源返回的在线歌词
- * platform 缺省表示该歌词不属于任何可播放平台（Apple Music 歌词、AMLL TTML DB）
+ * platform 缺省表示该歌词不属于任何可播放平台（AMLL TTML DB）
  */
 export interface OnlineResult {
   source: { source: "online"; format: LyricFormat; platform?: Platform; timeShiftMs?: number };
@@ -60,17 +60,6 @@ const resolvePlatformLyric = async (
   return result ? toOnlineResult(result) : null;
 };
 
-/**
- * 请求 Apple Music 歌词
- * Apple Music 在本项目里只是歌词来源，没有可播放音源，因此结果不带平台标识
- * @param track - 歌曲信息
- * @returns Apple Music 歌词，未命中时返回 null
- */
-export const resolveAppleMusicLyric = async (track: Track): Promise<OnlineResult | null> => {
-  const text = await requestTTMLSearch(track);
-  if (!text.ok || !text.data?.trim()) return null;
-  return { source: { source: "online", format: "ttml" }, input: { content: text.data } };
-};
 
 /**
  * 请求并解析流媒体服务端歌词
@@ -304,12 +293,7 @@ export const resolveOnlineByPreference = async (
   if (preference === "self") {
     return isPlatform(track.source) ? resolvePlatformLyric(track.source, track) : null;
   }
-  if (preference === "am") {
-    const apple = await resolveAppleMusicLyric(track);
-    if (!isCurrent()) return null;
-    if (apple) return apple;
-  }
-  if (preference !== "auto" && preference !== "am") {
+  if (preference !== "auto") {
     const preferred = await resolvePlatformLyric(preference, track);
     if (!isCurrent()) return null;
     if (preferred) return preferred;
@@ -483,8 +467,8 @@ export const requestManualLyric = async (
   track: Track,
   match: LyricManualMatch,
 ): Promise<ResolvedLyric | null> => {
-  // Apple Music 与旧版 ttML 来源都存 AMLL 条目 id，共用同一取词接口
-  if (match.platform === "ttml" || match.platform === "am") {
+  // AMLL TTML DB 条目按条目 id 取词
+  if (match.platform === "ttml") {
     const ttml = await window.api.lyrics.fetchTTMLById(match.id);
     if (!ttml.ok || !ttml.data) return null;
     return { source: { source: "online", format: "ttml" }, input: { content: ttml.data } };

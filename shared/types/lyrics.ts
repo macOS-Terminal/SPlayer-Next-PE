@@ -50,13 +50,8 @@ export interface LyricMatchResult extends LyricInput {
 export type LyricMatchResponse =
   { ok: true; data: LyricMatchResult | null } | { ok: false; error: string };
 
-/**
- * 手动匹配的歌词来源
- * - Platform：网易云 / QQ 音乐 / 酷狗
- * - am：Apple Music，歌词来自 AMLL TTML DB，无对应可播放音源
- * - ttml：旧版 AMLL TTML DB 来源标识，保留用于兼容已保存的手动匹配
- */
-export type LyricMatchSource = Platform | "am" | "ttml";
+/** 手动匹配的歌词来源，ttml 指 AMLL TTML DB */
+export type LyricMatchSource = Platform | "ttml";
 
 /** 用户手动选择的歌词 */
 export interface LyricManualMatch {
