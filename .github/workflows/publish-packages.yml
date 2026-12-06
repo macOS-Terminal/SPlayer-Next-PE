@@ -66,7 +66,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq '.id')"
+          # 草稿 Release 无法用 tags 端点查询，改用列表端点按 tag 匹配
+          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"v${VERSION}\") | .id" | head -1)"
+          if [ -z "$RELEASE_ID" ]; then
+            echo "未找到 tag 为 v${VERSION} 的 Release" >&2
+            exit 1
+          fi
           echo "Release id: ${RELEASE_ID}"
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --paginate \
             --jq '.[] | select(.name | test("\\.(exe|dmg|zip|AppImage|deb|rpm|tar\\.gz|pkg\\.tar\\.zst)$")) | "\(.id) \(.name)"' \
