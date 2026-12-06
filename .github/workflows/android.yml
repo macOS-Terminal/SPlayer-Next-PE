@@ -51,11 +51,15 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # v3 默认安装已下线的 tools 包，指定 cmdline-tools 避免安装失败
+          packages: cmdline-tools;latest
 
       - name: Accept SDK licenses
+        shell: bash
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
