@@ -57,6 +57,7 @@ jobs:
           echo "发布版本: $VERSION"
 
       # 从 Release assets 直接下载，手动触发与自动触发都能取到成品
+      # 正式版 Release 为草稿，gh release download 不会列出草稿资源，改用 API 取列表
       - name: Download release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,19 +66,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          gh release download "v${VERSION}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --dir artifacts \
-            --pattern "*.exe" \
-            --pattern "*.dmg" \
-            --pattern "*.zip" \
-            --pattern "*.AppImage" \
-            --pattern "*.deb" \
-            --pattern "*.rpm" \
-            --pattern "*.tar.gz" \
-            --pattern "*.pkg.tar.zst" \
-            --clobber || true
-          ls -1 artifacts || true
+          RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v${VERSION}" --jq '.id')"
+          echo "Release id: ${RELEASE_ID}"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" --paginate \
+            --jq '.[] | select(.name | test("\\.(exe|dmg|zip|AppImage|deb|rpm|tar\\.gz|pkg\\.tar\\.zst)$")) | "\(.id) \(.name)"' \
+            > assets.txt
+          while read -r asset_id asset_name; do
+            [ -n "$asset_id" ] || continue
+            echo "下载 ${asset_name}"
+            gh api "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" \
+              --header "Accept: application/octet-stream" > "artifacts/${asset_name}"
+          done < assets.txt
+          ls -1 artifacts
 
       # Android APK 由独立的构建工作流产出，从其运行产物中取
       - name: Download Android APK
@@ -86,7 +86,7 @@ jobs:
           name: SPlayer-Next-android
           path: artifacts
           merge-multiple: true
-          run-id: ${{ github.event.workflow_run.id || '' }}
+          run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
 
