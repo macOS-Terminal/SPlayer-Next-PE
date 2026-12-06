@@ -3,7 +3,7 @@ name: Publish to GitHub Packages
 
 on:
   workflow_run:
-    workflows: ["Release"]
+    workflows: ["Release", "Build Android APK"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -39,11 +39,14 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
+      # workflow_run 触发时产物属于触发方运行，需按 run-id 下载
       - name: Download release artifacts
         uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id || '' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -78,10 +81,13 @@ jobs:
             esac
             name="$(basename "$file")"
             echo "上传 $name"
-            gh api --method PUT \
-              -H "Content-Type: application/octet-stream" \
-              --input "$file" \
-              "uploads.github.com/${GITHUB_REPOSITORY_OWNER}/packages/generic/${PACKAGE_NAME}/${VERSION}/${name}"
+            curl --fail --silent --show-error --location \
+              --request PUT \
+              --header "Authorization: Bearer ${GH_TOKEN}" \
+              --header "Content-Type: application/octet-stream" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              --data-binary "@${file}" \
+              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/packages/generic/${PACKAGE_NAME}/${VERSION}/${name}"
             count=$((count + 1))
           done < <(find artifacts -type f)
           if [ "$count" -eq 0 ]; then
