@@ -4,6 +4,7 @@ defineOptions({ name: "Cloud" });
 import type { PlaybackContext } from "@shared/types/player";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useUserStore } from "@/stores/user";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import SongList from "@/components/list/SongList.vue";
 import { formatFileSize } from "@/utils/format";
 import * as player from "@/core/player";
@@ -14,6 +15,7 @@ import IconLucideHardDrive from "~icons/lucide/hard-drive";
 import IconLucideCloudUpload from "~icons/lucide/cloud-upload";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const user = useUserStore();
 
 const playbackContext = computed<PlaybackContext>(() => ({
@@ -104,25 +106,31 @@ watch(
           <SButton
             type="primary"
             variant="secondary"
-            round
+            :round="!isPortrait"
+            :circle="isPortrait"
             :disabled="user.cloudTracks.length === 0"
+            :aria-label="t('common.playAll')"
+            :title="t('common.playAll')"
             @click="handlePlayAll"
           >
             <template #icon>
               <IconLucidePlay />
             </template>
-            {{ t("common.playAll") }}
+            <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
           </SButton>
           <SButton
             variant="secondary"
-            round
+            :round="!isPortrait"
+            :circle="isPortrait"
             :disabled="!user.isLoggedIn"
+            :aria-label="t('cloud.upload.button')"
+            :title="t('cloud.upload.button')"
             @click="uploadDialogOpen = true"
           >
             <template #icon>
               <IconLucideCloudUpload />
             </template>
-            {{ t("cloud.upload.button") }}
+            <template v-if="!isPortrait">{{ t("cloud.upload.button") }}</template>
           </SButton>
           <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
             <template #trigger>

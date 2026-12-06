@@ -43,10 +43,18 @@ const portraitTabs = computed(() => [
 ]);
 
 const isPortraitTabActive = (path: string): boolean => {
-  if (path === "/") return route.path === "/";
+  if (path === "/") {
+    return (
+      route.path === "/" ||
+      route.path.startsWith("/daily") ||
+      route.path.startsWith("/history") ||
+      route.path.startsWith("/stats")
+    );
+  }
   if (path === "/playlists") {
     return (
       route.path === "/playlists" ||
+      route.path.startsWith("/favorites") ||
       route.path.startsWith("/collection/local/playlist/") ||
       route.path.startsWith("/collection/netease/playlist/")
     );
@@ -56,15 +64,11 @@ const isPortraitTabActive = (path: string): boolean => {
     return (
       route.path === "/library" ||
       route.path.startsWith("/library/") ||
-      route.path.startsWith("/daily") ||
       route.path.startsWith("/artists/") ||
       route.path.startsWith("/albums/") ||
       route.path.startsWith("/download") ||
       route.path.startsWith("/folders") ||
-      route.path.startsWith("/favorites") ||
       route.path.startsWith("/cloud") ||
-      route.path.startsWith("/history") ||
-      route.path.startsWith("/stats") ||
       route.path.startsWith("/streaming") ||
       route.path.startsWith("/collection/local/album/") ||
       route.path.startsWith("/collection/local/artist/")

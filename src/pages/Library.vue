@@ -175,8 +175,8 @@ onUnmounted(() => {
             <SButton
               type="primary"
               variant="secondary"
-              :round="!isPortraitAppleHub"
-              :circle="isPortraitAppleHub"
+              :round="!isPortrait"
+              :circle="isPortrait"
               :disabled="tracks.length === 0"
               :aria-label="t('common.playAll')"
               :title="t('common.playAll')"
@@ -185,7 +185,7 @@ onUnmounted(() => {
               <template #icon>
                 <IconLucidePlay />
               </template>
-              <template v-if="!isPortraitAppleHub">{{ t("common.playAll") }}</template>
+              <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
             </SButton>
             <SButton
               variant="secondary"

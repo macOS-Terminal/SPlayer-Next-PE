@@ -3,6 +3,7 @@ import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useKaraokeVocal } from "@/composables/useKaraokeVocal";
+import { isWordPinyinRuby } from "@/utils/lyric/chineseRuby";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
 import {
   applyExactGlass,
@@ -15,21 +16,26 @@ import { useFullPlayer } from "../../context";
 
 /**
  * 歌词工具栏（参照 Apple Music iOS/iPadOS 26/27）
- * 横屏（右上竖排）：上为 K歌音量胶囊（向下展开，翻译按钮自动下移），下为音译/翻译液滴菜单
- * 竖屏（歌词底部左右分散）：左为音译/翻译液滴菜单，右为 K歌音量胶囊（向上展开）
+ * split 布局：左下为音译/翻译液滴菜单（向上展开），右下为 K歌音量胶囊（向上展开）
+ * rail 布局：右上竖排（上为 K歌，下为音译/翻译液滴菜单）
  */
 
 const props = withDefaults(
   defineProps<{
-    /** 横屏右上竖排，或竖屏歌词底部左右布局 */
+    /** 按钮尺寸模式：横屏或竖屏 */
     mode?: "landscape" | "portrait";
+    /** 排列方式：rail 为右上竖排，split 为底部左右分散（默认竖屏 split、横屏 rail） */
+    layout?: "rail" | "split";
     /** 是否处于隐藏状态（隐藏时自动收起弹层并屏蔽触发） */
     hidden?: boolean;
   }>(),
-  { mode: "landscape", hidden: false },
+  { mode: "landscape", layout: undefined, hidden: false },
 );
 
 const isPortrait = computed(() => props.mode === "portrait");
+const isSplitLayout = computed(
+  () => (props.layout ?? (isPortrait.value ? "split" : "rail")) === "split",
+);
 
 const { t } = useI18n();
 const media = useMediaStore();
@@ -39,11 +45,12 @@ const { onBarEnter, onBarLeave } = useFullPlayer();
 
 const hasTrack = computed(() => Boolean(media.track ?? status.currentTrack));
 
-/** 检测当前歌词实际具备哪些辅助显示内容（命中三项后立即停止扫描） */
+/** 检测当前歌词实际具备哪些辅助显示内容（分离原生 Ruby 与中文拼音，互不影响） */
 const lyricCapabilities = computed(() => {
   let hasTranslation = false;
   let hasRomanization = false;
   let hasRuby = false;
+  let hasPinyin = false;
   for (const line of media.parsedLyric) {
     if (!hasTranslation && line.translatedLyric?.trim()) {
       hasTranslation = true;
@@ -51,28 +58,33 @@ const lyricCapabilities = computed(() => {
     if (!hasRomanization && line.romanLyric?.trim()) {
       hasRomanization = true;
     }
-    if (!hasRomanization || !hasRuby) {
+    if (!hasRomanization || !hasRuby || !hasPinyin) {
       for (const word of line.words ?? []) {
         if (!hasRomanization && word.romanWord?.trim()) {
           hasRomanization = true;
         }
-        if (!hasRuby && word.ruby?.some((span) => Boolean(span.word?.trim()))) {
-          hasRuby = true;
+        if (word.ruby?.some((span) => Boolean(span.word?.trim()))) {
+          if (isWordPinyinRuby(word)) {
+            hasPinyin = true;
+          } else {
+            hasRuby = true;
+          }
         }
-        if (hasRomanization && hasRuby) break;
+        if (hasRomanization && hasRuby && hasPinyin) break;
       }
     }
-    if (hasTranslation && hasRomanization && hasRuby) break;
+    if (hasTranslation && hasRomanization && hasRuby && hasPinyin) break;
   }
-  return { hasTranslation, hasRomanization, hasRuby };
+  return { hasTranslation, hasRomanization, hasRuby, hasPinyin };
 });
 
-/** 当前歌词是否存在音译、翻译或 Ruby 之一 */
+/** 当前歌词是否存在音译、翻译、Ruby 或拼音之一 */
 const hasSubLyric = computed(
   () =>
     lyricCapabilities.value.hasRomanization ||
     lyricCapabilities.value.hasTranslation ||
-    lyricCapabilities.value.hasRuby,
+    lyricCapabilities.value.hasRuby ||
+    lyricCapabilities.value.hasPinyin,
 );
 
 const { enabled: karaokeEnabled, sliderValue, setSliderValue, toggle, disable } = useKaraokeVocal();
@@ -188,7 +200,7 @@ const romanizationEnabled = computed(() =>
 
 /** 仅列出当前歌曲歌词实际存在的显示开关，操作直接写入全局 lyric 设置 */
 const switches = computed(() => {
-  const { hasRomanization, hasTranslation, hasRuby } = lyricCapabilities.value;
+  const { hasRomanization, hasTranslation, hasRuby, hasPinyin } = lyricCapabilities.value;
   return [
     ...(hasRomanization
       ? [
@@ -222,6 +234,19 @@ const switches = computed(() => {
           },
         ]
       : []),
+    ...(hasPinyin
+      ? [
+          {
+            key: "showPinyin",
+            label: settings.lyric.chineseRuby ? t("player.hidePinyin") : t("player.showPinyin"),
+            iconSvg: RAW_AM_ICONS.ruby,
+            checked: Boolean(settings.lyric.chineseRuby),
+            toggle: () => {
+              settings.lyric.chineseRuby = !settings.lyric.chineseRuby;
+            },
+          },
+        ]
+      : []),
     ...(hasRuby
       ? [
           {
@@ -241,31 +266,53 @@ const switches = computed(() => {
 const subLyricActive = computed(() => switches.value.some((sw) => sw.checked));
 
 const LYRIC_TOOL_GLASS_OPTS = {
-  bezel: 22,
-  thick: 150,
+  bezel: 8,
+  thick: 160,
   ior: 1.62,
-  blur: 6,
-  tier: "fixed",
-  sat: 5.2,
-  specOp: 0.96,
-  refr: 1.85,
-  rimBoost: 1.8,
-  rimMode: "fixed",
-  rimAngle: 90,
-  rimBrightness: 2.1,
+  blur: 16,
+  sat: 4.8,
+  specOp: 1.22,
+  refr: 2.3,
+  rimBoost: 1.4,
+  rimStyle: "vertical",
   fixed: true,
 } as const;
 
 let translateMaskSeq = 0;
 
+/** 提取内置 SVG 的内部绘图元素（去除外层 svg 标签） */
+const extractInnerSvg = (rawSvg: string): string =>
+  rawSvg
+    .trim()
+    .replace(/^<svg[^>]*>/i, "")
+    .replace(/<\/svg>\s*$/i, "");
+
+/** 为内联 SVG 注入满容器尺寸属性，避免无固定宽高的 SVG 在 flex 容器内坍缩为 0（保留描边图标原始笔画） */
+const normalizeInlineSvg = (rawSvg: string): string =>
+  rawSvg
+    .trim()
+    .replace(
+      /<svg\b([^>]*)>/i,
+      '<svg$1 width="100%" height="100%" style="width:100%;height:100%;display:block">',
+    );
+
 /**
- * 构造激活态纯白圆盘与内部透明镂空翻译图标
+ * 构造裁剪居中的未激活态翻译按钮 SVG（去除杂点与留白后按真实中心点缩放居中，与 K 歌图标视觉等大）
+ * @returns 居中裁剪后的纯白翻译图标 HTML
+ */
+const buildTranslateTriggerSvg = (): string => {
+  const inner = extractInnerSvg(RAW_AM_ICONS.translate);
+  return `<span class="am-translate-trigger-icon"><svg viewBox="4.8 6.4 14.4 11.2" fill="currentColor" width="100%" height="100%" style="width:100%;height:100%;display:block" aria-hidden="true">${inner}</svg></span>`;
+};
+
+/**
+ * 构造激活态纯白圆盘与内部透明镂空翻译图标（整圆填充配合父级 rounded-full，杜绝圆边重影发虚）
  * @param maskId - SVG 遮罩唯一标识
- * @returns 带遮罩镂空的 SVG 字符串
+ * @returns 带遮罩镂空的纯白 SVG 字符串
  */
 const buildTranslateCutoutSvg = (maskId: string): string => {
-  const inner = RAW_AM_ICONS.translate.replace(/^<svg[^>]*>|<\/svg>$/gi, "");
-  return `<svg viewBox="0 0 40 40" class="size-full block" aria-hidden="true"><defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40"><rect width="40" height="40" fill="#ffffff"/><g transform="translate(5.5 5.5) scale(1.208333)" fill="#000000" color="#000000">${inner}</g></mask></defs><circle cx="20" cy="20" r="20" fill="rgba(255,255,255,0.96)" mask="url(#${maskId})"/></svg>`;
+  const inner = extractInnerSvg(RAW_AM_ICONS.translate);
+  return `<svg viewBox="0 0 40 40" width="100%" height="100%" style="width:100%;height:100%;display:block" aria-hidden="true"><defs><mask id="${maskId}" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40"><rect width="40" height="40" fill="#ffffff"/><g transform="translate(-3.5 -3.52) scale(1.96)" fill="#000000" color="#000000">${inner}</g></mask></defs><rect width="40" height="40" fill="#ffffff" mask="url(#${maskId})"/></svg>`;
 };
 
 /** 同步 K歌按钮/胶囊精确像素尺寸的零模糊 Liquid Glass 光学折射 */
@@ -299,16 +346,16 @@ watch(
 );
 
 watch(
-  [karaokeEnabled, isPortrait],
+  [karaokeEnabled, isPortrait, isSplitLayout],
   () => {
     schedulePillGlassSync(270);
   },
   { flush: "post" },
 );
 
-/** 包装内联 SVG 尺寸以在 GlassMenu 圆形按钮与下拉条目中统一视觉比例（缩至约 90%） */
-const wrapSvgIcon = (rawSvg: string, sizeClass: string): string =>
-  `<span class="inline-flex items-center justify-center ${sizeClass} [&>svg]:size-full">${rawSvg}</span>`;
+/** 包装内联 SVG 以显式尺寸渲染在 GlassMenu 圆形按钮与下拉条目中 */
+const wrapSvgIcon = (rawSvg: string, wrapperClass: string): string =>
+  `<span class="${wrapperClass}">${normalizeInlineSvg(rawSvg)}</span>`;
 
 /** 销毁当前音译/翻译液滴菜单实例及其中央 Portal */
 const teardownTranslateMenu = (): void => {
@@ -329,21 +376,19 @@ const syncTranslateMenu = (): void => {
 
   const list = switches.value;
   const active = subLyricActive.value;
-  const triggerIconSize = isPortrait.value ? "size-[clamp(27px,7vw,31px)]" : "size-[28px]";
-  const triggerLabel = subLyricActive.value
+  const triggerLabel = active
     ? buildTranslateCutoutSvg(`am-translate-cutout-${++translateMaskSeq}`)
-    : wrapSvgIcon(RAW_AM_ICONS.translate, triggerIconSize);
+    : buildTranslateTriggerSvg();
 
   mountedTranslateMenu = mountGlassPortalWidget(host, () =>
     LiquidGlassUI.GlassMenu({
       label: triggerLabel,
-      align: isPortrait.value ? "left" : "right",
-      preferUp: isPortrait.value,
+      preferUp: isSplitLayout.value,
       width: 172,
       items: list.map((sw) => ({
         value: sw.key,
         label: `<span class="am-lyric-menu-text">${sw.label}</span>`,
-        icon: wrapSvgIcon(sw.iconSvg, "size-[20px] text-white"),
+        icon: wrapSvgIcon(sw.iconSvg, "am-translate-item-icon"),
       })),
       onSelect: (_idx, item) => {
         const matched = switches.value.find((sw) => sw.key === item.value);
@@ -372,6 +417,8 @@ const syncTranslateMenu = (): void => {
     // 根据点亮态决定采用零模糊高对比光学折射或柔白实体按钮
     if (active) {
       clearExactGlass(triggerEl);
+      triggerEl.style.backdropFilter = "none";
+      triggerEl.style.setProperty("-webkit-backdrop-filter", "none");
     } else {
       requestAnimationFrame(() =>
         applyExactGlass(triggerEl, "amTranslateBtn", LYRIC_TOOL_GLASS_OPTS),
@@ -389,6 +436,7 @@ watch(
     hasSubLyric,
     () => switches.value.map((s) => `${s.key}:${s.label}:${s.checked}`).join("|"),
     isPortrait,
+    isSplitLayout,
   ],
   () => {
     syncTranslateMenu();
@@ -411,9 +459,9 @@ onBeforeUnmount(() => {
   teardownTranslateMenu();
 });
 
-/** K歌内图标尺寸：缩至原版约 90%，保留清爽留白 */
+/** K歌内图标尺寸：与翻译图标视觉大小严格一致 */
 const KARAOKE_ICON_SIZE_CLASS = computed(() =>
-  isPortrait.value ? "size-[clamp(25px,6.4vw,29px)]" : "size-[26px]",
+  isPortrait.value ? "size-[clamp(27px,7vw,31px)]" : "size-[28px]",
 );
 
 /** K歌音量胶囊白色填充高度 */
@@ -425,31 +473,31 @@ const pillFillHeight = computed(() => `calc(10px + (100% - 10px) * ${sliderValue
     v-show="railVisible"
     class="app-no-drag"
     :class="
-      isPortrait
+      isSplitLayout
         ? 'pointer-events-none flex w-full items-end justify-between'
-        : 'flex flex-col items-center gap-2.5'
+        : 'flex flex-col items-center gap-4'
     "
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
-    <!-- K歌：横屏右上固定向下展开更紧致的音量胶囊；竖屏右下角向上展开 -->
+    <!-- K歌：split 模式位于右侧向上展开；rail 模式位于右上向下展开 -->
     <div
       ref="pillRef"
       tabindex="0"
       class="relative overflow-hidden rounded-full touch-none select-none cursor-pointer outline-none transition-[width,height,background-color,border-color,box-shadow] duration-250 ease-out"
       :class="[
-        isPortrait
+        isSplitLayout
           ? props.hidden
             ? 'order-2 pointer-events-none ml-auto'
             : 'order-2 pointer-events-auto ml-auto'
           : '',
         karaokeEnabled
           ? isPortrait
-            ? 'h-[clamp(96px,13vh,112px)] w-[clamp(42px,11vw,46px)] border border-solid border-white/38 bg-white/10 shadow-[inset_0_1.2px_1.4px_rgba(255,255,255,0.52),0_8px_22px_rgba(0,0,0,0.28)]'
-            : 'h-[92px] w-10 border border-solid border-white/38 bg-white/10 shadow-[inset_0_1.2px_1.4px_rgba(255,255,255,0.52),0_8px_22px_rgba(0,0,0,0.28)]'
+            ? 'h-[clamp(96px,13vh,112px)] w-[clamp(42px,11vw,46px)] border-0 bg-white/10 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.96),inset_0_1.5px_1.2px_rgba(255,255,255,0.36),inset_0_-1px_0.5px_rgba(255,255,255,0.86),inset_0_-1.5px_1.2px_rgba(255,255,255,0.26),inset_0_6px_10px_-6px_rgba(255,255,255,0.3),inset_0_-6px_10px_-6px_rgba(255,255,255,0.24),0_6px_18px_rgba(0,0,0,0.24)]'
+            : 'h-[92px] w-10 border-0 bg-white/10 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.96),inset_0_1.5px_1.2px_rgba(255,255,255,0.36),inset_0_-1px_0.5px_rgba(255,255,255,0.86),inset_0_-1.5px_1.2px_rgba(255,255,255,0.26),inset_0_6px_10px_-6px_rgba(255,255,255,0.3),inset_0_-6px_10px_-6px_rgba(255,255,255,0.24),0_6px_18px_rgba(0,0,0,0.24)]'
           : isPortrait
-            ? 'h-[clamp(42px,11vw,46px)] w-[clamp(42px,11vw,46px)] bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.28),rgba(255,255,255,0.08)_68%)] border border-solid border-white/58 shadow-[inset_0_1.8px_0.8px_rgba(255,255,255,0.92),inset_0_-1.8px_0.8px_rgba(255,255,255,0.82),0_8px_24px_rgba(0,0,0,0.3)]'
-            : 'h-10 w-10 bg-[radial-gradient(circle_at_30%_25%,rgba(255,255,255,0.28),rgba(255,255,255,0.08)_68%)] border border-solid border-white/58 shadow-[inset_0_1.8px_0.8px_rgba(255,255,255,0.92),inset_0_-1.8px_0.8px_rgba(255,255,255,0.82),0_8px_24px_rgba(0,0,0,0.3)]',
+            ? 'h-[clamp(42px,11vw,46px)] w-[clamp(42px,11vw,46px)] bg-white/10 border-0 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.96),inset_0_1.5px_1.2px_rgba(255,255,255,0.36),inset_0_-1px_0.5px_rgba(255,255,255,0.86),inset_0_-1.5px_1.2px_rgba(255,255,255,0.26),inset_0_6px_10px_-6px_rgba(255,255,255,0.3),inset_0_-6px_10px_-6px_rgba(255,255,255,0.24),0_6px_18px_rgba(0,0,0,0.24)]'
+            : 'h-10 w-10 bg-white/10 border-0 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.96),inset_0_1.5px_1.2px_rgba(255,255,255,0.36),inset_0_-1px_0.5px_rgba(255,255,255,0.86),inset_0_-1.5px_1.2px_rgba(255,255,255,0.26),inset_0_6px_10px_-6px_rgba(255,255,255,0.3),inset_0_-6px_10px_-6px_rgba(255,255,255,0.24),0_6px_18px_rgba(0,0,0,0.24)]',
       ]"
       :role="karaokeEnabled ? 'slider' : 'button'"
       :aria-orientation="karaokeEnabled ? 'vertical' : undefined"
@@ -489,7 +537,7 @@ const pillFillHeight = computed(() => `calc(10px + (100% - 10px) * ${sliderValue
       ref="translateHostRef"
       class="am-translate-menu-host inline-flex items-center justify-center"
       :class="[
-        isPortrait
+        isSplitLayout
           ? props.hidden
             ? 'order-1 pointer-events-none'
             : 'order-1 pointer-events-auto'
@@ -506,17 +554,17 @@ const pillFillHeight = computed(() => `calc(10px + (100% - 10px) * ${sliderValue
   width: 40px;
   height: 40px;
   border-radius: 9999px;
-  background: radial-gradient(
-    circle at 30% 25%,
-    rgba(255, 255, 255, 0.28),
-    rgba(255, 255, 255, 0.08) 68%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.1);
+  border: 0;
   color: #ffffff;
   box-shadow:
-    inset 0 1.8px 0.8px rgba(255, 255, 255, 0.92),
-    inset 0 -1.8px 0.8px rgba(255, 255, 255, 0.82),
-    0 8px 24px rgba(0, 0, 0, 0.3);
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    inset 0 1.5px 1.2px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.86),
+    inset 0 -1.5px 1.2px rgba(255, 255, 255, 0.26),
+    inset 0 6px 10px -6px rgba(255, 255, 255, 0.3),
+    inset 0 -6px 10px -6px rgba(255, 255, 255, 0.24),
+    0 6px 18px rgba(0, 0, 0, 0.24);
 }
 
 .am-translate-menu-host.is-portrait :deep(.lg-yzrt-mini-circle) {
@@ -524,13 +572,30 @@ const pillFillHeight = computed(() => `calc(10px + (100% - 10px) * ${sliderValue
   height: clamp(42px, 11vw, 46px);
 }
 
+.am-translate-menu-host :deep(.am-translate-trigger-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  color: #ffffff;
+}
+
+.am-translate-menu-host.is-portrait :deep(.am-translate-trigger-icon) {
+  width: clamp(30px, 7.8vw, 33px);
+  height: clamp(23px, 6vw, 26px);
+}
+
 .am-translate-menu-host.is-active :deep(.lg-yzrt-mini-circle) {
-  background: transparent;
-  border-color: transparent;
-  padding: 0;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 0 !important;
+  padding: 0 !important;
   overflow: hidden;
   color: transparent;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  opacity: 1;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22) !important;
 }
 </style>
 
@@ -538,5 +603,15 @@ const pillFillHeight = computed(() => `calc(10px + (100% - 10px) * ${sliderValue
 .lg-menu-portal .am-lyric-menu-text {
   color: #ffffff;
   font-weight: 500;
+}
+
+.lg-menu-portal .am-translate-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: #ffffff;
+  flex-shrink: 0;
 }
 </style>

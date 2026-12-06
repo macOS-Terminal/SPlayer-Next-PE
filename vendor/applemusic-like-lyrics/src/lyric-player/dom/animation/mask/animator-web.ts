@@ -78,10 +78,18 @@ export class WebMaskAnimator implements LineMaskAnimator {
 			this.updateWordMaskStyles(wordEl, word, fadeWidth);
 
 			const frames = this.generateWordKeyframes(word, i, fadeWidth);
+			const activeWindow = this.extractActiveWindow(frames);
+			if (!activeWindow) {
+				if (frames.length > 0) {
+					wordEl.style.maskPosition = String(frames[0].maskPosition ?? "0px 0");
+				}
+				continue;
+			}
 
 			try {
-				const ani = wordEl.animate(frames, {
-					duration: Math.max(this.totalFadeDuration, 1),
+				const ani = wordEl.animate(activeWindow.frames, {
+					delay: activeWindow.delay,
+					duration: Math.max(activeWindow.duration, 1),
 					id: `fade-word-${word.word}-${i}`,
 					fill: "both",
 				});
@@ -96,6 +104,62 @@ export class WebMaskAnimator implements LineMaskAnimator {
 				);
 			}
 		}
+	}
+
+	/**
+	 * 从整行归一化关键帧中裁剪出单词真正发生遮罩位移的活动窗口，
+	 * 避免整行所有单词在同一时刻持续运行空转 WAAPI 动画导致主线程高频重绘掉帧
+	 * @param frames - 整行时间线上的关键帧序列
+	 * @returns 包含裁剪关键帧、局部延迟与有效时长的窗口描述；若静止则返回 null
+	 */
+	private extractActiveWindow(
+		frames: Keyframe[],
+	): { frames: Keyframe[]; delay: number; duration: number } | null {
+		if (frames.length < 2) return null;
+		const firstPos = frames[0].maskPosition;
+		const lastPos = frames[frames.length - 1].maskPosition;
+		const firstChange = frames.findIndex((f) => f.maskPosition !== firstPos);
+		if (firstChange === -1) return null;
+
+		const startIdx = Math.max(0, firstChange - 1);
+		let lastChange = frames.length - 1;
+		while (lastChange >= 0 && frames[lastChange].maskPosition === lastPos) {
+			lastChange--;
+		}
+		const endIdx = Math.min(frames.length - 1, Math.max(startIdx + 1, lastChange + 1));
+
+		const startOffset = Number(frames[startIdx].offset ?? 0);
+		const endOffset = Number(frames[endIdx].offset ?? 1);
+		const span = endOffset - startOffset;
+		const delay = startOffset * this.totalFadeDuration;
+
+		if (span <= 1e-6) {
+			return {
+				delay,
+				duration: 1,
+				frames: [
+					{ offset: 0, maskPosition: firstPos },
+					{ offset: 1, maskPosition: lastPos },
+				],
+			};
+		}
+
+		const slice = frames.slice(startIdx, endIdx + 1);
+		const trimmedFrames: Keyframe[] = slice.map((frame, index) => ({
+			...frame,
+			offset:
+				index === 0
+					? 0
+					: index === slice.length - 1
+						? 1
+						: Math.min(1, Math.max(0, (Number(frame.offset ?? 0) - startOffset) / span)),
+		}));
+
+		return {
+			delay,
+			duration: span * this.totalFadeDuration,
+			frames: trimmedFrames,
+		};
 	}
 
 	/**
@@ -369,6 +433,7 @@ export class WebMaskAnimator implements LineMaskAnimator {
 			const wordEl = word.mainElement;
 			if (wordEl) {
 				wordEl.style.removeProperty("mask");
+				wordEl.style.removeProperty("mask-position");
 			}
 		}
 	}

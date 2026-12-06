@@ -384,7 +384,7 @@ export class BackgroundGpu {
       gl.uniform1i(u.classic, Number(classic));
       gl.uniform1f(u.lyricsMix, frame.lyricsMix);
       gl.uniform1f(u.darkMix, Number(!frame.light));
-      gl.uniform1f(u.scrimAlpha, frame.light ? 1 / 3 : 0.4);
+      gl.uniform1f(u.scrimAlpha, frame.light ? 1 / 3 : 0.62);
       gl.uniform1f(u.ditherStrength, 1);
       this.bindTexture(program, "lyricSource", lyricSurface.texture, 0);
       this.bindTexture(

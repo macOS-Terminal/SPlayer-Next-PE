@@ -8,6 +8,7 @@ import {
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
 import { getCurrentTime } from "@/services/playback";
+import { isWordPinyinRuby } from "@/utils/lyric/chineseRuby";
 import "@applemusic-like-lyrics/core/style.css";
 
 const props = withDefaults(
@@ -28,6 +29,8 @@ const props = withDefaults(
     showTranslation?: boolean;
     /** 是否显示词内注音 */
     showRuby?: boolean;
+    /** 是否显示中文拼音 */
+    showPinyin?: boolean;
     /** 是否显示逐行音译 */
     showRomanization?: boolean;
     /** 是否显示逐词音译 */
@@ -45,6 +48,7 @@ const props = withDefaults(
     enableBlur: false,
     showTranslation: true,
     showRuby: true,
+    showPinyin: false,
     showRomanization: true,
     showWordRomanization: true,
     bgAlwaysBelow: false,
@@ -84,34 +88,52 @@ const isPreviousHidden = ref(false);
 const nextFrame = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
-// 处理多语言显隐及音译偏好的本地高效清洗（无需裁剪时直接复用原行对象减少 GC）
+// 处理多语言显隐及音译偏好的本地高效清洗（无需裁剪时零拷贝直接返回原数组引用，减少 GC）
 const processedLyrics = computed(() => {
-  if (!props.lyricLines) return [];
+  const lines = props.lyricLines;
+  if (!lines || lines.length === 0) return [];
   if (
     props.showTranslation &&
     props.showRomanization &&
     props.showWordRomanization &&
-    props.showRuby
+    props.showRuby &&
+    props.showPinyin
   ) {
-    return props.lyricLines.map((line) => {
-      const hasWordRoman = line.words.some((w) => Boolean(w.romanWord?.trim()));
-      if (!hasWordRoman || !line.romanLyric) return line;
-      return { ...line, romanLyric: "" };
-    });
+    let dirty = false;
+    const out = new Array<(typeof lines)[number]>(lines.length);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.romanLyric && line.words.some((w) => Boolean(w.romanWord?.trim()))) {
+        out[i] = { ...line, romanLyric: "" };
+        dirty = true;
+      } else {
+        out[i] = line;
+      }
+    }
+    return dirty ? out : lines;
   }
-  return props.lyricLines.map((line) => {
+  let dirty = false;
+  const out = new Array<(typeof lines)[number]>(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const hasWordRoman = line.words.some((w) => Boolean(w.romanWord?.trim()));
     const showWordRomanForLine = props.showWordRomanization && hasWordRoman;
     const showLineRomanForLine = props.showRomanization && !showWordRomanForLine;
     const needModifyWords =
       (!props.showWordRomanization && line.words.some((w) => w.romanWord !== undefined)) ||
-      (!props.showRuby && line.words.some((w) => w.ruby !== undefined));
+      line.words.some(
+        (w) => w.ruby !== undefined && !(isWordPinyinRuby(w) ? props.showPinyin : props.showRuby),
+      );
     const needModifyLine =
       (!props.showTranslation && Boolean(line.translatedLyric)) ||
       (!showLineRomanForLine && Boolean(line.romanLyric));
 
-    if (!needModifyWords && !needModifyLine) return line;
+    if (!needModifyWords && !needModifyLine) {
+      out[i] = line;
+      continue;
+    }
 
+    dirty = true;
     const newLine = {
       ...line,
       translatedLyric: props.showTranslation ? line.translatedLyric : "",
@@ -123,14 +145,18 @@ const processedLyrics = computed(() => {
         if (!props.showWordRomanization) {
           delete newWord.romanWord;
         }
-        if (!props.showRuby) {
+        if (
+          word.ruby !== undefined &&
+          !(isWordPinyinRuby(word) ? props.showPinyin : props.showRuby)
+        ) {
           delete newWord.ruby;
         }
         return newWord;
       });
     }
-    return newLine;
-  });
+    out[i] = newLine;
+  }
+  return dirty ? out : lines;
 });
 
 // 行点击事件回调
@@ -204,7 +230,11 @@ const clearIdlePauseTimer = () => {
   }
 };
 
-const { resume: resumeRaf, pause: pauseRaf } = useRafFn(
+const {
+  resume: resumeRaf,
+  pause: pauseRaf,
+  isActive: isRafActive,
+} = useRafFn(
   ({ delta }) => {
     const player = playerRef.value;
     if (!player) return;
@@ -291,6 +321,8 @@ onMounted(async () => {
       const rect = entries[0]?.contentRect;
       if (!rect || rect.width <= 0 || rect.height <= 0 || playerRef.value !== player) return;
       if (initialized.value) {
+        const currentTime = getCurrentTime() + status.lyricOffsetMs;
+        player.setCurrentTime(currentTime, true);
         player.calcLayout("resize");
         player.update(0);
         contentVisible.value = true;
@@ -317,6 +349,7 @@ onMounted(async () => {
   processLyricLanguage(player);
   initialized.value = true;
   contentVisible.value = true;
+  wakeRaf();
   emit("ready");
 });
 
@@ -424,7 +457,7 @@ const setCurrentTime = (time: number, isSeek?: boolean) => {
   const player = playerRef.value;
   if (!player) return;
   const timelineChanged = player.setCurrentTime(time, isSeek);
-  if (timelineChanged || isSeek || !player.isIdle()) {
+  if (timelineChanged || isSeek || (!isRafActive.value && !player.isIdle())) {
     wakeRaf();
   }
 };
@@ -499,21 +532,55 @@ defineExpose({
   height: 100%;
 }
 
-/* Apple Music 1:1 混合样式：已唱与未唱高对比度呈现，不透明度柔亮贴合 Apple Music */
-.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineBright"]) {
-  --bright-mask-alpha: 1;
-  --dark-mask-alpha: 0.64;
-  mix-blend-mode: normal;
-  color: #ffffff;
-  opacity: 1;
+/* Apple Music 混合模式：当前行已唱与正唱文字严格纯白 #ffffff，未唱与非当前行采用半透明白色与封面柔和融合，且禁用低层副本在激活行显示以避免重影 */
+.amll-lyrics-container.is-apple-music-blend :deep(.amll-lyric-player) {
+  mix-blend-mode: normal !important;
+  --amll-lp-color: #ffffff;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricLineWrapper"][data-amll-active]) {
+  opacity: 1 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricLine"]) {
+  --bright-mask-alpha: 0.34;
+  --dark-mask-alpha: 0.34;
+  color: #ffffff !important;
+  mix-blend-mode: normal !important;
   text-shadow: none !important;
 }
 
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricLine"][class*="gradientMask"]),
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricLine"][class*="active"]) {
+  --bright-mask-alpha: 1 !important;
+  --dark-mask-alpha: 0.42;
+  opacity: 1 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineBright"]),
 .amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineDim"]) {
-  opacity: 0.38;
-  mix-blend-mode: plus-lighter;
-  color: #ffffff;
+  mix-blend-mode: normal !important;
+  color: #ffffff !important;
   text-shadow: none !important;
+  transition: opacity 0.28s ease-out;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineBright"]) {
+  position: relative !important;
+  z-index: 2 !important;
+  --bright-mask-alpha: 1;
+  --dark-mask-alpha: 0.42;
+  opacity: 0 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineDim"]) {
+  z-index: 1 !important;
+  opacity: 0.36 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="gradientMask"] > [class*="lyricMainLineBright"]) {
+  opacity: 1 !important;
 }
 
 .amll-lyrics-container.is-apple-music-blend
@@ -522,16 +589,17 @@ defineExpose({
 }
 
 .amll-lyrics-container.is-apple-music-blend :deep([class*="lyricSubLine"]) {
-  opacity: 0.56;
-  color: rgba(255, 255, 255, 0.94);
-  mix-blend-mode: plus-lighter;
+  opacity: 0.36 !important;
+  color: #ffffff !important;
+  mix-blend-mode: normal !important;
   text-shadow: none !important;
 }
 
-.amll-lyrics-container.is-apple-music-blend :deep([class*="gradientMask"] [class*="lyricSubLine"]) {
-  opacity: 0.96;
-  color: #ffffff;
-  mix-blend-mode: normal;
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="gradientMask"] > [class*="lyricSubLine"]) {
+  opacity: 1 !important;
+  color: #ffffff !important;
+  mix-blend-mode: normal !important;
 }
 
 /* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置 */

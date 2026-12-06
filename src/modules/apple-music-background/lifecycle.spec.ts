@@ -241,5 +241,27 @@ describe("背景会话生命周期", () => {
     } as unknown as CanvasRenderingContext2D;
     harmonizeArtworkCanvas(darkCtx, 1, 1);
     expect(darkData[0]!).toBeGreaterThan(20);
+
+    // 极亮近白封面应收敛过曝亮度，同时暗红封面保留色相比例不发灰
+    const brightData = new Uint8ClampedArray([245, 245, 245, 255]);
+    const brightCtx = {
+      getImageData: vi.fn(
+        () => ({ data: brightData, width: 1, height: 1 }) as unknown as ImageData,
+      ),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    harmonizeArtworkCanvas(brightCtx, 1, 1);
+    expect(brightData[0]!).toBeLessThan(235);
+    expect(brightData[0]!).toBeGreaterThan(205);
+
+    const darkRedData = new Uint8ClampedArray([32, 10, 10, 255]);
+    const darkRedCtx = {
+      getImageData: vi.fn(
+        () => ({ data: darkRedData, width: 1, height: 1 }) as unknown as ImageData,
+      ),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    harmonizeArtworkCanvas(darkRedCtx, 1, 1);
+    expect(darkRedData[0]! / Math.max(1, darkRedData[1]!)).toBeGreaterThan(2.5);
   });
 });

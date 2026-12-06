@@ -4,6 +4,7 @@ defineOptions({ name: "Download" });
 import type { DownloadTask, DownloadStatus } from "@shared/types/download";
 import type { TabItem } from "@/components/ui/STabs.vue";
 import { useDownloadStore } from "@/stores/download";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { dialog } from "@/composables/useDialog";
 import DownloadList from "@/components/list/DownloadList.vue";
 import IconLucidePlay from "~icons/lucide/play";
@@ -12,6 +13,7 @@ import IconLucideMusic from "~icons/lucide/music";
 import IconLucideDownload from "~icons/lucide/download";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const downloadStore = useDownloadStore();
 
 type DownloadTab = "active" | "error" | "done";
@@ -82,16 +84,27 @@ onMounted(() => void downloadStore.init());
             v-if="tab === 'done'"
             type="primary"
             variant="secondary"
-            round
+            :round="!isPortrait"
+            :circle="isPortrait"
             :disabled="currentTasks.length === 0"
+            :aria-label="t('common.playAll')"
+            :title="t('common.playAll')"
             @click="listRef?.playAll()"
           >
             <template #icon><IconLucidePlay /></template>
-            {{ t("common.playAll") }}
+            <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
           </SButton>
-          <SButton variant="secondary" round :disabled="!hasFinished" @click="requestClearFinished">
+          <SButton
+            variant="secondary"
+            :round="!isPortrait"
+            :circle="isPortrait"
+            :disabled="!hasFinished"
+            :aria-label="t('download.clearFinished')"
+            :title="t('download.clearFinished')"
+            @click="requestClearFinished"
+          >
             <template #icon><IconLucideTrash2 /></template>
-            {{ t("download.clearFinished") }}
+            <template v-if="!isPortrait">{{ t("download.clearFinished") }}</template>
           </SButton>
         </div>
       </div>

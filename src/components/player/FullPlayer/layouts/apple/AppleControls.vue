@@ -29,8 +29,10 @@ const props = withDefaults(
     headerOnly?: boolean;
     /** 仅渲染进度与播放控制（用于竖屏歌词底栏） */
     controlsOnly?: boolean;
+    /** 在 controlsOnly 模式下仍显示无损/全景声音质徽标 */
+    showQuality?: boolean;
   }>(),
-  { portrait: false, headerOnly: false, controlsOnly: false },
+  { portrait: false, headerOnly: false, controlsOnly: false, showQuality: false },
 );
 
 const { t } = useI18n();
@@ -282,7 +284,9 @@ const {
           {{ timeDisplay[0] }}
         </span>
         <span
-          v-if="(showQualityBadge && !props.controlsOnly) || status.transitioning"
+          v-if="
+            (showQualityBadge && (!props.controlsOnly || props.showQuality)) || status.transitioning
+          "
           class="inline-grid place-items-center leading-none text-cover/85 transition-colors duration-200 font-medium tracking-[0.01em]"
           :class="[
             props.portrait ? 'text-[clamp(12px,3vw,15px)]' : 'text-[max(1.35vh,12px)]',

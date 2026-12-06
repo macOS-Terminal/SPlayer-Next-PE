@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { PluginInfo } from "@shared/types/plugin";
 import { usePluginsStore } from "@/stores/plugins";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { toast } from "@/composables/useToast";
 import { isExternalUrl, openExternal } from "@/utils/url";
 
 defineOptions({ inheritAttrs: false });
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const pluginsStore = usePluginsStore();
 const { list, loaded } = storeToRefs(pluginsStore);
 
@@ -214,7 +216,12 @@ const refreshMarket = async (): Promise<void> => {
         <div class="text-xs text-on-surface-variant/60">{{ t("settings.plugins.emptyHint") }}</div>
       </div>
 
-      <div class="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+      <div
+        class="grid gap-2.5"
+        :class="
+          isPortrait ? 'grid-cols-1' : '[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]'
+        "
+      >
         <PluginCard
           v-for="info in list"
           :key="info.manifest.id"

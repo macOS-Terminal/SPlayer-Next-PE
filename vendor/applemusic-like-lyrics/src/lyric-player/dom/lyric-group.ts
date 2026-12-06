@@ -12,6 +12,7 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 
 	private lastBgHeight = 0;
 	private lastBgIsHidden?: boolean;
+	private lastWrapperActive?: boolean;
 	private lastYNum = -9999;
 	private lastOpacityNum = -1;
 	private lastBlurNum = -1;
@@ -103,12 +104,14 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 	}
 
 	/**
-	 * 额外检查已挂载但滑出渲染区等待卸载的组，确保 DOM 及时摘除后才进入休眠
-	 * @returns 是否仍有待处理动画或挂载清理
+	 * 额外检查已挂载但滑出渲染区等待卸载、或已进入渲染区但尚未挂载的组，
+	 * 避免弹簧提前收敛或视口恢复后跳帧导致歌词行永远卡在未挂载状态
+	 * @returns 是否仍有待处理动画或挂载变更
 	 */
 	override hasPendingMotion(): boolean {
 		return (
-			super.hasPendingMotion() || (this.isMounted && !this.isInRenderRange())
+			super.hasPendingMotion() ||
+			this.isMounted !== this.isInRenderRange()
 		);
 	}
 
@@ -198,7 +201,13 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			style.transform = `translate3d(0, ${currentY}px, 0)`;
 		}
 
-		const nextWillChange = this.isActive || posMoved ? "transform" : "auto";
+		if (this.lastWrapperActive !== this.isActive) {
+			this.lastWrapperActive = this.isActive;
+			this.element.toggleAttribute("data-amll-active", this.isActive);
+		}
+
+		const nextWillChange =
+			this.isActive || !this.posY.arrived() ? "transform" : "auto";
 		if (this.lastWillChange !== nextWillChange) {
 			this.lastWillChange = nextWillChange;
 			style.willChange = nextWillChange;

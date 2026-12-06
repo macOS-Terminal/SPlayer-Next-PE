@@ -13,8 +13,60 @@
 import type { LyricLine, LyricSpan } from "lyric-kit";
 import { pinyin } from "pinyin-pro";
 
+/** 携带拼音注音来源标记的歌词词扩展类型 */
+export type PinyinTaggedWord = LyricLine["words"][number] & { isPinyinRuby?: boolean };
+
 /** CJK 统一表意文字（基本区 + 扩展 A），只对这部分生成拼音 */
 const HAN_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
+
+/**
+ * 判断单个词的 ruby 是否为宿主生成的中文拼音（区分于 TTML 原生 ruby）
+ * @param word - 歌词词对象
+ * @returns 是否为中文拼音注音
+ */
+export const isWordPinyinRuby = (word: LyricLine["words"][number]): boolean =>
+  Boolean((word as PinyinTaggedWord).isPinyinRuby);
+
+/**
+ * 按原生注音开关与中文拼音开关独立过滤每行词内 ruby，两开关均开启或无 ruby 时零拷贝返回原数组
+ * @param lines - 歌词行数组
+ * @param showNativeRuby - 是否显示 TTML 原生 Ruby 注音
+ * @param showPinyin - 是否显示中文拼音
+ * @returns 过滤后的歌词行数组
+ */
+export const filterLinesRubyVisibility = (
+  lines: LyricLine[],
+  showNativeRuby: boolean,
+  showPinyin: boolean,
+): LyricLine[] => {
+  if (!lines?.length || (showNativeRuby && showPinyin)) return lines;
+  let dirty = false;
+  const out = new Array<LyricLine>(lines.length);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const hasHiddenRuby = line.words?.some(
+      (word) =>
+        Boolean(word.ruby?.length) && !(isWordPinyinRuby(word) ? showPinyin : showNativeRuby),
+    );
+    if (!hasHiddenRuby) {
+      out[i] = line;
+      continue;
+    }
+    dirty = true;
+    out[i] = {
+      ...line,
+      words: line.words.map((word) => {
+        if (!word.ruby?.length) return word;
+        const keep = isWordPinyinRuby(word) ? showPinyin : showNativeRuby;
+        if (keep) return word;
+        const nextWord = { ...word };
+        delete nextWord.ruby;
+        return nextWord;
+      }),
+    };
+  }
+  return dirty ? out : lines;
+};
 
 /**
  * 判断歌词是否值得生成拼音
@@ -84,6 +136,7 @@ export const applyChineseRuby = (lines: LyricLine[], enabled = false): boolean =
       const ruby = buildRuby(word);
       if (!ruby) continue;
       word.ruby = ruby;
+      (word as PinyinTaggedWord).isPinyinRuby = true;
       applied = true;
     }
   }

@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import type { MarketPlugin } from "@shared/types/plugin";
 import { usePluginsStore } from "@/stores/plugins";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { toast } from "@/composables/useToast";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const pluginsStore = usePluginsStore();
 const { marketPlugins, list } = storeToRefs(pluginsStore);
 
@@ -88,7 +90,13 @@ const handleInstall = async (plugin: MarketPlugin): Promise<void> => {
       <span class="text-sm text-on-surface-variant">{{ t("settings.plugins.marketEmpty") }}</span>
     </div>
     <!-- 列表 -->
-    <div v-else class="grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+    <div
+      v-else
+      class="grid gap-2.5"
+      :class="
+        isPortrait ? 'grid-cols-1' : '[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]'
+      "
+    >
       <PluginCardBase
         v-for="plugin in marketPlugins"
         :key="plugin.id"

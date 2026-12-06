@@ -152,7 +152,10 @@ const parseContentRangeTotal = (value: string | null): number => {
 };
 
 /** 解析请求的 Range 头，返回闭区间；无 Range 时返回 null */
-const parseRange = (value: string | undefined, total: number): { start: number; end: number } | null => {
+const parseRange = (
+  value: string | undefined,
+  total: number,
+): { start: number; end: number } | null => {
   if (!value) return null;
   const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
   if (!match) return null;
@@ -184,11 +187,7 @@ const probeTotal = async (session: QmcSession): Promise<number> => {
 };
 
 /** 向上游请求指定区间并返回响应流 */
-const openUpstream = async (
-  session: QmcSession,
-  start: number,
-  end: number,
-): Promise<Response> => {
+const openUpstream = async (session: QmcSession, start: number, end: number): Promise<Response> => {
   let lastError = "";
   for (let attempt = 0; attempt <= UPSTREAM_RETRIES; attempt++) {
     try {
@@ -253,11 +252,13 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise
     return;
   }
   if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "access-control-allow-origin": "*",
-      "access-control-allow-headers": "range",
-      "access-control-expose-headers": "content-range,content-length,accept-ranges",
-    }).end();
+    res
+      .writeHead(204, {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "range",
+        "access-control-expose-headers": "content-range,content-length,accept-ranges",
+      })
+      .end();
     return;
   }
   try {

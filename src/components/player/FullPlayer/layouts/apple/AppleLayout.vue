@@ -280,7 +280,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
             : 'max-h-[38vh] opacity-100 pt-2 pb-1'
         "
       >
-        <AppleControls portrait controls-only />
+        <AppleControls portrait controls-only show-quality />
       </div>
     </div>
 
@@ -375,7 +375,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 右侧工具、歌词与队列 -->
       <div class="pointer-events-none absolute top-14 inset-x-0 bottom-16 z-10">
-        <!-- 右上竖排工具：K歌 / 音译翻译 -->
+        <!-- 右上竖排工具（参照 Apple Music iPadOS 横屏布局）：上为 K 歌，下为音译/翻译 -->
         <div class="pointer-events-auto absolute top-0 right-3.5 z-20">
           <AppleLyricTools />
         </div>

@@ -12,6 +12,10 @@ export interface DropdownMenuItem {
   label: string;
   /** 图标组件 */
   icon?: Component;
+  /** 缩略图地址（用于歌手头像 / 数字专辑封面预览） */
+  image?: string;
+  /** 缩略图圆角形态 */
+  imageRounded?: "full" | "md";
   /** 是否禁用 */
   disabled?: boolean;
   /** 是否显示 */
@@ -95,6 +99,15 @@ const customTriggerRef = ref<HTMLElement | null>(null);
 const iconSourceRef = ref<HTMLElement | null>(null);
 let mountedMenu: MountedGlassMenu | null = null;
 
+const escapeAttr = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** 构造缩略图/头像 HTML，供 Liquid Glass Portal 菜单直接呈现 */
+const buildImageIconHtml = (url: string, rounded: "full" | "md" = "md"): string => {
+  const radius = rounded === "full" ? "9999px" : "4px";
+  return `<span class="inline-flex size-5 shrink-0 overflow-hidden" style="border-radius:${radius}"><img src="${escapeAttr(url)}" style="width:100%;height:100%;object-fit:cover;display:block" alt="" /></span>`;
+};
+
 /** 提取隐藏节点中预先渲染好的 Lucide/自定义图标 SVG */
 const getRenderedIconSvg = (lookupKey: string): string => {
   const host = iconSourceRef.value;
@@ -135,7 +148,9 @@ const mountGlassMenu = (): void => {
     const mapped: MenuItem = {
       value: item.key,
       label: item.label,
-      icon: getRenderedIconSvg(iconKey),
+      icon: item.image
+        ? buildImageIconHtml(item.image, item.imageRounded)
+        : getRenderedIconSvg(iconKey),
       disabled: Boolean(item.disabled),
       dividerBefore: Boolean(item.separator),
     };
@@ -157,7 +172,7 @@ const mountGlassMenu = (): void => {
   const width = Math.max(212, Math.min(268, maxLabel * 14 + 78));
 
   // 默认优先向左弹出，仅左侧空间不足时由 GlassMenu 自动翻转向右
-  const mappedAlign = props.align === "start" ? "left" : undefined;
+  const mappedAlign = props.align === "center" ? "center" : undefined;
   mountedMenu = mountGlassPortalWidget(host, () =>
     LiquidGlassUI.GlassMenu({
       label: "•••",
@@ -213,8 +228,13 @@ watch(
       visibleItems.value
         .map(
           (i) =>
-            `${i.key}:${i.label}:${Boolean(i.icon)}:${Boolean(i.disabled)}:[${(i.children ?? [])
-              .map((c) => `${c.key}:${c.label}:${Boolean(c.icon)}:${Boolean(c.disabled)}`)
+            `${i.key}:${i.label}:${Boolean(i.icon)}:${i.image ?? ""}:${Boolean(i.disabled)}:[${(
+              i.children ?? []
+            )
+              .map(
+                (c) =>
+                  `${c.key}:${c.label}:${Boolean(c.icon)}:${c.image ?? ""}:${Boolean(c.disabled)}`,
+              )
               .join(",")}]`,
         )
         .join("|") +
@@ -291,7 +311,18 @@ const menuItemClass = computed(() =>
               :class="menuItemClass"
               :style="{ '--lg-item-i': index }"
             >
-              <component :is="item.icon" v-if="item.icon" class="size-3.5 opacity-60 shrink-0" />
+              <img
+                v-if="item.image"
+                :src="item.image"
+                class="size-4 shrink-0 object-cover"
+                :class="item.imageRounded === 'full' ? 'rounded-full' : 'rounded'"
+                alt=""
+              />
+              <component
+                :is="item.icon"
+                v-else-if="item.icon"
+                class="size-3.5 opacity-60 shrink-0"
+              />
               <span class="flex-1">{{ item.label }}</span>
               <IconLucideChevronRight class="size-3 opacity-40 shrink-0" />
             </DropdownMenuSubTrigger>
@@ -316,9 +347,16 @@ const menuItemClass = computed(() =>
                     :style="{ '--lg-item-i': childIndex }"
                     @select="handleSelect(child)"
                   >
+                    <img
+                      v-if="child.image"
+                      :src="child.image"
+                      class="size-4 shrink-0 object-cover"
+                      :class="child.imageRounded === 'full' ? 'rounded-full' : 'rounded'"
+                      alt=""
+                    />
                     <component
                       :is="child.icon"
-                      v-if="child.icon"
+                      v-else-if="child.icon"
                       class="size-3.5 opacity-60 shrink-0"
                     />
                     <span>{{ child.label }}</span>
@@ -335,7 +373,14 @@ const menuItemClass = computed(() =>
             :style="{ '--lg-item-i': index }"
             @select="handleSelect(item)"
           >
-            <component :is="item.icon" v-if="item.icon" class="size-3.5 opacity-60 shrink-0" />
+            <img
+              v-if="item.image"
+              :src="item.image"
+              class="size-4 shrink-0 object-cover"
+              :class="item.imageRounded === 'full' ? 'rounded-full' : 'rounded'"
+              alt=""
+            />
+            <component :is="item.icon" v-else-if="item.icon" class="size-3.5 opacity-60 shrink-0" />
             <span>{{ item.label }}</span>
           </DropdownMenuItem>
         </template>

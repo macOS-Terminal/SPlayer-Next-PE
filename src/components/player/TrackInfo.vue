@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { useMediaStore } from "@/stores/media";
 import { useAlbumCoversStore } from "@/stores/albumCovers";
+import { useSettingsStore } from "@/stores/settings";
 import ExplicitTag from "@/components/list/ExplicitTag.vue";
 import { usePlayerResources } from "@/components/player/usePlayerResources";
+import { openGlassContextMenuAt } from "@/composables/useLiquidGlassWidget";
 import { getValidArtists } from "@shared/utils/track";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import { toast } from "@/composables/useToast";
@@ -19,6 +21,8 @@ withDefaults(
 const { t } = useI18n();
 const media = useMediaStore();
 const albumCovers = useAlbumCoversStore();
+const settings = useSettingsStore();
+const isLiquidGlass = computed(() => settings.appearance.uiStyle === "liquidGlass");
 
 /** 当前歌曲中可展示的歌手 */
 const artists = computed(() => getValidArtists(media.track?.artists));
@@ -29,21 +33,66 @@ const { artistTarget, isArtistLinkable, goToResource } = usePlayerResources(toRe
 const coverMenuOpen = ref(false);
 const coverOptions = computed(() => albumCovers.getCovers(media.track));
 const activeCoverId = computed(() => albumCovers.getActiveCoverId(media.track));
+let closeGlassCoverMenu: (() => void) | null = null;
 
 watch(
   () => media.track?.id,
   () => {
     coverMenuOpen.value = false;
+    closeGlassCoverMenu?.();
+    closeGlassCoverMenu = null;
   },
 );
 
-const handleCoverContextMenu = async (): Promise<void> => {
+onBeforeUnmount(() => {
+  closeGlassCoverMenu?.();
+  closeGlassCoverMenu = null;
+});
+
+/** 转义 HTML 文本与属性 */
+const escapeHtml = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** 格式化封面版本标题 */
+const getCoverOptionLabel = (option: (typeof coverOptions.value)[number]): string =>
+  option.kind === "motion" || option.id === "motion"
+    ? t("songList.context.motionCover")
+    : option.variantCode
+      ? t("songList.context.altCover", { code: option.variantCode })
+      : t("songList.context.mainCover");
+
+/** 右键专辑封面触发多版本切换菜单 */
+const handleCoverContextMenu = async (event: MouseEvent): Promise<void> => {
   const current = media.track;
   if (!current) return;
   const list = await albumCovers.ensureLoaded(current);
-  if (list.length > 1) {
-    coverMenuOpen.value = true;
+  if (list.length <= 1) return;
+
+  if (isLiquidGlass.value) {
+    const activeId = albumCovers.getActiveCoverId(current);
+    const titleText = escapeHtml(t("songList.context.switchAlbumCover"));
+    closeGlassCoverMenu = openGlassContextMenuAt(event.clientX, event.clientY, {
+      preferUp: true,
+      width: 232,
+      headerHtml: `<div style="font-size:12px;font-weight:600;opacity:0.78;">${titleText}</div>`,
+      items: list.map((opt) => {
+        const label = getCoverOptionLabel(opt);
+        const safeUrl = escapeHtml(opt.url);
+        return {
+          label: opt.id === activeId ? `${label}  ✓` : label,
+          value: opt.id,
+          icon: `<img src="${safeUrl}" style="width:20px;height:20px;border-radius:4px;object-fit:cover;display:block;" alt="" />`,
+        };
+      }),
+      onSelect: (chosen) => {
+        const target = list.find((opt) => opt.id === chosen.value);
+        if (target) selectAlbumCover(target);
+      },
+    });
+    return;
   }
+
+  coverMenuOpen.value = true;
 };
 
 const selectAlbumCover = (option: (typeof coverOptions.value)[number]): void => {

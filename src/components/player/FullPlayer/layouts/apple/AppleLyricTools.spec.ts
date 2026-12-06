@@ -30,6 +30,7 @@ const useTestSettingsStore = defineStore("settings", {
       showWordRomanization: true,
       showTranslation: true,
       showRuby: true,
+      chineseRuby: false,
     },
   }),
 });
@@ -293,6 +294,8 @@ afterEach(() => {
     wrapper.unmount();
   }
   document.body.querySelectorAll(".lg-menu-portal").forEach((el) => el.remove());
+  // 推进模拟时钟使 liquid-glass-ui 弹簧循环自然归零休眠，避免残留 rafId 跨用例污染假时钟
+  vi.advanceTimersByTime(1500);
   vi.useRealTimers();
 });
 
@@ -315,6 +318,12 @@ describe("AppleLyricTools GlassMenu Portal 与音译/翻译/Ruby 交互", () => 
       `[aria-label="${zhCN.player.lyricTranslationToggle}"]`,
     );
     expect(romanTrigger.attributes("aria-pressed")).toBe("true");
+    const enabledCircle = romanOnly.wrapper.find(
+      ".am-translate-menu-host .lg-yzrt-mini-circle svg",
+    );
+    expect(enabledCircle.exists()).toBe(true);
+    expect(enabledCircle.find("mask").exists()).toBe(true);
+    expect(enabledCircle.html()).not.toContain("</svg></mask>");
 
     const romanPortal = openTranslateMenu(romanOnly.wrapper);
     const romanParts = getPortalParts();
@@ -336,6 +345,9 @@ describe("AppleLyricTools GlassMenu Portal 与音译/翻译/Ruby 交互", () => 
         .get(`[aria-label="${zhCN.player.lyricTranslationToggle}"]`)
         .attributes("aria-pressed"),
     ).toBe("false");
+    expect(
+      romanOnly.wrapper.find(".am-translate-menu-host .am-translate-trigger-icon").exists(),
+    ).toBe(true);
 
     romanOnly.wrapper.unmount();
     expect(getPortalParts().portals).toHaveLength(0);
@@ -419,6 +431,47 @@ describe("AppleLyricTools GlassMenu Portal 与音译/翻译/Ruby 交互", () => 
       false,
     );
     expect(getPortalParts().portals).toHaveLength(0);
+  });
+
+  it("中文拼音与原生 Ruby 注音完全独立控制，菜单文案与开关互不干扰", async () => {
+    const { wrapper, settings } = renderTools([
+      makeLine({
+        words: [
+          {
+            startTime: 0,
+            endTime: 500,
+            word: "天",
+            ruby: [{ startTime: 0, endTime: 500, word: "tiān" }],
+            isPinyinRuby: true,
+          } as LyricLine["words"][number],
+        ],
+      }),
+    ]);
+
+    expect(
+      wrapper
+        .get(`[aria-label="${zhCN.player.lyricTranslationToggle}"]`)
+        .attributes("aria-pressed"),
+    ).toBe("false");
+
+    const portal = openTranslateMenu(wrapper);
+    expect(getPortalParts().items.map((el) => el.textContent?.trim())).toEqual([
+      zhCN.player.showPinyin,
+    ]);
+
+    settings.lyric.showRuby = false;
+    await nextTick();
+    await clickPortalMenuItem(portal, 0);
+    expect(settings.lyric.chineseRuby).toBe(true);
+    expect(settings.lyric.showRuby).toBe(false);
+    expect(getPortalParts().items.map((el) => el.textContent?.trim())).toEqual([
+      zhCN.player.hidePinyin,
+    ]);
+    expect(
+      wrapper
+        .get(`[aria-label="${zhCN.player.lyricTranslationToggle}"]`)
+        .attributes("aria-pressed"),
+    ).toBe("true");
   });
 
   it("竖屏点击打开菜单后，鼠标移出或移入 .lg-menu-portal 时 useImmersiveMode 不会立即关闭菜单", async () => {

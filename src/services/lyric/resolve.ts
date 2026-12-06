@@ -60,7 +60,6 @@ const resolvePlatformLyric = async (
   return result ? toOnlineResult(result) : null;
 };
 
-
 /**
  * 请求并解析流媒体服务端歌词
  * @param track - 歌曲信息

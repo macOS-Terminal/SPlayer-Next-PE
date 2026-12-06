@@ -1,5 +1,5 @@
 import type { MotionCoverResult, MotionCoverVariant } from "@shared/types/player";
-import { bothContains, normalize } from "../apis/common/lyric/utils";
+import { normalize } from "../apis/common/lyric/utils";
 
 export interface MotionCoverArtwork {
   dictionary?: {
@@ -36,15 +36,33 @@ export interface QMMvMp4Entry {
   comm_url?: string[];
 }
 
-/** 专辑资料缺失时不据此误杀；双方都有资料时要求归一化名称存在包含关系。 */
+const ALBUM_EDITION_SUFFIX_RE =
+  /(?:\s*[([（【](?:[^)\]）】]*(?:version|deluxe|explicit|clean|remaster(?:ed)?|anniversary|expanded|special|platinum|bonus|edition|live|acoustic|single|ep|soundtrack|reissue|standard|explicit\s+version|纪念|豪华|精选|特别|典藏|重置|重制|现场)[^)\]）】]*)[)\]）】]|\s*[-–:]\s*(?:single|ep|deluxe(?:\s+edition)?|remaster(?:ed)?|anniversary(?:\s+edition)?)\b.*$)/gi;
+
+/**
+ * 剥离专辑名末尾的发行版本修饰后缀（如 Taylor's Version / Deluxe / Single 等），保留核心专辑名称
+ * @param albumName - 原始专辑名
+ * @returns 剥离版本后缀后的专辑主名称
+ */
+export const stripAlbumEditionSuffix = (albumName: string): string => {
+  let prev = albumName.trim();
+  for (let i = 0; i < 4; i++) {
+    const next = prev.replace(ALBUM_EDITION_SUFFIX_RE, "").trim();
+    if (next === prev) break;
+    prev = next;
+  }
+  return prev || albumName.trim();
+};
+
+/** 专辑资料缺失时不据此误杀；双方都有资料时要求剥离版本后缀后的主专辑名完全一致，避免短单词子串串烧误匹配。 */
 export const isRelatedAlbum = (trackAlbum: string, candidateAlbum: string): boolean => {
   const normalizedTrackAlbum = normalize(trackAlbum);
   const normalizedCandidateAlbum = normalize(candidateAlbum);
-  return (
-    !normalizedTrackAlbum ||
-    !normalizedCandidateAlbum ||
-    bothContains(normalizedTrackAlbum, normalizedCandidateAlbum)
-  );
+  if (!normalizedTrackAlbum || !normalizedCandidateAlbum) return true;
+  if (normalizedTrackAlbum === normalizedCandidateAlbum) return true;
+  const baseTrack = normalize(stripAlbumEditionSuffix(trackAlbum));
+  const baseCandidate = normalize(stripAlbumEditionSuffix(candidateAlbum));
+  return Boolean(baseTrack && baseCandidate && baseTrack === baseCandidate);
 };
 
 /** 按期望画幅从 Apple Music videoArtwork 挑选视频，仅命中另一画幅时自动双向兜底 */

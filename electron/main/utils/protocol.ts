@@ -89,7 +89,16 @@ const pluginStreamHandler = async (request: Request): Promise<Response> => {
     // 把上游响应原样包装回去，保留 content-range 等头部
     const forward: Record<string, string> = {};
     upstream.headers.forEach((value, key) => {
-      if (["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"].includes(key)) {
+      if (
+        [
+          "content-type",
+          "content-length",
+          "content-range",
+          "accept-ranges",
+          "etag",
+          "last-modified",
+        ].includes(key)
+      ) {
         forward[key] = value;
       }
     });

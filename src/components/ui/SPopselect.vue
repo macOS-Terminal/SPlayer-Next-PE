@@ -85,7 +85,7 @@ const mountGlassPopselect = (): void => {
   const currentLabel = selectedOption.value?.label ?? "";
 
   // 默认优先向左弹出，仅左侧空间不足时由 GlassMenu 自动翻转向右
-  const mappedAlign = props.align === "start" ? "left" : undefined;
+  const mappedAlign = props.align === "center" ? "center" : undefined;
   mountedPicker = mountGlassPortalWidget(host, () =>
     LiquidGlassUI.GlassPicker({
       label: currentLabel,

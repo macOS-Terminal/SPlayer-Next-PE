@@ -1211,7 +1211,7 @@
         inner.style.minWidth = '';
         inner.style.width = `${fullW}px`;
         platter.style.width = `${fullW}px`;
-        const maxMenuH = Math.max(120, Math.min(460, Math.round(window.innerHeight * 0.65)));
+        const maxMenuH = Math.max(120, Math.min(640, window.innerHeight - 36));
         fullH = Math.min(Math.max(54, Math.ceil(inner.scrollHeight || 64)), maxMenuH);
         inner.style.height = `${fullH}px`;
         mainCard.style.height = `${fullH}px`;
@@ -2032,8 +2032,9 @@
     }
     function targetMetrics(idx) {
       const el = tabEls[idx];
-      if (!el) return { x: 0, w: 72 };
-      return { x: el.offsetLeft - 4, w: Math.max(54, el.offsetWidth) };
+      if (!el) return { x: 0, w: 48 };
+      const padLeft = parseFloat(getComputedStyle(pill).paddingLeft) || 4;
+      return { x: el.offsetLeft - padLeft, w: Math.max(36, el.offsetWidth) };
     }
     function commitTab(idx) {
       const next = clamp(idx, 0, tabs.length - 1);
@@ -2090,7 +2091,8 @@
       if (nextH !== hoverIdx) { hoverIdx = nextH; impactFired = false; }
       const pr = pill.getBoundingClientRect();
       const m = targetMetrics(hoverIdx);
-      lxS.set(clamp(e.clientX - pr.left - 4 - m.w * 0.5, 0, Math.max(0, pr.width - 8 - m.w)));
+      const padLeft = parseFloat(getComputedStyle(pill).paddingLeft) || 4;
+      lxS.set(clamp(e.clientX - pr.left - padLeft - m.w * 0.5, 0, Math.max(0, pr.width - padLeft * 2 - m.w)));
       lwS.set(m.w);
       wake();
     });

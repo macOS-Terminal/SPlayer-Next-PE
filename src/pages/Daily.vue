@@ -6,12 +6,14 @@ import type { SSelectOption } from "@/components/ui/SSelect.vue";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useDataStore } from "@/stores/data";
 import { useUserStore } from "@/stores/user";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 import IconLucideRefreshCw from "~icons/lucide/refresh-cw";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 
 const { t, locale } = useI18n();
+const { isPortrait } = usePortraitMode();
 const data = useDataStore();
 const user = useUserStore();
 
@@ -164,14 +166,17 @@ watch(
               <SButton
                 type="primary"
                 variant="secondary"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="!selectedDay || selectedDay.tracks.length === 0"
+                :aria-label="t('common.playAll')"
+                :title="t('common.playAll')"
                 @click="handlePlayAll"
               >
                 <template #icon>
                   <IconLucidePlay />
                 </template>
-                {{ t("common.playAll") }}
+                <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
               </SButton>
               <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
                 <template #trigger>

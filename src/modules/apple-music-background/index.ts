@@ -13,9 +13,43 @@ export interface BackgroundState {
   light: boolean;
 }
 
-const MIN_LUMA_BOUND = 255 * 0.14;
-const MAX_LUMA_BOUND = 255 * 0.82;
+const MIN_LUMA_BOUND = 255 * 0.11;
+const MAX_LUMA_BOUND = 255 * 0.84;
 const MAX_RGB_DIST = Math.hypot(255, 255, 255);
+
+/**
+ * 保留暗部色彩比例地柔限抬亮单个像素，避免近暗彩色封面向中性灰漂移
+ * @param r - 红色通道
+ * @param g - 绿色通道
+ * @param b - 蓝色通道
+ * @param targetLuma - 目标相对亮度
+ * @param currentLuma - 当前像素相对亮度
+ * @returns 抬亮后的 RGB 三元组
+ */
+const liftPixelPreservingHue = (
+  r: number,
+  g: number,
+  b: number,
+  targetLuma: number,
+  currentLuma: number,
+): [number, number, number] => {
+  if (currentLuma > 8) {
+    const scale = Math.min(2.2, targetLuma / currentLuma);
+    let nextR = r * scale;
+    let nextG = g * scale;
+    let nextB = b * scale;
+    const scaledLuma = 0.2126 * nextR + 0.7152 * nextG + 0.0722 * nextB;
+    if (scaledLuma < targetLuma) {
+      const add = targetLuma - scaledLuma;
+      nextR += add;
+      nextG += add;
+      nextB += add;
+    }
+    return [Math.min(255, nextR), Math.min(255, nextG), Math.min(255, nextB)];
+  }
+  const lift = targetLuma - currentLuma;
+  return [Math.min(255, r + lift), Math.min(255, g + lift), Math.min(255, b + lift)];
+};
 
 /**
  * 在写入 GPU 纹理前对封面像素做主色谐和与极值亮度柔限，
@@ -73,10 +107,7 @@ export const harmonizeArtworkCanvas = (
   let domB = bSum / weightSum;
   const domLuma = 0.2126 * domR + 0.7152 * domG + 0.0722 * domB;
   if (domLuma < MIN_LUMA_BOUND) {
-    const lift = MIN_LUMA_BOUND - domLuma;
-    domR = Math.min(255, domR + lift);
-    domG = Math.min(255, domG + lift);
-    domB = Math.min(255, domB + lift);
+    [domR, domG, domB] = liftPixelPreservingHue(domR, domG, domB, MIN_LUMA_BOUND, domLuma);
   } else if (domLuma > MAX_LUMA_BOUND) {
     const scale = MAX_LUMA_BOUND / Math.max(1, domLuma);
     domR *= scale;
@@ -91,19 +122,17 @@ export const harmonizeArtworkCanvas = (
     let b = data[idx + 2]!;
     const distNorm = Math.hypot(r - domR, g - domG, b - domB) / MAX_RGB_DIST;
     if (distNorm > 0.22) {
-      const pull = Math.min(0.68, (distNorm - 0.22) * 1.25);
+      const pull = Math.min(0.58, (distNorm - 0.22) * 1.25);
       r += (domR - r) * pull;
       g += (domG - g) * pull;
       b += (domB - b) * pull;
     }
     const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     if (luma < MIN_LUMA_BOUND) {
-      const lift = (MIN_LUMA_BOUND - luma) * 0.75;
-      r = Math.min(255, r + lift);
-      g = Math.min(255, g + lift);
-      b = Math.min(255, b + lift);
+      const targetLuma = luma + (MIN_LUMA_BOUND - luma) * 0.75;
+      [r, g, b] = liftPixelPreservingHue(r, g, b, targetLuma, luma);
     } else if (luma > MAX_LUMA_BOUND) {
-      const ratio = 1 - (1 - MAX_LUMA_BOUND / Math.max(1, luma)) * 0.75;
+      const ratio = 1 - (1 - MAX_LUMA_BOUND / Math.max(1, luma)) * 0.6;
       r *= ratio;
       g *= ratio;
       b *= ratio;

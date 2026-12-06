@@ -1,4 +1,5 @@
 import type { LyricWord } from "#interfaces";
+import { clampPositive } from "#utils/clamp.ts";
 
 /**
  * 上浮动画的配置选项
@@ -39,7 +40,7 @@ export function createFloatAnimation(
 ): Animation {
 	const { word, lineStartTime, isBG } = options;
 
-	const delay = word.startTime - lineStartTime;
+	const delay = clampPositive(word.startTime - lineStartTime);
 	const duration = Math.max(1000, word.endTime - word.startTime);
 
 	let up = 0.05;

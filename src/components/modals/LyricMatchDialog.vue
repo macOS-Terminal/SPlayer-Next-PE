@@ -69,9 +69,7 @@ const sourceTabs = computed<{ key: LyricMatchSource; label: string }[]>(() => [
     label: PLATFORM_SHORT_NAME[platform],
   })),
   ...(settings.system.lyric.enableOnlineTTMLLyric
-    ? [
-        { key: "ttml" as const, label: TTML_LABEL },
-      ]
+    ? [{ key: "ttml" as const, label: TTML_LABEL }]
     : []),
 ]);
 

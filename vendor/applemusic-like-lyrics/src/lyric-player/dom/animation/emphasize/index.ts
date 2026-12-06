@@ -4,7 +4,7 @@ import { clamp01, clampPositive } from "#utils/clamp.ts";
 import { createMatrix4, matrix4ToCSS, scaleMatrix4 } from "#utils/matrix.ts";
 
 //#region 工具函数和类型
-const ANIMATION_FRAME_QUANTITY = 32;
+const ANIMATION_FRAME_QUANTITY = 16;
 
 const norNum = (min: number, max: number) => (x: number) =>
 	clamp01((x - min) / (max - min));
@@ -75,13 +75,13 @@ interface EmphasizeParams {
 
 //#region 外部 API
 /**
- * 为单词元素的所有字符创建强调动画序列，
- * 该效果会使得逐个字符依次进行辉光缩放和上浮
+ * 为强调单词的所有字符创建统一的逐字符辉光、缩放与瞬态上浮回落动画
  *
- * 创建后的动画默认处于暂停状态，外部需要根据播放进度进行调度
+ * 将水平推移、缩放、发光与瞬态正弦上浮合并到单一 replace 合成动画中，确保结束时严格回到
+ * 零位移基线；稳态上浮偏移统一由父级词节点的 float-word 动画维持
  *
- * @param options 强调动画配置项
- * @returns 构建完毕的 Animation 对象列表
+ * @param options - 强调动画配置项
+ * @returns 构建完毕且处于暂停状态的 Animation 实例数组
  */
 export function createEmphasizeAnimation(
 	options: EmphasizeAnimationOptions,
@@ -93,8 +93,9 @@ export function createEmphasizeAnimation(
 	options.characterElements.forEach((el, i) => {
 		const wordDe = params.de + (params.du / 2.5 / params.anchorCharCount) * i;
 
-		result.push(createCharGlowAnimation(el, i, totalChars, wordDe, params));
-		result.push(createCharFloatAnimation(el, wordDe, options.isBG, params));
+		result.push(
+			createCharGlowAnimation(el, i, totalChars, wordDe, options.isBG, params),
+		);
 	});
 
 	return result;
@@ -146,55 +147,71 @@ function calculateEmphasizeParams(
 //#endregion
 
 //#region 帧生成器
+/**
+ * 生成兼顾辉光、缩放与瞬态正弦波浪的关键帧序列，并在首尾严格对齐零位移基线
+ * @param charIndex - 当前字符索引
+ * @param totalChars - 词组总字符数
+ * @param amount - 缩放偏移强度
+ * @param blur - 辉光不透明度上限
+ * @param isBG - 是否为背景人声行
+ * @returns WAAPI 关键帧数组
+ */
 function generateGlowKeyframes(
 	charIndex: number,
 	totalChars: number,
 	amount: number,
 	blur: number,
+	isBG: boolean,
 ): Keyframe[] {
-	return new Array(ANIMATION_FRAME_QUANTITY).fill(0).map((_, j) => {
+	const floatAmplitude = isBG ? 0.1 : 0.05;
+	const frames: Keyframe[] = [
+		{
+			offset: 0,
+			transform:
+				"matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1) translate(0em, 0em)",
+			textShadow: "0 0 0em rgba(255, 255, 255, 0)",
+		},
+	];
+	for (let j = 0; j < ANIMATION_FRAME_QUANTITY; j++) {
 		const x = (j + 1) / ANIMATION_FRAME_QUANTITY;
-		const transX = empEasing(x);
+		const isLastFrame = j === ANIMATION_FRAME_QUANTITY - 1;
+		const transX = isLastFrame ? 0 : empEasing(x);
 		const glowLevel = transX * blur;
 
 		const mat = scaleMatrix4(createMatrix4(), 1 + transX * 0.1 * amount);
 
-		// 结合字符在单词中的位置（偏左或偏右），产生轻微的相互推挤效果
+		// 结合字符在单词中的位置（偏左或偏右），产生轻微的相互推挤效果，并叠加半周期瞬态波动
 		const offsetX = -transX * 0.03 * amount * (totalChars / 2 - charIndex);
-		const offsetY = -transX * 0.025 * amount;
+		const extraFloatY = isLastFrame ? 0 : -Math.sin(x * Math.PI) * floatAmplitude;
+		const offsetY = -transX * 0.025 * amount + extraFloatY;
 
-		return {
+		frames.push({
 			offset: x,
 			transform: `${matrix4ToCSS(mat, 4)} translate(${offsetX}em, ${offsetY}em)`,
 			textShadow: `0 0 ${Math.min(0.3, blur * 0.3)}em rgba(255, 255, 255, ${glowLevel})`,
-		};
-	});
-}
-
-function generateFloatKeyframes(isBG: boolean): Keyframe[] {
-	return new Array(ANIMATION_FRAME_QUANTITY).fill(0).map((_, j) => {
-		const x = (j + 1) / ANIMATION_FRAME_QUANTITY;
-		let y = Math.sin(x * Math.PI);
-		let up = 0.05;
-		if (isBG) {
-			y *= 2;
-			up *= 2;
-		}
-
-		return {
-			offset: x,
-			transform: `translateY(${-(y * 0.05 + x * up)}em)`,
-		};
-	});
+		});
+	}
+	return frames;
 }
 //#endregion
 
 //#region 单字符动画实例化
+/**
+ * 为单个强调字符创建合成动画实例
+ * @param el - 字符节点
+ * @param charIndex - 字符在词组中的索引
+ * @param totalChars - 词组总字符数
+ * @param wordDelay - 延迟时间（毫秒）
+ * @param isBG - 是否为背景人声行
+ * @param params - 预计算的强调动画参数
+ * @returns 暂停状态的 Animation 实例
+ */
 function createCharGlowAnimation(
 	el: HTMLElement,
 	charIndex: number,
 	totalChars: number,
 	wordDelay: number,
+	isBG: boolean,
 	params: EmphasizeParams,
 ): Animation {
 	const frames = generateGlowKeyframes(
@@ -202,6 +219,7 @@ function createCharGlowAnimation(
 		totalChars,
 		params.amount,
 		params.blur,
+		isBG,
 	);
 
 	const glow = el.animate(frames, {
@@ -216,28 +234,5 @@ function createCharGlowAnimation(
 	glow.pause();
 
 	return glow;
-}
-
-function createCharFloatAnimation(
-	el: HTMLElement,
-	wordDelay: number,
-	isBG: boolean,
-	params: EmphasizeParams,
-): Animation {
-	const frames = generateFloatKeyframes(isBG);
-
-	const float = el.animate(frames, {
-		duration: params.animateDu * 1.4,
-		// 上浮动画
-		delay: Number.isFinite(wordDelay) ? wordDelay : 0,
-		id: "emphasize-word-float",
-		iterations: 1,
-		composite: "add",
-		fill: "both",
-	});
-	float.onfinish = () => float.pause();
-	float.pause();
-
-	return float;
 }
 //#endregion

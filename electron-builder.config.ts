@@ -29,12 +29,25 @@ if (updateChannel !== inferredUpdateChannel) {
   throw new Error(`版本 ${packageVersion} 与更新通道 ${updateChannel} 不匹配`);
 }
 
-/** Linux .desktop 元数据（保持 packageName/desktopName 不变以兼容无缝升级，应用显示名统一为 SPlayer Next Pro） */
+const LINUX_PACKAGE_NAME = "splayer-next-pe";
+const LINUX_ARTIFACT_NAME = `${LINUX_PACKAGE_NAME}-\${version}-\${arch}.\${ext}`;
+/** Linux 打包冲突声明（与原版及 AUR 同名包互斥安装） */
+const LINUX_CONFLICTS_FPM_ARGS = [
+  "--conflicts",
+  "splayer-next",
+  "--conflicts",
+  "splayer-next-bin",
+  "--conflicts",
+  "splayer-next-git",
+];
+
+/** Linux .desktop 元数据（保持 desktopName/StartupWMClass 不变以兼容桌面图标匹配，应用显示名统一为 SPlayer Next Pro） */
 const LINUX_DESKTOP_ENTRY = {
   Name: "SPlayer Next Pro",
   "Name[zh_CN]": "SPlayer Next Pro",
   GenericName: "Music Player",
   "GenericName[zh_CN]": "音乐播放器",
+  StartupWMClass: "top.imsyy.splayer_next",
   MimeType: "x-scheme-handler/orpheus;",
 };
 
@@ -93,11 +106,6 @@ const config: Configuration = {
       from: "resources/afp",
       to: "afp",
       filter: ["afp.mjs", "afp.wasm.mjs"],
-    },
-    {
-      from: "resources/apple-music",
-      to: "apple-music",
-      filter: ["hook.wasm"],
     },
     {
       from: "native/media-ctrl",
@@ -182,8 +190,9 @@ const config: Configuration = {
   },
   linux: {
     executableName: "SPlayer-Next",
+    executableArgs: ["--class=top.imsyy.splayer_next"],
     icon: "public/icons/favicon-512x512.png",
-    artifactName: "${name}-${version}-${arch}.${ext}",
+    artifactName: LINUX_ARTIFACT_NAME,
     maintainer: "macOS-Terminal",
     category: "Audio;Music;AudioVideo;",
     target: ["AppImage", "deb", "rpm", "tar.gz", "pacman"],
@@ -193,22 +202,25 @@ const config: Configuration = {
     },
   },
   appImage: {
-    artifactName: "${name}-${version}-${arch}.${ext}",
+    artifactName: LINUX_ARTIFACT_NAME,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
   deb: {
-    artifactName: "${name}-${version}-${arch}.${ext}",
-    packageName: "splayer-next",
+    artifactName: LINUX_ARTIFACT_NAME,
+    packageName: LINUX_PACKAGE_NAME,
+    fpm: LINUX_CONFLICTS_FPM_ARGS,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
   rpm: {
-    artifactName: "${name}-${version}-${arch}.${ext}",
-    packageName: "splayer-next",
+    artifactName: LINUX_ARTIFACT_NAME,
+    packageName: LINUX_PACKAGE_NAME,
+    fpm: LINUX_CONFLICTS_FPM_ARGS,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
   pacman: {
-    artifactName: "${name}-${version}-${arch}.${ext}",
-    packageName: "splayer-next",
+    artifactName: LINUX_ARTIFACT_NAME,
+    packageName: LINUX_PACKAGE_NAME,
+    fpm: LINUX_CONFLICTS_FPM_ARGS,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
     depends: [
       "gtk3",

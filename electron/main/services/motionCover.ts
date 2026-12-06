@@ -54,8 +54,23 @@ const STOREFRONTS = ["hk", "tw", "us"];
 /** 变体短边下限（px） */
 const TARGET_SIZE = 768;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
-/** 方案 2 备选封面与原封面允许的最大 CIELAB 色差（超出则视为不同视觉体系不采用） */
-export const MAX_FALLBACK_COVER_DELTA_E = 45;
+/** 方案 2 备选封面与原封面允许的最大全局 CIELAB 色差 */
+export const MAX_FALLBACK_COVER_DELTA_E = 20;
+/** 方案 2 备选封面 4x4 网格平均色差上限 */
+export const MAX_FALLBACK_GRID_MEAN_DELTA_E = 20;
+/** 方案 2 备选封面 4x4 网格 75% 分位色差上限 */
+export const MAX_FALLBACK_GRID_P75_DELTA_E = 26;
+/** 方案 2 备选封面 4x4 网格亮度分布皮尔逊相关系数下限（低于此值说明构图结构不同） */
+export const MIN_FALLBACK_GRID_NCC = 0.72;
+/** AM 动态封面缓存键版本号，逻辑严格化升级后自动隔离历史误匹配缓存 */
+const AM_CACHE_VERSION = "v3|";
+
+const toAmKey = (key: string): string => `${AM_CACHE_VERSION}${key}`;
+/** 方案 2 允许的曲目时长差上限（ms） */
+const MAX_FALLBACK_DURATION_DIFF_MS = 15_000;
+/** 方案 2 默认排除的精选集/原声带/合辑名称特征（除非原曲所属专辑本身也包含同类关键词） */
+const COMPILATION_ALBUM_RE =
+  /\b(greatest\s+hits|best\s+of|essentials|anthology|soundtrack|various\s+artists|collection|complete)\b|精选|合辑|合集|群星|原声带/i;
 /** iTunes Search 请求最小间隔，降低等待并兼顾限流重试 */
 const ITUNES_INTERVAL_MS = 400;
 /** AM 优先并发竞争上限，留足多门店检索与方案 2 主色校验耗时，超时后平滑回退到 QM / NCM */
@@ -112,6 +127,115 @@ export const extractDominantRgbFromBitmap = (bgra: Uint8Array): [number, number,
   ];
 };
 
+/** 4x4 网格（16 宫格）RGB 采样结果 */
+export type GridRgbArray = [number, number, number][];
+
+/**
+ * 从 16x16 BGRA 位图提取 4x4 空间网格均色，用于方案 2 封面空间结构与色彩一致校验
+ * @param bgra - Electron nativeImage.toBitmap() 输出的 BGRA 像素缓冲区
+ * @param size - 正方形位图边长（默认 16）
+ * @returns 长度 16 的按行主序 RGB 数组；任一单元格无有效像素时返回 null
+ */
+export const extractGridDominantRgbsFromBitmap = (
+  bgra: Uint8Array,
+  size = 16,
+): GridRgbArray | null => {
+  const grid = 4;
+  if (size < grid || bgra.length < size * size * 4) return null;
+  const cells = grid * grid;
+  const sumR = new Array<number>(cells).fill(0);
+  const sumG = new Array<number>(cells).fill(0);
+  const sumB = new Array<number>(cells).fill(0);
+  const weights = new Array<number>(cells).fill(0);
+
+  for (let y = 0; y < size; y++) {
+    const gy = Math.min(grid - 1, Math.floor((y * grid) / size));
+    for (let x = 0; x < size; x++) {
+      const gx = Math.min(grid - 1, Math.floor((x * grid) / size));
+      const i = (y * size + x) * 4;
+      const b = bgra[i]!;
+      const g = bgra[i + 1]!;
+      const r = bgra[i + 2]!;
+      const a = bgra[i + 3]!;
+      if (a < 16) continue;
+      const cellIdx = gy * grid + gx;
+      const maxCh = Math.max(r, g, b);
+      const minCh = Math.min(r, g, b);
+      const sat = maxCh === 0 ? 0 : (maxCh - minCh) / maxCh;
+      const w = (1 + sat * 1.5) * (a / 255);
+      sumR[cellIdx] += r * w;
+      sumG[cellIdx] += g * w;
+      sumB[cellIdx] += b * w;
+      weights[cellIdx] += w;
+    }
+  }
+
+  const out: GridRgbArray = [];
+  for (let idx = 0; idx < cells; idx++) {
+    if (weights[idx]! <= 0) return null;
+    out.push([
+      Math.round(sumR[idx]! / weights[idx]!),
+      Math.round(sumG[idx]! / weights[idx]!),
+      Math.round(sumB[idx]! / weights[idx]!),
+    ]);
+  }
+  return out;
+};
+
+/**
+ * 校验两张封面的全局主色、4x4 网格 ΔE 分布以及亮度空间相关系数是否满足方案 2 严格一致性阈值
+ * @param orig - 原封面摘要（全局主色 + 4x4 网格）
+ * @param cand - 候选封面摘要（全局主色 + 4x4 网格）
+ * @returns 是否通过构图与色彩一致性校验
+ */
+export const isScheme2CoverColorMatch = (
+  orig: { global: [number, number, number]; grid: GridRgbArray },
+  cand: { global: [number, number, number]; grid: GridRgbArray },
+): boolean => {
+  if (orig.grid.length !== 16 || cand.grid.length !== 16) return false;
+  if (colorDeltaE(orig.global, cand.global) > MAX_FALLBACK_COVER_DELTA_E) return false;
+
+  const cellDeltas: number[] = [];
+  const origLum: number[] = [];
+  const candLum: number[] = [];
+  let sumDelta = 0;
+
+  for (let i = 0; i < 16; i++) {
+    const lab1 = rgbToLab(orig.grid[i]!);
+    const lab2 = rgbToLab(cand.grid[i]!);
+    const delta = Math.hypot(lab1[0] - lab2[0], lab1[1] - lab2[1], lab1[2] - lab2[2]);
+    cellDeltas.push(delta);
+    sumDelta += delta;
+    origLum.push(lab1[0]);
+    candLum.push(lab2[0]);
+  }
+
+  const meanDelta = sumDelta / 16;
+  if (meanDelta > MAX_FALLBACK_GRID_MEAN_DELTA_E) return false;
+  cellDeltas.sort((a, b) => a - b);
+  if ((cellDeltas[11] ?? 999) > MAX_FALLBACK_GRID_P75_DELTA_E) return false;
+
+  const meanL1 = origLum.reduce((s, v) => s + v, 0) / 16;
+  const meanL2 = candLum.reduce((s, v) => s + v, 0) / 16;
+  let num = 0;
+  let var1 = 0;
+  let var2 = 0;
+  for (let i = 0; i < 16; i++) {
+    const d1 = origLum[i]! - meanL1;
+    const d2 = candLum[i]! - meanL2;
+    num += d1 * d2;
+    var1 += d1 * d1;
+    var2 += d2 * d2;
+  }
+  const std1 = Math.sqrt(var1 / 16);
+  const std2 = Math.sqrt(var2 / 16);
+  // 双图均近似纯色时依靠极严格网格 ΔE（<= 12）校验；若仅单侧有明显纹理构图则直接淘汰
+  if (std1 < 3 && std2 < 3) return meanDelta <= 12;
+  if (std1 < 2 || std2 < 2) return false;
+  const ncc = num / Math.sqrt(var1 * var2);
+  return ncc >= MIN_FALLBACK_GRID_NCC;
+};
+
 /**
  * 将 sRGB 颜色转换到 CIE L*a*b* 色彩空间（D65 标准光源）
  * @param rgb - RGB 颜色三元组（0..255）
@@ -147,16 +271,37 @@ export const colorDeltaE = (c1: [number, number, number], c2: [number, number, n
   return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
 };
 
+interface CoverColorSignature {
+  global: [number, number, number];
+  grid: GridRgbArray;
+}
+
 /**
- * 加载封面缩略图并计算主色 RGB（仅方案 2 校验使用，读取或解码失败返回 null 不阻断主流程）
+ * 判定方案 2 候选专辑名称是否属于精选/合辑/原声带等易串封面专辑
+ * @param candidateAlbum - 候选专辑名
+ * @param originalAlbum - 当前歌曲原始专辑名
+ * @returns 是否应当因合辑特征跳过
+ */
+export const isCompilationAlbumName = (
+  candidateAlbum: string | undefined,
+  originalAlbum: string | undefined,
+): boolean => {
+  const cand = candidateAlbum?.trim() ?? "";
+  if (!cand || !COMPILATION_ALBUM_RE.test(cand)) return false;
+  const orig = originalAlbum?.trim() ?? "";
+  return !COMPILATION_ALBUM_RE.test(orig);
+};
+
+/**
+ * 加载封面缩略图并提取全局与 4x4 网格空间色彩签名（仅方案 2 严格校验使用）
  * @param coverUrl - 封面地址（支持 http/https/file/cover 协议）
  * @param signal - 中止信号
- * @returns 主色 [R, G, B] 或 null
+ * @returns 色彩签名或 null
  */
-const loadCoverDominantRgb = async (
+const loadCoverColorSignature = async (
   coverUrl: string | undefined,
   signal: AbortSignal,
-): Promise<[number, number, number] | null> => {
+): Promise<CoverColorSignature | null> => {
   const clean = coverUrl?.trim();
   if (!clean) return null;
   try {
@@ -177,7 +322,11 @@ const loadCoverDominantRgb = async (
     const image = nativeImage.createFromBuffer(buffer);
     if (image.isEmpty()) return null;
     const resized = image.resize({ width: 16, height: 16 });
-    return extractDominantRgbFromBitmap(resized.toBitmap());
+    const bitmap = resized.toBitmap();
+    const global = extractDominantRgbFromBitmap(bitmap);
+    const grid = extractGridDominantRgbsFromBitmap(bitmap, 16);
+    if (!global || !grid) return null;
+    return { global, grid };
   } catch (error) {
     if ((error as Error)?.name === "AbortError") throw error;
     return null;
@@ -360,7 +509,7 @@ const fetchAlbumVideo = async (
  * @param signal - 中止信号
  * @returns 主列表地址及实际画幅，未匹配或无动态封面时为 null
  */
-const matchVideoUrl = async (
+export const matchVideoUrl = async (
   track: Track,
   variant: MotionCoverVariant,
   signal: AbortSignal,
@@ -372,7 +521,7 @@ const matchVideoUrl = async (
     "t2s",
   );
   const albumKey = album
-    ? `album|${variantCachePart(variant)}${normalize(album)}|${normalize(artistNames[0])}`
+    ? toAmKey(`album|${variantCachePart(variant)}${normalize(album)}|${normalize(artistNames[0])}`)
     : null;
   const albumRecord = albumKey ? getMotionCoverRecord(albumKey) : undefined;
   if (albumRecord) return albumRecord;
@@ -388,11 +537,21 @@ const matchVideoUrl = async (
   let lastStorefrontError: unknown = null;
   let succeededStorefronts = 0;
 
+  const normalizedTrackTitle = normalize(title);
+  const normalizedArtist = normalize(artistNames[0]);
+  const matchesArtist = (candidateArtist: string | undefined): boolean => {
+    const normCand = normalize(candidateArtist ?? "");
+    if (!normalizedArtist || !normCand) return true;
+    return normCand.includes(normalizedArtist) || normalizedArtist.includes(normCand);
+  };
+
   const fetchCollectionCached = async (
     storefront: string,
     collectionId: number,
   ): Promise<MotionCoverResult | null> => {
-    const collectionKey = `collection|${variantCachePart(variant)}${storefront}|${collectionId}`;
+    const collectionKey = toAmKey(
+      `collection|${variantCachePart(variant)}${storefront}|${collectionId}`,
+    );
     triedCollections.add(collectionKey);
     let video = getMotionCoverRecord(collectionKey);
     if (video === undefined) {
@@ -402,7 +561,7 @@ const matchVideoUrl = async (
     return video;
   };
 
-  // 方案 1（优先）：按专辑名精确/包含关联匹配
+  // 方案 1（优先）：逐个尝试关联专辑版本（兼容 Fearless -> Fearless (Taylor's Version) 等重制版，过滤精选合辑与异名歌手）
   for (const storefront of STOREFRONTS) {
     try {
       const songs = (await searchItunes(term, storefront, signal)).filter(
@@ -427,33 +586,47 @@ const matchVideoUrl = async (
       }));
       fallbackPool.push({ storefront, candidates });
       if (!normalize(album) || albumRecord === null) continue;
-      const relatedCandidates = candidates.filter((candidate) =>
-        isRelatedAlbum(album, candidate.album ?? ""),
+      const relatedCandidates = candidates.filter(
+        (candidate) =>
+          isRelatedAlbum(album, candidate.album ?? "") &&
+          !isCompilationAlbumName(candidate.album, album) &&
+          matchesArtist(candidate.artist),
       );
-      const best = pickBestCandidate(relatedCandidates, simplified);
-      if (!best) continue;
-      const video = await fetchCollectionCached(storefront, best.extra);
-      // 专辑名一致才共享，避免一首歌的误匹配扩散到整张专辑
-      if (albumKey && normalize(best.album) === normalize(album)) {
-        setMotionCoverRecord(albumKey, video);
+      const remainingRelated = [...relatedCandidates];
+      while (remainingRelated.length > 0) {
+        const best = pickBestCandidate(remainingRelated, simplified) as
+          FallbackCandidate | undefined;
+        if (!best) break;
+        const idx = remainingRelated.indexOf(best);
+        if (idx >= 0) remainingRelated.splice(idx, 1);
+        const collectionKey = toAmKey(
+          `collection|${variantCachePart(variant)}${storefront}|${best.extra}`,
+        );
+        if (triedCollections.has(collectionKey)) continue;
+        const video = await fetchCollectionCached(storefront, best.extra);
+        if (video) {
+          if (albumKey && normalize(best.album) === normalize(album)) {
+            setMotionCoverRecord(albumKey, video);
+          }
+          return video;
+        }
       }
-      if (video) return video;
     } catch (error) {
       if ((error as Error)?.name === "AbortError") throw error;
       lastStorefrontError = error;
     }
   }
 
-  // 方案 2（备选）：按歌名 + 歌手匹配候选专辑（校验原封面与候选封面主色差，避免误采异色封面）
+  // 方案 2（备选）：按歌名 + 歌手 + 时长 + 精选集过滤 + 严格四象限色彩签名匹配候选专辑
   const trackNoAlbum: Track = { ...simplified, album: undefined };
-  let originalRgbLoaded = false;
-  let originalRgb: [number, number, number] | null = null;
-  const ensureOriginalRgb = async (): Promise<[number, number, number] | null> => {
-    if (!originalRgbLoaded) {
-      originalRgbLoaded = true;
-      originalRgb = await loadCoverDominantRgb(track.cover, signal);
+  let originalSigLoaded = false;
+  let originalSig: CoverColorSignature | null = null;
+  const ensureOriginalSig = async (): Promise<CoverColorSignature | null> => {
+    if (!originalSigLoaded) {
+      originalSigLoaded = true;
+      originalSig = await loadCoverColorSignature(track.cover, signal);
     }
-    return originalRgb;
+    return originalSig;
   };
 
   for (const { storefront, candidates } of fallbackPool) {
@@ -465,23 +638,31 @@ const matchVideoUrl = async (
       const idx = remaining.indexOf(bestByTrack);
       if (idx >= 0) remaining.splice(idx, 1);
 
-      const collectionKey = `collection|${variantCachePart(variant)}${storefront}|${bestByTrack.extra}`;
+      const collectionKey = toAmKey(
+        `collection|${variantCachePart(variant)}${storefront}|${bestByTrack.extra}`,
+      );
       if (triedCollections.has(collectionKey)) continue;
 
-      if (bestByTrack.artworkUrl100 && track.cover) {
-        const origRgb = await ensureOriginalRgb();
-        if (origRgb) {
-          const candRgb = await loadCoverDominantRgb(bestByTrack.artworkUrl100, signal);
-          if (candRgb) {
-            const deltaE = colorDeltaE(origRgb, candRgb);
-            if (deltaE > MAX_FALLBACK_COVER_DELTA_E) {
-              motionCoverLog.info(
-                `${track.title}：方案 2 候选专辑 (${bestByTrack.extra}) 主色差 ΔE=${deltaE.toFixed(1)} 过高，跳过`,
-              );
-              continue;
-            }
-          }
-        }
+      if (isCompilationAlbumName(bestByTrack.album, album)) continue;
+      if (normalize(bestByTrack.name) !== normalizedTrackTitle) continue;
+      if (!matchesArtist(bestByTrack.artist)) {
+        continue;
+      }
+      if (
+        track.duration &&
+        bestByTrack.duration &&
+        Math.abs(track.duration - bestByTrack.duration) > MAX_FALLBACK_DURATION_DIFF_MS
+      ) {
+        continue;
+      }
+
+      // 方案 2 必须完成双封面严格校验，无法解码封面时宁可放弃，绝不误匹配无关动态封面
+      const origSig = await ensureOriginalSig();
+      const candSig = bestByTrack.artworkUrl100
+        ? await loadCoverColorSignature(bestByTrack.artworkUrl100, signal)
+        : null;
+      if (!origSig || !candSig || !isScheme2CoverColorMatch(origSig, candSig)) {
+        continue;
       }
 
       try {
@@ -628,19 +809,20 @@ const resolveAmUncached = async (
   variant: MotionCoverVariant,
   signal: AbortSignal,
 ): Promise<MotionCoverResult | null> => {
-  const cached = await cachedAm(track, fingerprint);
+  const amKey = toAmKey(fingerprint);
+  const cached = await cachedAm(track, amKey);
   if (cached) return cached;
-  let video = getMotionCoverRecord(fingerprint);
+  let video = getMotionCoverRecord(amKey);
   if (video === null) {
     motionCoverLog.info(`${track.title}：AM 无动态封面`);
     return null;
   }
   if (video === undefined) {
     video = await matchVideoUrl(track, variant, signal);
-    setMotionCoverRecord(fingerprint, video);
+    setMotionCoverRecord(amKey, video);
     if (!video) return null;
     // 同专辑其他曲目可能已下载过
-    const shared = await cachedAm(track, fingerprint);
+    const shared = await cachedAm(track, amKey);
     if (shared) return shared;
   }
   const file = clipPath(video.url);
@@ -856,7 +1038,7 @@ const resolveAmFirst = async (
   variant: MotionCoverVariant,
   signal: AbortSignal,
 ): Promise<MotionCoverResult | null> => {
-  const cachedHitAm = await cachedAm(track, fingerprint).catch(() => null);
+  const cachedHitAm = await cachedAm(track, toAmKey(fingerprint)).catch(() => null);
   if (cachedHitAm || signal.aborted) return cachedHitAm;
   const cachedHitQm = await cachedQm(track, toQmKey(fingerprint)).catch(() => null);
   if (cachedHitQm || signal.aborted) return cachedHitQm;

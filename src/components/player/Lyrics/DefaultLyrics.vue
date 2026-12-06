@@ -3,6 +3,7 @@ import type { LyricLine } from "lyric-kit";
 
 import { DEFAULTS, type LyricAlignment, type SpringParams, LyricRenderer } from "lyric-dom";
 import "lyric-dom/renderer.css";
+import { filterLinesRubyVisibility } from "@/utils/lyric/chineseRuby";
 
 const props = withDefaults(
   defineProps<{
@@ -93,6 +94,8 @@ const props = withDefaults(
     showWordRomanization?: boolean;
     /** 是否显示词内注音 @default false */
     showRuby?: boolean;
+    /** 是否显示中文拼音 @default false */
+    showPinyin?: boolean;
     /** 是否始终将背景行置于主行下方 @default false */
     bgAlwaysBelow?: boolean;
     /** 是否对超长行做平衡换行 @default true */
@@ -122,6 +125,7 @@ const props = withDefaults(
     showRomanization: true,
     showWordRomanization: true,
     showRuby: DEFAULTS.showRuby,
+    showPinyin: false,
     bgAlwaysBelow: DEFAULTS.bgAlwaysBelow,
     enableBalancedWrap: DEFAULTS.enableBalancedWrap,
     enableScrollPreroll: DEFAULTS.enableScrollPreroll,
@@ -176,19 +180,29 @@ const handleLineClick = (timeMs: number) => {
   emit("seek", timeMs);
 };
 
+const filteredLyrics = computed(() =>
+  filterLinesRubyVisibility(props.lyricLines, Boolean(props.showRuby), Boolean(props.showPinyin)),
+);
+
 onMounted(async () => {
   if (!containerRef.value) return;
-  const { lyricLines: _lyricLines, initialTime: _initialTime, ...config } = props;
+  const {
+    lyricLines: _lyricLines,
+    initialTime: _initialTime,
+    showPinyin: _showPinyin,
+    ...config
+  } = props;
   renderer = new LyricRenderer(containerRef.value, {
     ...config,
+    showRuby: Boolean(props.showRuby || props.showPinyin),
     springConfig: props.springConfig ?? {},
     onLineClick: handleLineClick,
   });
   if (props.initialTime > 0) {
     renderer.setCurrentTime(props.initialTime);
   }
-  if (props.lyricLines.length > 0) {
-    renderer.setLyrics(props.lyricLines);
+  if (filteredLyrics.value.length > 0) {
+    renderer.setLyrics(filteredLyrics.value);
   }
   bottomLineEl.value = renderer.getBottomLineElement();
   const current = renderer;
@@ -207,13 +221,13 @@ onUnmounted(() => {
 /** 更新歌词数据 */
 const updateLyrics = (): void => {
   if (isFrozen) {
-    pendingLyrics = props.lyricLines;
+    pendingLyrics = filteredLyrics.value;
   } else {
-    renderer?.setLyrics(props.lyricLines);
+    renderer?.setLyrics(filteredLyrics.value);
   }
 };
 
-watch(() => props.lyricLines, updateLyrics);
+watch(filteredLyrics, updateLyrics);
 
 watch(
   () => props.playing,
@@ -314,8 +328,11 @@ watch(
 );
 
 watch(
-  () => props.showRuby,
-  (v) => renderer?.setConfig({ showRuby: v }),
+  () => [props.showRuby, props.showPinyin],
+  ([showRuby, showPinyin]) => {
+    renderer?.setConfig({ showRuby: Boolean(showRuby || showPinyin) });
+    updateLyrics();
+  },
 );
 
 watch(

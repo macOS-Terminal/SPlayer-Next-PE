@@ -78,6 +78,7 @@ defineExpose({
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
     :show-translation="settings.lyric.showTranslation"
     :show-ruby="settings.lyric.showRuby"
+    :show-pinyin="settings.lyric.chineseRuby"
     :show-romanization="settings.lyric.showRomanization"
     :show-word-romanization="settings.lyric.showWordRomanization"
     :bg-always-below="settings.lyric.bgAlwaysBelow"
@@ -101,7 +102,7 @@ defineExpose({
     :spring-config="springConfig"
     :alignment="settings.lyric.alignment"
     :inactive-alpha="
-      settings.lyric.lyricBlendMode === 'apple-music' ? 0.25 : settings.lyric.inactiveAlpha
+      settings.lyric.lyricBlendMode === 'apple-music' ? 0.36 : settings.lyric.inactiveAlpha
     "
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
@@ -113,6 +114,7 @@ defineExpose({
     :enable-balanced-wrap="settings.lyric.enableBalancedWrap"
     :show-translation="settings.lyric.showTranslation"
     :show-ruby="settings.lyric.showRuby"
+    :show-pinyin="settings.lyric.chineseRuby"
     :show-romanization="settings.lyric.showRomanization"
     :show-word-romanization="settings.lyric.showWordRomanization"
     @seek="emit('seek', $event)"

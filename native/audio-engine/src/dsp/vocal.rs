@@ -18,6 +18,16 @@ const BINS: usize = FFT_SIZE / 2 + 1;
 const SMOOTH_SECONDS: f32 = 0.025;
 /// 除零保护极小值
 const EPS: f32 = 1e-9;
+/// 平滑跨帧功率谱统计量时间常数系数（~49ms，过滤非相关立体声伴奏的随机同相瞬态峰值）
+const STAT_ALPHA: f32 = 0.22;
+/// 人声基频与泛音八度子带边界（用于子带立体声相干性稳定，防止过消中置产生反相空洞感）
+const VOCAL_SUBBANDS_HZ: [(f32, f32); 5] = [
+    (150.0, 400.0),
+    (400.0, 800.0),
+    (800.0, 1600.0),
+    (1600.0, 3200.0),
+    (3200.0, 6800.0),
+];
 
 /// 全局原子化 K 歌 / 人声调节参数
 pub struct VocalSettings {
@@ -97,10 +107,13 @@ pub struct VocalSeparator {
     inverse: Arc<dyn Fft<f32>>,
     window: [f32; FFT_SIZE],
     band_weights: [f32; BINS],
+    subband_bins: [(usize, usize); 5],
     in_history_l: Vec<f32>,
     in_history_r: Vec<f32>,
     in_pending_l: VecDeque<f32>,
     in_pending_r: VecDeque<f32>,
+    dry_delay_l: VecDeque<f32>,
+    dry_delay_r: VecDeque<f32>,
     overlap_l: Vec<f32>,
     overlap_r: Vec<f32>,
     out_ready_l: VecDeque<f32>,
@@ -110,11 +123,13 @@ pub struct VocalSeparator {
     scratch: Vec<Complex32>,
     mask_raw: [f32; BINS],
     mask_smoothed: [f32; BINS],
-    vocal_env: [f32; BINS],
+    smooth_pl: [f32; BINS],
+    smooth_pr: [f32; BINS],
+    smooth_cross: [f32; BINS],
+    subband_side_gain: [f32; 5],
     smoothed_vocal_gain: f32,
     smoothed_acc_gain: f32,
     wet_mix: f32,
-    primed_frames: usize,
 }
 
 impl VocalSeparator {
@@ -144,16 +159,34 @@ impl VocalSeparator {
             *bw = compute_vocal_band_weight(freq);
         }
 
+        let hz_per_bin = safe_sr as f32 / FFT_SIZE as f32;
+        let mut subband_bins = [(0usize, 0usize); 5];
+        for (idx, (lo_hz, hi_hz)) in VOCAL_SUBBANDS_HZ.iter().enumerate() {
+            let lo = ((*lo_hz / hz_per_bin).ceil() as usize).clamp(1, BINS - 1);
+            let hi = ((*hi_hz / hz_per_bin).floor() as usize).clamp(lo, BINS);
+            subband_bins[idx] = (lo, hi);
+        }
+
+        // 初始化与 STFT 管线严格对齐的干声延迟队列（长度 FFT_SIZE - HOP_SIZE），保证干湿混音零相位差
+        let delay_len = FFT_SIZE - HOP_SIZE;
+        let mut dry_delay_l = VecDeque::with_capacity(FFT_SIZE + HOP_SIZE);
+        let mut dry_delay_r = VecDeque::with_capacity(FFT_SIZE + HOP_SIZE);
+        dry_delay_l.resize(delay_len, 0.0);
+        dry_delay_r.resize(delay_len, 0.0);
+
         Self {
             sample_rate: safe_sr,
             forward,
             inverse,
             window,
             band_weights,
-            in_history_l: vec![0.0; FFT_SIZE - HOP_SIZE],
-            in_history_r: vec![0.0; FFT_SIZE - HOP_SIZE],
+            subband_bins,
+            in_history_l: vec![0.0; delay_len],
+            in_history_r: vec![0.0; delay_len],
             in_pending_l: VecDeque::with_capacity(FFT_SIZE * 2),
             in_pending_r: VecDeque::with_capacity(FFT_SIZE * 2),
+            dry_delay_l,
+            dry_delay_r,
             overlap_l: vec![0.0; FFT_SIZE],
             overlap_r: vec![0.0; FFT_SIZE],
             out_ready_l: VecDeque::with_capacity(FFT_SIZE * 2),
@@ -163,11 +196,13 @@ impl VocalSeparator {
             scratch: vec![Complex32::default(); scratch_len],
             mask_raw: [0.0; BINS],
             mask_smoothed: [0.0; BINS],
-            vocal_env: [0.0; BINS],
+            smooth_pl: [0.0; BINS],
+            smooth_pr: [0.0; BINS],
+            smooth_cross: [0.0; BINS],
+            subband_side_gain: [1.0; 5],
             smoothed_vocal_gain: 1.0,
             smoothed_acc_gain: 1.0,
             wet_mix: 0.0,
-            primed_frames: 0,
         }
     }
 
@@ -242,6 +277,8 @@ impl VocalSeparator {
 
             self.in_pending_l.push_back(dry_l);
             self.in_pending_r.push_back(dry_r);
+            self.dry_delay_l.push_back(dry_l);
+            self.dry_delay_r.push_back(dry_r);
             while self.in_pending_l.len() >= HOP_SIZE {
                 self.process_hop(self.smoothed_vocal_gain, self.smoothed_acc_gain);
             }
@@ -249,16 +286,11 @@ impl VocalSeparator {
             if let (Some(wet_l), Some(wet_r)) =
                 (self.out_ready_l.pop_front(), self.out_ready_r.pop_front())
             {
-                // 等待 STFT 重叠累加窗口预热满一个 FFT_SIZE 后再抬高有效湿声比例，消除冷启动截断噪音
-                let warmup = if self.primed_frames >= FFT_SIZE {
-                    1.0
-                } else {
-                    self.primed_frames += 1;
-                    (self.primed_frames as f32 / FFT_SIZE as f32).clamp(0.0, 1.0)
-                };
-                let mix = self.wet_mix * warmup;
-                samples[base] = dry_l + (wet_l - dry_l) * mix;
-                samples[base + 1] = dry_r + (wet_r - dry_r) * mix;
+                // 同相延迟后的干声与 STFT 湿声处于同一时间点，混音无梳状滤波空间异响
+                let aligned_dry_l = self.dry_delay_l.pop_front().unwrap_or(dry_l);
+                let aligned_dry_r = self.dry_delay_r.pop_front().unwrap_or(dry_r);
+                samples[base] = aligned_dry_l + (wet_l - aligned_dry_l) * self.wet_mix;
+                samples[base + 1] = aligned_dry_r + (wet_r - aligned_dry_r) * self.wet_mix;
             }
         }
 
@@ -270,21 +302,28 @@ impl VocalSeparator {
 
     /// 复位内部 STFT 状态，切换曲目或彻底旁路后使用
     fn reset(&mut self) {
+        let delay_len = FFT_SIZE - HOP_SIZE;
         self.in_history_l.fill(0.0);
         self.in_history_r.fill(0.0);
         self.in_pending_l.clear();
         self.in_pending_r.clear();
+        self.dry_delay_l.clear();
+        self.dry_delay_r.clear();
+        self.dry_delay_l.resize(delay_len, 0.0);
+        self.dry_delay_r.resize(delay_len, 0.0);
         self.overlap_l.fill(0.0);
         self.overlap_r.fill(0.0);
         self.out_ready_l.clear();
         self.out_ready_r.clear();
         self.mask_raw.fill(0.0);
         self.mask_smoothed.fill(0.0);
-        self.vocal_env.fill(0.0);
+        self.smooth_pl.fill(0.0);
+        self.smooth_pr.fill(0.0);
+        self.smooth_cross.fill(0.0);
+        self.subband_side_gain.fill(1.0);
         self.smoothed_vocal_gain = 1.0;
         self.smoothed_acc_gain = 1.0;
         self.wet_mix = 0.0;
-        self.primed_frames = 0;
     }
 
     /// 执行单步 HOP 长度的 STFT 分析、掩码计算、人声/伴奏重构与重叠相加
@@ -318,59 +357,59 @@ impl VocalSeparator {
         self.forward
             .process_with_scratch(&mut self.buf_r, &mut self.scratch);
 
-        // 基于立体声相位相干度 + 声道能量平衡度 + Mid/Side 比值估计人声掩码
+        // 基于时间平滑互功率谱相干度 + 平滑左右电平平衡 + 平滑 Mid/Side 冗余比估计人声掩码，
+        // 避免单帧瞬时相关性把非相关立体声伴奏误判为人声而抽空 Mid 制造诡异反相空间感
         for bin in 0..BINS {
             let l = self.buf_l[bin];
             let r = self.buf_r[bin];
             let p_l = l.norm_sqr();
             let p_r = r.norm_sqr();
-            let total = p_l + p_r;
-            if total <= EPS {
+            let cross_re = l.re * r.re + l.im * r.im;
+
+            self.smooth_pl[bin] += (p_l - self.smooth_pl[bin]) * STAT_ALPHA;
+            self.smooth_pr[bin] += (p_r - self.smooth_pr[bin]) * STAT_ALPHA;
+            self.smooth_cross[bin] += (cross_re - self.smooth_cross[bin]) * STAT_ALPHA;
+
+            let e_pl = self.smooth_pl[bin];
+            let e_pr = self.smooth_pr[bin];
+            let e_cross = self.smooth_cross[bin];
+            let e_total = e_pl + e_pr;
+            let inst_total = p_l + p_r;
+            if e_total <= EPS && inst_total <= EPS {
                 self.mask_raw[bin] = 0.0;
                 continue;
             }
 
-            let mid = (l + r) * 0.5;
-            let side = (l - r) * 0.5;
-            let p_m = mid.norm_sqr();
-            let p_s = side.norm_sqr();
+            let coh_sm = (2.0 * e_cross / (e_total + EPS)).clamp(0.0, 1.0);
+            let coh_inst = (2.0 * cross_re / (inst_total + EPS)).clamp(0.0, 1.0);
+            let coh = 0.65 * coh_sm + 0.35 * coh_inst.min(coh_sm + 0.25);
 
-            // 同相相关度：纯居中声源接近 1.0，混响与反相侧声源趋近 0.0
-            let cross_re = l.re * r.re + l.im * r.im;
-            let coherence = (2.0 * cross_re / (total + EPS)).clamp(0.0, 1.0);
+            let ml = (e_pl + EPS).sqrt();
+            let mr = (e_pr + EPS).sqrt();
+            let balance = (1.0 - (ml - mr).abs() / (ml + mr + EPS)).clamp(0.0, 1.0);
 
-            // 左右电平平衡度：过滤明显偏向一侧的吉他、打击乐等声部
-            let mag_l = p_l.sqrt();
-            let mag_r = p_r.sqrt();
-            let balance = (1.0 - (mag_l - mag_r).abs() / (mag_l + mag_r + EPS)).clamp(0.0, 1.0);
+            let e_pm = (0.25 * (e_total + 2.0 * e_cross)).max(0.0);
+            let e_ps = (0.25 * (e_total - 2.0 * e_cross)).max(0.0);
+            let center_gate = smoothstep(0.65, 0.88, balance);
+            let coh_gate = smoothstep(0.45, 0.78, coh);
+            let mid_excess = (e_pm - 0.65 * e_ps).max(0.0) / (e_pm + EPS);
 
-            // 准确识别居中主唱与中高频齿音共振峰，保留明显声像偏移的立体声伴奏乐器
-            let ms_ratio = ((p_m - 0.18 * p_s).max(0.0)) / (p_m + 0.18 * p_s + EPS);
-            // 平滑跟踪中置占比包络，避免人声混响瞬态波动导致抑制比例在不同歌曲间大幅飘移
-            let center_share = (p_m / (p_m + p_s + EPS)).clamp(0.0, 1.0);
-            let env_alpha = if center_share > self.vocal_env[bin] {
-                0.55
-            } else {
-                0.20
-            };
-            let env = self.vocal_env[bin] + (center_share - self.vocal_env[bin]) * env_alpha;
-            self.vocal_env[bin] = env;
-
-            let coherence_term = (0.35 + 0.65 * env) * coherence.powf(0.9);
-            let raw = (ms_ratio * coherence_term * balance.powf(1.15)).clamp(0.0, 1.0);
-            let shaped = smoothstep(0.16, 0.54, raw);
-            self.mask_raw[bin] = shaped * self.band_weights[bin];
+            let raw = (mid_excess * coh_gate * center_gate).clamp(0.0, 1.0);
+            self.mask_raw[bin] = smoothstep(0.18, 0.58, raw) * self.band_weights[bin];
         }
 
-        // 频域 3 点锐利平滑 + 快速起音/回落时间平滑，保留清晰人声泛音并减少模糊闷感
+        // 频域 5 点柔和对称平滑 + 临时以 (out_mid, eff_side) 形式暂存于 buf_l/buf_r
         for bin in 0..BINS {
+            let b_m2 = self.mask_raw[bin.saturating_sub(2)];
             let b_m1 = self.mask_raw[bin.saturating_sub(1)];
             let b_0 = self.mask_raw[bin];
             let b_p1 = self.mask_raw[(bin + 1).min(BINS - 1)];
-            let spectral = 0.15 * b_m1 + 0.70 * b_0 + 0.15 * b_p1;
+            let b_p2 = self.mask_raw[(bin + 2).min(BINS - 1)];
+            let spectral =
+                0.08 * b_m2 + 0.20 * b_m1 + 0.44 * b_0 + 0.20 * b_p1 + 0.08 * b_p2;
 
             let prev = self.mask_smoothed[bin];
-            let alpha = if spectral > prev { 0.84 } else { 0.32 };
+            let alpha = if spectral > prev { 0.75 } else { 0.25 };
             let mask = prev + (spectral - prev) * alpha;
             self.mask_smoothed[bin] = mask;
 
@@ -378,22 +417,66 @@ impl VocalSeparator {
             let r = self.buf_r[bin];
             let mid = (l + r) * 0.5;
             let side = (l - r) * 0.5;
-            let p_m = mid.norm_sqr();
-            let p_s = side.norm_sqr();
+            let e_total = self.smooth_pl[bin] + self.smooth_pr[bin];
+            let e_cross = self.smooth_cross[bin];
+            let e_pm = (0.25 * (e_total + 2.0 * e_cross)).max(0.0);
+            let e_ps = (0.25 * (e_total - 2.0 * e_cross)).max(0.0);
+            let mid_dom = (e_pm / (e_pm + e_ps + EPS)).clamp(0.0, 1.0);
+
             let vocal = mid * mask;
             let acc_mid = mid - vocal;
+            let out_mid = vocal * vocal_gain + acc_mid * accompaniment_gain;
 
-            // 仅在由居中主唱主导的频点适度抑制人声自带立体声混响残尾，消除空洞诡异的空间感
-            let center_dominance = ((p_m - 1.4 * p_s).max(0.0) / (p_m + p_s + EPS)).clamp(0.0, 1.0);
-            let vocal_atten = (1.0 - vocal_gain) * mask;
-            let side_reverb_keep = (1.0 - 0.50 * vocal_atten * center_dominance).clamp(0.45, 1.0);
-            let filtered_side = side * side_reverb_keep;
+            let reverb_zone = mask * smoothstep(0.55, 0.82, mid_dom);
+            let side_keep = 1.0 - 0.72 * (1.0 - vocal_gain) * reverb_zone;
+            let eff_side = side * side_keep * accompaniment_gain;
 
-            let acc_l = acc_mid + filtered_side;
-            let acc_r = acc_mid - filtered_side;
-            let new_l = vocal * vocal_gain + acc_l * accompaniment_gain;
-            let new_r = vocal * vocal_gain + acc_r * accompaniment_gain;
+            self.buf_l[bin] = out_mid;
+            self.buf_r[bin] = eff_side;
+        }
 
+        // 八度子带非反相稳态保护：仅当原处于正相居中区且主动消除了 Mid 后残余 Side 反相突出时适度收敛，
+        // 杜绝全曲人声或背景呈现诡异空洞立体声感，同时完整保留原本纯侧声道伴奏
+        if vocal_gain < 0.999 && accompaniment_gain > 0.0 {
+            for (si, &(lo, hi)) in self.subband_bins.iter().enumerate() {
+                let mut in_pm = 0.0_f32;
+                let mut in_ps = 0.0_f32;
+                let mut out_pm = 0.0_f32;
+                let mut out_ps = 0.0_f32;
+                for bin in lo..hi {
+                    let e_total = self.smooth_pl[bin] + self.smooth_pr[bin];
+                    let e_cross = self.smooth_cross[bin];
+                    in_pm += (0.25 * (e_total + 2.0 * e_cross)).max(0.0);
+                    in_ps += (0.25 * (e_total - 2.0 * e_cross)).max(0.0);
+                    out_pm += self.buf_l[bin].norm_sqr();
+                    out_ps += self.buf_r[bin].norm_sqr();
+                }
+                let in_coh = (in_pm - in_ps) / (in_pm + in_ps + EPS);
+                let removed_ratio = ((in_pm - out_pm) / (in_pm + EPS)).clamp(0.0, 1.0);
+                let active_w = smoothstep(0.08, 0.35, in_coh) * smoothstep(0.12, 0.38, removed_ratio);
+                let mut target_g = 1.0_f32;
+                if active_w > 0.0 && out_ps > out_pm * 0.85 + EPS {
+                    let needed = ((out_pm * 0.85) / (out_ps + EPS)).sqrt().max(0.32);
+                    target_g = 1.0 - active_w * (1.0 - needed);
+                }
+                let prev_g = self.subband_side_gain[si];
+                let a_sb = if target_g < prev_g { 0.35 } else { 0.12 };
+                let next_g = prev_g + (target_g - prev_g) * a_sb;
+                self.subband_side_gain[si] = next_g;
+                if next_g < 0.999 {
+                    for bin in lo..hi {
+                        self.buf_r[bin] *= next_g;
+                    }
+                }
+            }
+        }
+
+        // 将 (out_mid, eff_side) 还原为左右声道频谱并补全共轭对称半区
+        for bin in 0..BINS {
+            let out_mid = self.buf_l[bin];
+            let eff_side = self.buf_r[bin];
+            let new_l = out_mid + eff_side;
+            let new_r = out_mid - eff_side;
             self.buf_l[bin] = new_l;
             self.buf_r[bin] = new_r;
             if bin > 0 && bin < FFT_SIZE / 2 {
@@ -467,16 +550,16 @@ impl VocalChain {
     }
 }
 
-/// 计算人声核心频带权重（100Hz 以下底鼓/贝斯与 11.5kHz 以上空气感保留，180Hz-8.2kHz 保持平直清晰）
+/// 计算人声核心频带权重（110Hz 以下底鼓/贝斯与 10.5kHz 以上空气感完整保留，200Hz-6.8kHz 覆盖男女主唱基频与泛音）
 fn compute_vocal_band_weight(freq: f32) -> f32 {
-    if freq < 100.0 || freq > 11500.0 {
+    if freq < 110.0 || freq > 10500.0 {
         0.0
-    } else if freq < 180.0 {
-        smoothstep(100.0, 180.0, freq)
-    } else if freq <= 8200.0 {
+    } else if freq < 200.0 {
+        smoothstep(110.0, 200.0, freq)
+    } else if freq <= 6800.0 {
         1.0
     } else {
-        1.0 - smoothstep(8200.0, 11500.0, freq)
+        1.0 - smoothstep(6800.0, 10500.0, freq)
     }
 }
 
@@ -752,30 +835,117 @@ mod tests {
     }
 
     #[test]
-    fn reverb_heavy_vocal_damps_ghostly_side_tail() {
+    fn stereo_side_bgm_is_completely_untouched() {
         let rate = 48_000;
         let mut separator = VocalSeparator::new(rate, 2);
         let frames = rate as usize * 2;
         let mut samples = Vec::with_capacity(frames * 2);
+        let mut ref_side = Vec::with_capacity(frames);
         for i in 0..frames {
             let t = i as f32 / rate as f32;
             let dry = (TAU * 620.0 * t).sin() * 0.45;
-            let reverb_side = (TAU * 620.0 * (t - 0.00035)).sin() * 0.09;
-            samples.push(dry + reverb_side);
-            samples.push(dry - reverb_side);
+            let side_bgm = (TAU * 1320.0 * t).sin() * 0.12;
+            samples.push(dry + side_bgm);
+            samples.push(dry - side_bgm);
+            ref_side.push(side_bgm);
         }
 
         feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
         let tail = &samples[frames..];
-        let side_tail: Vec<f32> = tail
+        let out_side: Vec<f32> = tail
             .chunks_exact(2)
             .map(|lr| (lr[0] - lr[1]) * 0.5)
             .collect();
-        // 居中主唱附带的混响 side 能量应被明显压低，而不是满额残留形成诡异空间感
+        let ratio = rms(&out_side) / rms(&ref_side[frames / 2..]).max(1e-6);
         assert!(
-            rms(&side_tail) < 0.04,
-            "expected vocal reverb side tail damped, rms={}",
-            rms(&side_tail)
+            ratio >= 0.96 && ratio <= 1.04,
+            "expected stereo side signal completely untouched, ratio={ratio:.4}"
+        );
+    }
+
+    #[test]
+    fn narrow_stereo_accompaniment_keeps_level_without_dipping_with_vocal() {
+        let rate = 48_000;
+        let mut separator = VocalSeparator::new(rate, 2);
+        let frames = rate as usize * 2;
+        let mut acc_only = Vec::with_capacity(frames * 2);
+        let mut mix = Vec::with_capacity(frames * 2);
+
+        for i in 0..frames {
+            let t = i as f32 / rate as f32;
+            // 居中人声（1kHz + 2.5kHz）
+            let v = (TAU * 1000.0 * t).sin() * 0.42 + (TAU * 2500.0 * t).sin() * 0.22;
+            // 微声像立体声伴奏：偏左 65%/35%（550Hz）+ 偏右（1850Hz）
+            let piano_l = (TAU * 550.0 * t).sin() * 0.28 + (TAU * 1850.0 * t).sin() * 0.14;
+            let piano_r = (TAU * 550.0 * t).sin() * 0.12 + (TAU * 1850.0 * t).sin() * 0.30;
+            acc_only.push(piano_l);
+            acc_only.push(piano_r);
+            mix.push(v + piano_l);
+            mix.push(v + piano_r);
+        }
+
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.1, 1.0);
+        let tail = &mix[frames..];
+        let acc_tail = &acc_only[frames..];
+        let preservation = rms(tail) / rms(acc_tail).max(1e-6);
+        assert!(
+            preservation >= 0.85 && preservation <= 1.15,
+            "narrow stereo accompaniment dipped with vocal: ratio={preservation:.4}"
+        );
+    }
+
+    #[test]
+    fn dense_chorus_with_vocal_reverb_suppresses_vocal_under_ten_percent_without_dipping_bgm() {
+        let rate = 48_000;
+        let mut separator = VocalSeparator::new(rate, 2);
+        let frames = rate as usize * 2;
+        let mut vocal_only = Vec::with_capacity(frames * 2);
+        let mut acc_only = Vec::with_capacity(frames * 2);
+        let mut mix = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = i as f32 / rate as f32;
+            // 带立体声扩散混响的主唱基频 + 泛音
+            let v_dry = (TAU * 330.0 * t).sin() * 0.42 + (TAU * 1980.0 * t).sin() * 0.24;
+            let v_rev = (TAU * 330.0 * t).cos() * 0.08 + (TAU * 1980.0 * t).cos() * 0.05;
+            let vl = v_dry + v_rev;
+            let vr = v_dry - v_rev;
+            vocal_only.push(vl);
+            vocal_only.push(vr);
+
+            // 重叠副歌伴奏：贝斯 + 偏左钢琴 + 宽立体声弦乐
+            let bass = (TAU * 75.0 * t).sin() * 0.30;
+            let piano_l = (TAU * 710.0 * t).sin() * 0.26;
+            let piano_r = (TAU * 710.0 * t).sin() * 0.14;
+            let str_s = (TAU * 2800.0 * t).sin() * 0.22;
+            let al = bass + piano_l + str_s;
+            let ar = bass + piano_r - str_s;
+            acc_only.push(al);
+            acc_only.push(ar);
+
+            mix.push(vl + al);
+            mix.push(vr + ar);
+        }
+
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0, 1.0);
+        let mut acc_sep = VocalSeparator::new(rate, 2);
+        let mut acc_proc = acc_only.clone();
+        feed_stereo_chunks(&mut acc_sep, &mut acc_proc, 512, 0.0, 1.0);
+
+        let tail_start = frames;
+        let residual: Vec<f32> = mix[tail_start..]
+            .iter()
+            .zip(&acc_proc[tail_start..])
+            .map(|(y, a)| y - a)
+            .collect();
+        let residual_ratio = rms(&residual) / rms(&vocal_only[tail_start..]).max(1e-6);
+        assert!(
+            residual_ratio <= 0.10,
+            "expected dense-chorus vocal + reverb residual <= 10%, got {residual_ratio:.4}"
+        );
+        let bgm_preservation = rms(&acc_proc[tail_start..]) / rms(&acc_only[tail_start..]).max(1e-6);
+        assert!(
+            bgm_preservation >= 0.90,
+            "expected accompaniment >= 90%, got {bgm_preservation:.4}"
         );
     }
 
@@ -794,5 +964,75 @@ mod tests {
         settings.set(false, 0.0, 0.0);
         assert!(!settings.is_active());
         assert_eq!(settings.gains(), (1.0, 1.0));
+    }
+
+    #[test]
+    fn uncorrelated_stereo_bgm_keeps_level_and_non_inverted_phase() {
+        let rate = 48_000;
+        let mut separator = VocalSeparator::new(rate, 2);
+        let frames = rate as usize * 2;
+        let mut samples = Vec::with_capacity(frames * 2);
+        // 构造不相关多频立体声伴奏（模拟钢琴和弦/合成器铺底）
+        for i in 0..frames {
+            let t = i as f32 / rate as f32;
+            let l = (TAU * 370.0 * t).sin() * 0.24
+                + (TAU * 790.0 * t + 1.1).sin() * 0.22
+                + (TAU * 1470.0 * t + 2.3).sin() * 0.18;
+            let r = (TAU * 373.0 * t + 0.7).sin() * 0.24
+                + (TAU * 797.0 * t + 2.5).sin() * 0.22
+                + (TAU * 1481.0 * t + 0.4).sin() * 0.18;
+            samples.push(l);
+            samples.push(r);
+        }
+        let original_tail_rms = rms(&samples[frames..]);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        let tail = &samples[frames..];
+        let preservation = rms(tail) / original_tail_rms.max(1e-6);
+        assert!(
+            preservation >= 0.90,
+            "uncorrelated stereo BGM was over-attenuated: {preservation:.4}"
+        );
+        let (mut lr, mut l2, mut r2) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for pair in tail.chunks_exact(2) {
+            lr += pair[0] * pair[1];
+            l2 += pair[0] * pair[0];
+            r2 += pair[1] * pair[1];
+        }
+        let corr = lr / ((l2 * r2).sqrt() + 1e-6);
+        assert!(
+            corr >= -0.15,
+            "uncorrelated stereo BGM became inverted anti-phase: corr={corr:.4}"
+        );
+    }
+
+    #[test]
+    fn vocal_suppression_does_not_invert_band_stereo_phase() {
+        let rate = 48_000;
+        let mut separator = VocalSeparator::new(rate, 2);
+        let frames = rate as usize * 2;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let t = i as f32 / rate as f32;
+            // 居中主唱 + 轻微立体声扩散混响 + 适度立体声伴奏
+            let v_mid = (TAU * 680.0 * t).sin() * 0.44 + (TAU * 2040.0 * t).sin() * 0.24;
+            let v_side = (TAU * 680.0 * t + 0.8).sin() * 0.14 + (TAU * 2040.0 * t + 0.9).sin() * 0.09;
+            let bgm_mid = (TAU * 120.0 * t).sin() * 0.28 + (TAU * 920.0 * t).sin() * 0.12;
+            let bgm_side = (TAU * 925.0 * t + 1.4).sin() * 0.08;
+            samples.push(v_mid + v_side + bgm_mid + bgm_side);
+            samples.push(v_mid - v_side + bgm_mid - bgm_side);
+        }
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        let tail = &samples[frames..];
+        let (mut lr, mut l2, mut r2) = (0.0_f32, 0.0_f32, 0.0_f32);
+        for pair in tail.chunks_exact(2) {
+            lr += pair[0] * pair[1];
+            l2 += pair[0] * pair[0];
+            r2 += pair[1] * pair[1];
+        }
+        let corr = lr / ((l2 * r2).sqrt() + 1e-6);
+        assert!(
+            corr >= -0.15,
+            "vocal suppression tipped output into hollow anti-phase stereo: corr={corr:.4}"
+        );
     }
 }

@@ -4,11 +4,13 @@ defineOptions({ name: "History" });
 import type { PlaybackContext } from "@shared/types/player";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useHistoryStore } from "@/stores/history";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 import IconLucideTrash2 from "~icons/lucide/trash-2";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const history = useHistoryStore();
 
 const playbackContext = computed<PlaybackContext>(() => ({
@@ -70,14 +72,17 @@ onMounted(() => {
           <SButton
             type="primary"
             variant="secondary"
-            round
+            :round="!isPortrait"
+            :circle="isPortrait"
             :disabled="history.tracks.length === 0"
+            :aria-label="t('common.playAll')"
+            :title="t('common.playAll')"
             @click="handlePlayAll"
           >
             <template #icon>
               <IconLucidePlay />
             </template>
-            {{ t("common.playAll") }}
+            <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
           </SButton>
           <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMoreMenu">
             <template #trigger>

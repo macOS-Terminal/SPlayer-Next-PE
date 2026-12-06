@@ -19,6 +19,7 @@ import { formatFileSize } from "@/utils/format";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
+import defaultCover from "@/assets/images/song.jpg";
 import * as player from "@/core/player";
 
 const props = withDefaults(
@@ -470,8 +471,13 @@ defineExpose({
     <SContextMenu :items="contextMenuItems" @select="onContextMenu">
       <template #header>
         <div v-if="contextTrack">
-          <div class="flex items-center gap-1.5 px-1 py-1">
-            <SImg :src="contextTrack.cover" class="size-9 rounded-md shrink-0" />
+          <div class="flex items-center gap-2 px-1 py-1 min-w-0">
+            <img
+              :key="contextTrack.id"
+              :src="contextTrack.cover || defaultCover"
+              alt=""
+              class="size-9 rounded-md shrink-0 object-cover bg-on-surface/10"
+            />
             <div class="flex-1 min-w-0">
               <div class="text-xs font-medium truncate">
                 {{ contextTrack.title }}

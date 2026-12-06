@@ -6,6 +6,7 @@ import type { FolderNode } from "@/types/folder";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { toast } from "@/composables/useToast";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
@@ -20,6 +21,7 @@ import IconLucideEllipsis from "~icons/lucide/ellipsis";
 
 const { t } = useI18n();
 const router = useRouter();
+const { isPortrait } = usePortraitMode();
 const libraryStore = useLibraryStore();
 const playlistStore = usePlaylistStore();
 const { tracks, initialized, folderTree, folderCount } = storeToRefs(libraryStore);
@@ -30,6 +32,7 @@ const expanded = ref<string[]>([]);
 const selectedFolder = shallowRef<FolderNode | null>(null);
 const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 const createOpen = ref(false);
+const folderSidebarOpen = ref(false);
 
 /** 更多操作菜单 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => [
@@ -113,7 +116,18 @@ onMounted(async () => {
 <template>
   <div class="flex flex-col h-full">
     <div class="shrink-0 px-5 pb-2">
-      <div class="flex items-baseline gap-4 mt-2 mb-4">
+      <div class="flex items-center gap-3 mt-2 mb-4">
+        <SButton
+          v-if="isPortrait && folderTree.length > 0"
+          variant="secondary"
+          circle
+          size="small"
+          :aria-label="t('nav.folders')"
+          :title="t('nav.folders')"
+          @click="folderSidebarOpen = !folderSidebarOpen"
+        >
+          <template #icon><IconLucidePanelLeft /></template>
+        </SButton>
         <h1 class="text-3xl font-bold text-on-surface text-balance">{{ t("folder.label") }}</h1>
         <div
           v-if="trackCount > 0"
@@ -130,37 +144,63 @@ onMounted(async () => {
         </div>
       </div>
     </div>
-    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex">
-      <!-- 文件夹树 -->
-      <div
-        class="w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden"
+    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex relative overflow-hidden">
+      <!-- 竖屏折叠侧边栏遮罩（带渐隐动画） -->
+      <Transition
+        enter-active-class="transition-opacity duration-200 ease-out"
+        leave-active-class="transition-opacity duration-180 ease-in"
+        enter-from-class="opacity-0"
+        leave-to-class="opacity-0"
       >
-        <STree
-          v-model="selectedFolder"
-          v-model:expanded="expanded"
-          :items="folderTree"
-          :get-key="getKey"
-          :get-children="getChildren"
-          :indent="16"
+        <div
+          v-if="isPortrait && folderSidebarOpen"
+          class="absolute inset-0 z-20 bg-black/30"
+          @click="folderSidebarOpen = false"
+        />
+      </Transition>
+      <!-- 文件夹树（竖屏支持滑动折叠展开，选中目录后自动收起） -->
+      <Transition
+        :enter-active-class="isPortrait ? 'transition-all duration-250 ease-out' : ''"
+        :leave-active-class="isPortrait ? 'transition-all duration-200 ease-in' : ''"
+        :enter-from-class="isPortrait ? '-translate-x-full opacity-0' : ''"
+        :leave-to-class="isPortrait ? '-translate-x-full opacity-0' : ''"
+      >
+        <div
+          v-show="!isPortrait || folderSidebarOpen"
+          :class="
+            isPortrait
+              ? 'absolute left-3 top-0 bottom-3 z-30 w-64 bg-surface-panel shadow-xl border border-solid border-primary/15 rounded-xl overflow-hidden'
+              : 'w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden'
+          "
         >
-          <template #node="{ node, isExpanded, hasChildren }">
-            <IconLucideChevronRight
-              v-if="hasChildren"
-              class="size-4 shrink-0 text-on-surface-variant/70 transition-transform duration-200"
-              :class="isExpanded ? 'rotate-90' : ''"
-            />
-            <span v-else class="size-4 shrink-0" />
-            <component
-              :is="isExpanded && hasChildren ? IconLucideFolderOpen : IconLucideFolder"
-              class="size-4 shrink-0"
-            />
-            <span class="flex-1 min-w-0 truncate text-sm">{{ node.name }}</span>
-            <span class="shrink-0 text-xs text-on-surface-variant/50 tabular-nums">
-              {{ node.tracks.length }}
-            </span>
-          </template>
-        </STree>
-      </div>
+          <STree
+            v-model="selectedFolder"
+            v-model:expanded="expanded"
+            :items="folderTree"
+            :get-key="getKey"
+            :get-children="getChildren"
+            :indent="16"
+            @update:model-value="if (isPortrait) folderSidebarOpen = false;"
+          >
+            <template #node="{ node, isExpanded, hasChildren }">
+              <IconLucideChevronRight
+                v-if="hasChildren"
+                class="size-4 shrink-0 text-on-surface-variant/70 transition-transform duration-200"
+                :class="isExpanded ? 'rotate-90' : ''"
+              />
+              <span v-else class="size-4 shrink-0" />
+              <component
+                :is="isExpanded && hasChildren ? IconLucideFolderOpen : IconLucideFolder"
+                class="size-4 shrink-0"
+              />
+              <span class="flex-1 min-w-0 truncate text-sm">{{ node.name }}</span>
+              <span class="shrink-0 text-xs text-on-surface-variant/50 tabular-nums">
+                {{ node.tracks.length }}
+              </span>
+            </template>
+          </STree>
+        </div>
+      </Transition>
       <!-- 歌曲列表 -->
       <div class="flex-1 min-w-0">
         <SongList
@@ -180,12 +220,15 @@ onMounted(async () => {
                 type="primary"
                 variant="secondary"
                 size="small"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="selectedTracks.length === 0"
+                :aria-label="t('common.playAll')"
+                :title="t('common.playAll')"
                 @click="handlePlayAll"
               >
                 <template #icon><IconLucidePlay /></template>
-                {{ t("common.playAll") }}
+                <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
               </SButton>
               <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
                 <template #trigger>

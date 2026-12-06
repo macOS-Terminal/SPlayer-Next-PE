@@ -2,10 +2,12 @@
 defineOptions({ name: "StreamingSongs" });
 
 import { useStreamingStore } from "@/stores/streaming";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const streaming = useStreamingStore();
 const { songs, loading, isConnected } = storeToRefs(streaming);
 
@@ -47,14 +49,17 @@ const handlePlayAll = (): void => {
       <SButton
         type="primary"
         variant="secondary"
-        round
+        :round="!isPortrait"
+        :circle="isPortrait"
         :disabled="visibleSongs.length === 0"
+        :aria-label="t('common.playAll')"
+        :title="t('common.playAll')"
         @click="handlePlayAll"
       >
         <template #icon>
           <IconLucidePlay />
         </template>
-        {{ t("common.playAll") }}
+        <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
       </SButton>
       <div class="flex items-center gap-2">
         <SButton

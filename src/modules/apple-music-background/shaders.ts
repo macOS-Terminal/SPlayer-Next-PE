@@ -160,8 +160,11 @@ vec3 saturateModern(vec3 color, float saturation) {
   return mix(vec3(dot(color,vec3(.2126,.7152,.0722))),color,saturation);
 }
 vec3 treatModern(vec3 color) {
-  color = clamp(saturateModern(color,1.4),-.752941,1.25098);
-  return saturateModern(color,.70)*(1.-scrimAlpha);
+  color = clamp(saturateModern(color,1.5),-.752941,1.25098);
+  vec3 toned = saturateModern(color,.92);
+  float luma = dot(max(toned,0.),vec3(.2126,.7152,.0722));
+  float lightLift = smoothstep(.44,.84,luma)*.18*darkMix;
+  return toned*(1.-scrimAlpha+lightLift);
 }
 vec3 sampleSurface(sampler2D source, vec2 coord) {
   vec4 color = texture(source,vec2(coord.x,1.-coord.y));
@@ -181,6 +184,6 @@ void main() {
   if (classic) outputColor = vec4(clamp(color,0.,1.),1.);
   else {
     float dither = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
-    outputColor = vec4(clamp(color+dither*(ditherStrength/255.),.07,.97),1.);
+    outputColor = vec4(clamp(color+dither*(ditherStrength/255.),.045,.88),1.);
   }
 }`;

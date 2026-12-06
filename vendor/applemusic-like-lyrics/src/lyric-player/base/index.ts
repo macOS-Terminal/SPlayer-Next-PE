@@ -878,6 +878,15 @@ export abstract class LyricPlayerBase
 	 * @param reason 触发排版布局更新的原因场景
 	 */
 	calcLayout(reason: LayoutReason): void {
+		if (this.size[1] <= 0 && this.element.isConnected) {
+			const rect = this.element.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) {
+				this.size[0] = rect.width;
+				this.size[1] = rect.height;
+				this.layoutCalculator.updateUnmeasuredHeights(this.defaultLineHeight);
+			}
+		}
+
 		const strategy = LayoutReasonStrategyMap[reason];
 
 		const snapshot = this.timelineController.getSnapshot();

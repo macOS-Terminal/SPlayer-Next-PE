@@ -9,12 +9,18 @@ import { usePluginsStore } from "@/stores/plugins";
 import { useStatusStore } from "@/stores/status";
 import { useDownloadStore } from "@/stores/download";
 import { useAlbumCoversStore } from "@/stores/albumCovers";
+import { useLibraryStore } from "@/stores/library";
 import { useCopyText } from "@/composables/useCopyText";
 import { toast } from "@/composables/useToast";
 import { buildDownloadQualityItems } from "@/composables/useDownload";
+import { netease as neteaseApi } from "@/apis/netease";
+import { fetchKugouArtist } from "@/apis/artist/kugou";
+import { withPicSize } from "@/utils/format/netease";
+import { qqArtistCover } from "@/utils/format/qqmusic";
 import { getTrackShareUrl } from "@/utils/format/shareUrl";
 import { openExternal } from "@/utils/url";
 import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
+import { getValidArtists } from "@shared/utils/track";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import IconPlay from "~icons/lucide/play";
 import IconListEnd from "~icons/lucide/list-end";
@@ -34,6 +40,40 @@ import IconMoreHorizontal from "~icons/lucide/more-horizontal";
 import IconPuzzle from "~icons/lucide/puzzle";
 import IconImage from "~icons/lucide/image";
 import IconCheck from "~icons/lucide/check";
+
+/** 有界歌手头像内存缓存，避免重复请求同一歌手头像 */
+const MAX_ARTIST_AVATAR_CACHE = 128;
+const artistAvatarCache = new Map<string, string>();
+const inflightArtistAvatar = new Set<string>();
+const artistAvatarRevision = ref(0);
+
+/**
+ * 写入有界歌手头像缓存（超出上限时淘汰最早条目）
+ * @param cacheKey - 歌手缓存键
+ * @param url - 头像地址
+ */
+const rememberArtistAvatar = (cacheKey: string, url: string): void => {
+  if (!url) return;
+  if (artistAvatarCache.size >= MAX_ARTIST_AVATAR_CACHE) {
+    const oldest = artistAvatarCache.keys().next().value;
+    if (oldest) artistAvatarCache.delete(oldest);
+  }
+  artistAvatarCache.set(cacheKey, url);
+  artistAvatarRevision.value += 1;
+};
+
+/**
+ * 构建歌手头像缓存键
+ * @param source - 音源标识
+ * @param artistId - 歌手 ID
+ * @param artistName - 歌手名称
+ * @returns 唯一缓存键
+ */
+const buildArtistAvatarKey = (
+  source: Track["source"] | undefined,
+  artistId: string | number | undefined,
+  artistName: string,
+): string => `${source ?? "unknown"}:${artistId ?? artistName.trim().toLowerCase()}`;
 
 export interface TrackMenuOptions {
   /** 集合类型 */
@@ -76,12 +116,102 @@ export const useTrackMenu = (
   const plugins = usePluginsStore();
   const download = useDownloadStore();
   const albumCovers = useAlbumCoversStore();
+  const libraryStore = useLibraryStore();
   const { copy } = useCopyText();
+
+  /**
+   * 解析并按需预取多歌手列表项头像，确保前往歌手子菜单展示清晰圆形头像
+   * @param artist - 歌手信息
+   * @param source - 曲目音源
+   * @returns 当前可用的头像地址
+   */
+  const resolveArtistAvatar = (
+    artist: Track["artists"][number],
+    source: Track["source"] | undefined,
+  ): string | undefined => {
+    if (artist.avatar) return artist.avatar;
+    const key = buildArtistAvatarKey(source, artist.id, artist.name);
+    const cached = artistAvatarCache.get(key);
+    if (cached) return cached;
+    if (source === "qqmusic" && artist.id) {
+      const url = qqArtistCover(String(artist.id));
+      if (url) {
+        rememberArtistAvatar(key, url);
+        return url;
+      }
+    }
+    return libraryStore.getArtistAvatar(artist.name);
+  };
+
+  /**
+   * 后台异步预取多歌手缺失头像并刷新菜单绑定
+   * @param current - 当前曲目
+   */
+  const prefetchMultiArtistAvatars = (current: Track): void => {
+    const source = current.source;
+    if (source === "plugin") return;
+    const linkable = getValidArtists(current.artists).filter(
+      (artist) => source === "local" || !!artist.id,
+    );
+    if (linkable.length <= 1) return;
+
+    for (const artist of linkable) {
+      if (artist.avatar || (source === "qqmusic" && artist.id)) continue;
+      const key = buildArtistAvatarKey(source, artist.id, artist.name);
+      if (artistAvatarCache.has(key) || inflightArtistAvatar.has(key)) continue;
+      if (source === "local") {
+        const existing = libraryStore.getArtistAvatar(artist.name);
+        if (existing) {
+          rememberArtistAvatar(key, existing);
+          continue;
+        }
+        inflightArtistAvatar.add(key);
+        void window.api.library
+          .fetchArtistAvatar(artist.name)
+          .then((res) => {
+            const url = res?.success ? res.data : null;
+            if (url) rememberArtistAvatar(key, url);
+          })
+          .catch(() => {})
+          .finally(() => {
+            inflightArtistAvatar.delete(key);
+          });
+      } else if (source === "netease" && artist.id) {
+        inflightArtistAvatar.add(key);
+        void neteaseApi
+          .artists({ id: String(artist.id) })
+          .then((res) => {
+            const raw =
+              (res?.artist as { img1v1Url?: string; picUrl?: string } | undefined)?.img1v1Url ??
+              (res?.artist as { picUrl?: string } | undefined)?.picUrl;
+            const url = withPicSize(raw, 120);
+            if (url) rememberArtistAvatar(key, url);
+          })
+          .catch(() => {})
+          .finally(() => {
+            inflightArtistAvatar.delete(key);
+          });
+      } else if (source === "kugou" && artist.id) {
+        inflightArtistAvatar.add(key);
+        void fetchKugouArtist(String(artist.id), artist.name)
+          .then((profile) => {
+            if (profile.avatar) rememberArtistAvatar(key, profile.avatar);
+          })
+          .catch(() => {})
+          .finally(() => {
+            inflightArtistAvatar.delete(key);
+          });
+      }
+    }
+  };
 
   watch(
     track,
     (current) => {
-      if (current) void albumCovers.ensureLoaded(current);
+      if (current) {
+        void albumCovers.ensureLoaded(current);
+        prefetchMultiArtistAvatars(current);
+      }
     },
     { immediate: true },
   );
@@ -91,6 +221,7 @@ export const useTrackMenu = (
   const canRemove = options.canRemove !== false;
   // 菜单项
   const items = computed<DropdownMenuItem[]>(() => {
+    void artistAvatarRevision.value;
     const source = track.value?.source;
     const isLocal = source === "local";
     const isCue = !!track.value?.cuePath;
@@ -103,11 +234,33 @@ export const useTrackMenu = (
       source !== "plugin" &&
       !!track.value?.album?.name &&
       (source === "local" || !!track.value?.album.id);
-    const isArtistLinkable =
-      source !== "plugin" &&
-      !!track.value?.artists?.length &&
-      !!track.value?.artists[0]?.name &&
-      (source === "local" || !!track.value?.artists[0].id);
+    const linkableArtists =
+      source === "plugin"
+        ? []
+        : getValidArtists(track.value?.artists).filter(
+            (artist) => source === "local" || !!artist.id,
+          );
+    const goToArtistItem: DropdownMenuItem =
+      linkableArtists.length > 1
+        ? {
+            key: "goToArtist",
+            label: t("songList.context.goToArtist"),
+            icon: markRaw(IconUser),
+            show: true,
+            children: linkableArtists.map((artist, idx) => ({
+              key: `goToArtist:${idx}`,
+              label: artist.name,
+              icon: markRaw(IconUser),
+              image: resolveArtistAvatar(artist, source),
+              imageRounded: "full" as const,
+            })),
+          }
+        : {
+            key: "goToArtist",
+            label: t("songList.context.goToArtist"),
+            icon: markRaw(IconUser),
+            show: linkableArtists.length > 0,
+          };
     const base: DropdownMenuItem[] = [
       { key: "play", label: t("songList.context.play"), icon: markRaw(IconPlay), show: showPlay },
       {
@@ -129,12 +282,7 @@ export const useTrackMenu = (
         icon: markRaw(IconDisc3),
         show: isAlbumLinkable,
       },
-      {
-        key: "goToArtist",
-        label: t("songList.context.goToArtist"),
-        icon: markRaw(IconUser),
-        show: isArtistLinkable,
-      },
+      goToArtistItem,
       {
         key: "showInExplorer",
         label: t("songList.context.showInExplorer"),
@@ -214,7 +362,7 @@ export const useTrackMenu = (
       },
       ...(() => {
         const covers = albumCovers.getCovers(track.value);
-        if (covers.length <= 1) return [];
+        if (covers.length <= 1) return [] as DropdownMenuItem[];
         const activeId = albumCovers.getActiveCoverId(track.value);
         return [
           {
@@ -222,18 +370,21 @@ export const useTrackMenu = (
             label: t("songList.context.switchAlbumCover"),
             icon: markRaw(IconImage),
             separator: true,
-            children: covers.map((opt) => ({
+            children: covers.map((opt): DropdownMenuItem => ({
               key: `cover:${opt.id}`,
-              label:
+              label: `${
                 opt.kind === "motion" || opt.id === "motion"
                   ? t("songList.context.motionCover")
                   : opt.variantCode
                     ? t("songList.context.altCover", { code: opt.variantCode })
-                    : t("songList.context.mainCover"),
+                    : t("songList.context.mainCover")
+              }${opt.id === activeId ? "  ✓" : ""}`,
+              image: opt.url,
+              imageRounded: "md",
               icon: opt.id === activeId ? markRaw(IconCheck) : undefined,
             })),
           },
-        ];
+        ] as DropdownMenuItem[];
       })(),
       {
         key: "more",
@@ -349,7 +500,9 @@ export const useTrackMenu = (
         break;
       }
       case "goToArtist": {
-        const firstArtist = current.artists?.[0];
+        const firstArtist = getValidArtists(current.artists).find(
+          (artist) => current.source === "local" || !!artist.id,
+        );
         if (!firstArtist?.name) break;
         navigateToArtist(firstArtist.name, {
           source: current.source,
@@ -357,6 +510,27 @@ export const useTrackMenu = (
           serverId: current.serverId,
         });
         if (status.isPlayerExpanded) setPlayerExpanded(false);
+        break;
+      }
+      default: {
+        if (key.startsWith("goToArtist:")) {
+          const artistIndex = Number(key.slice("goToArtist:".length));
+          const linkable =
+            current.source === "plugin"
+              ? []
+              : getValidArtists(current.artists).filter(
+                  (artist) => current.source === "local" || !!artist.id,
+                );
+          const targetArtist = linkable[artistIndex];
+          if (targetArtist?.name) {
+            navigateToArtist(targetArtist.name, {
+              source: current.source,
+              artistId: targetArtist.id,
+              serverId: current.serverId,
+            });
+            if (status.isPlayerExpanded) setPlayerExpanded(false);
+          }
+        }
         break;
       }
       case "showInExplorer":

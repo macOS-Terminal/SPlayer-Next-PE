@@ -207,10 +207,13 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
 }
 
 .lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line) {
-  mix-blend-mode: plus-lighter;
+  mix-blend-mode: normal;
 }
 
-.lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line.is-active) {
+.lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line.active) {
   mix-blend-mode: normal;
+  opacity: 1 !important;
+  color: #ffffff !important;
+  --ba: 1 !important;
 }
 </style>

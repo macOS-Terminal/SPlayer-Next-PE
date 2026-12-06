@@ -90,8 +90,30 @@ const useLiquidGlassSlider = computed(
 );
 
 const glassSliderHostRef = ref<HTMLElement | null>(null);
+const glassHovering = ref(false);
+const glassDragging = ref(false);
+const glassValue = ref(props.modelValue);
 let glassSliderView: ReturnType<typeof LiquidGlassUI.GlassSlider> | null = null;
 let syncingGlassSlider = false;
+
+const glassPercent = computed(() => {
+  const range = props.max - props.min;
+  if (range <= 0) return 0;
+  return Math.max(0, Math.min(100, ((glassValue.value - props.min) / range) * 100));
+});
+
+const stopGlassDrag = (): void => {
+  glassDragging.value = false;
+  window.removeEventListener("pointerup", stopGlassDrag);
+  window.removeEventListener("pointercancel", stopGlassDrag);
+};
+
+const onGlassPointerDown = (): void => {
+  if (props.disabled) return;
+  glassDragging.value = true;
+  window.addEventListener("pointerup", stopGlassDrag);
+  window.addEventListener("pointercancel", stopGlassDrag);
+};
 
 /** 量化对齐到 props.step 精度 */
 const alignToStep = (raw: number): number => {
@@ -124,6 +146,7 @@ const mountGlassSlider = (): void => {
     onChange: (val) => {
       if (syncingGlassSlider || props.disabled) return;
       const quantized = alignToStep(val);
+      glassValue.value = quantized;
       emit("change", quantized);
       emit("update:modelValue", quantized);
     },
@@ -143,6 +166,7 @@ watch(
 watch(
   () => props.modelValue,
   (val) => {
+    glassValue.value = val;
     if (!glassSliderView) return;
     if (Math.abs(glassSliderView.getValue() - val) <= Math.max(0.001, props.step * 0.25)) return;
     syncingGlassSlider = true;
@@ -151,7 +175,10 @@ watch(
   },
 );
 
-onBeforeUnmount(unmountGlassSlider);
+onBeforeUnmount(() => {
+  stopGlassDrag();
+  unmountGlassSlider();
+});
 
 interface PopoverShiftOptions {
   anchorX: number;
@@ -385,7 +412,22 @@ const onPointerUp = (): void => {
     v-if="useLiquidGlassSlider"
     class="s-slider lg-compact-slider-host relative select-none"
     :class="disabled ? 'opacity-40 pointer-events-none cursor-not-allowed' : ''"
+    @pointerenter="glassHovering = true"
+    @pointerleave="glassHovering = false"
+    @pointerdown="onGlassPointerDown"
   >
+    <div
+      v-if="showPopover && slots.popover"
+      class="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 z-20 transition-opacity duration-150 ease-out"
+      :class="glassHovering || glassDragging ? 'opacity-100' : 'opacity-0'"
+      :style="{ left: `clamp(16px, ${glassPercent}%, calc(100% - 16px))` }"
+    >
+      <div
+        class="rounded-full px-2 py-0.5 text-xs font-medium tabular-nums whitespace-nowrap shadow-md border border-solid bg-surface-bright text-on-surface border-outline-variant/30"
+      >
+        <slot name="popover" :value="glassValue" />
+      </div>
+    </div>
     <div ref="glassSliderHostRef" class="w-full" />
     <!-- 刻度标记（仅水平） -->
     <div v-if="marks" class="relative w-full mt-1" :style="{ height: '18px' }">

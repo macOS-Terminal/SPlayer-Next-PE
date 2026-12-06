@@ -485,21 +485,23 @@ const playbackContext = computed<PlaybackContext>(() => ({
         </button>
       </form>
 
-      <!-- 搜索后：音源切换 + 分类胶囊 -->
+      <!-- 搜索后：音源切换 + 插件源选择同一行紧凑排列（禁用横向 overflow 裁剪，避免遮挡 Liquid Glass SVG 滤镜） -->
       <template v-if="keyword">
-        <div class="flex items-center gap-2 overflow-x-auto scrollbar-none pb-0.5">
-          <LiquidGlassPadTabs
-            :model-value="selectedPlatform"
-            :tabs="platformTabs"
-            @update:model-value="onPlatformSwitch"
-          />
+        <div class="portrait-search-source flex flex-wrap items-center gap-1.5 min-w-0">
+          <div class="portrait-search-tabs shrink-0 overflow-visible">
+            <LiquidGlassPadTabs
+              :model-value="selectedPlatform"
+              :tabs="platformTabs"
+              @update:model-value="onPlatformSwitch"
+            />
+          </div>
           <SSelect
             v-if="isPluginTab"
             :model-value="selectedSource"
             :options="sourceOptions"
             :placeholder="t('search.pluginSource')"
             round
-            class="w-36 shrink-0"
+            class="flex-1 min-w-[84px] max-w-[126px] shrink-0"
             @update:model-value="onPluginSourceSwitch"
           />
         </div>
@@ -726,15 +728,15 @@ const playbackContext = computed<PlaybackContext>(() => ({
           :class="isPortrait ? 'w-full' : 'w-full sm:w-auto'"
         >
           <div
-            class="relative z-1 max-w-full overflow-x-auto transition-[width] duration-200 ease-out motion-reduce:transition-none"
+            class="relative z-1 max-w-full transition-[width] duration-200 ease-out motion-reduce:transition-none"
             :class="
               settings.appearance.uiStyle === 'liquidGlass'
-                ? 'w-auto'
+                ? 'w-auto overflow-visible shrink-0'
                 : isPortrait
-                  ? 'w-full'
+                  ? 'w-full overflow-x-auto'
                   : pluginSources.length
-                    ? 'w-full sm:w-80'
-                    : 'w-full sm:w-64'
+                    ? 'w-full sm:w-80 overflow-x-auto'
+                    : 'w-full sm:w-64 overflow-x-auto'
             "
           >
             <LiquidGlassPadTabs
@@ -905,5 +907,26 @@ const playbackContext = computed<PlaybackContext>(() => ({
   .plugin-source-leave-active {
     transition: none;
   }
+}
+
+.portrait-search-tabs :deep(.lg-pad-pill) {
+  height: 38px;
+  padding: 3px;
+  border-radius: 19px;
+}
+
+.portrait-search-tabs :deep(.lg-pad-lens) {
+  top: 3px;
+  left: 3px;
+  height: 32px;
+  border-radius: 16px;
+}
+
+.portrait-search-tabs :deep(.lg-pad-tab) {
+  height: 32px;
+  min-width: 46px;
+  padding: 0 11px;
+  font-size: 13px;
+  font-weight: 500;
 }
 </style>

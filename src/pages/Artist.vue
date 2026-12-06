@@ -3,6 +3,7 @@ import type { PlaybackContext, TrackSource, Track } from "@shared/types/player";
 import type { ArtistProfile, CoverItem } from "@/types/artist";
 import { useSettingsStore } from "@/stores/settings";
 import { useUserStore } from "@/stores/user";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import { toast } from "@/composables/useToast";
 import { loadArtist as loadArtistService } from "@/services/artistLoader";
 import { fetchArtistSongs } from "@/apis/artist/netease";
@@ -17,6 +18,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import IconLucideListChecks from "~icons/lucide/list-checks";
 
 const { t } = useI18n();
+const { isPortrait } = usePortraitMode();
 const route = useRoute();
 const router = useRouter();
 const { appearance } = useSettingsStore();
@@ -327,27 +329,37 @@ const compilationItems = computed<CoverItem[]>(() => formatCoverList(artist.valu
               <SButton
                 type="primary"
                 variant="secondary"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="!artist?.tracks.length || activeTab !== 'songs'"
+                :aria-label="t('common.playAll')"
+                :title="t('common.playAll')"
                 @click="handlePlayAll"
               >
                 <template #icon>
                   <IconLucidePlay />
                 </template>
-                {{ t("common.playAll") }}
+                <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
               </SButton>
               <SButton
                 v-if="canSubscribeArtist"
                 variant="secondary"
-                round
+                :round="!isPortrait"
+                :circle="isPortrait"
                 :disabled="artistSubBusy"
+                :aria-label="
+                  t(isArtistSubscribed ? 'collection.unsubscribe' : 'collection.subscribe')
+                "
+                :title="t(isArtistSubscribed ? 'collection.unsubscribe' : 'collection.subscribe')"
                 @click="handleToggleSubscribe"
               >
                 <template #icon>
                   <IconMaterialSymbolsFavoriteRounded v-if="isArtistSubscribed" />
                   <IconMaterialSymbolsFavoriteOutlineRounded v-else />
                 </template>
-                {{ t(isArtistSubscribed ? "collection.unsubscribe" : "collection.subscribe") }}
+                <template v-if="!isPortrait">
+                  {{ t(isArtistSubscribed ? "collection.unsubscribe" : "collection.subscribe") }}
+                </template>
               </SButton>
               <SDropdownMenu
                 :items="moreMenuItems"

@@ -21,8 +21,89 @@
 }
 
 .lg-menu-portal .lg-menu-inner {
-  max-height: min(65vh, 420px);
+  max-height: 100%;
   overflow-y: auto;
+}
+
+/* 右键瞬态上下文菜单：固定项高防挤压、隐藏连续分割线、限制最大宽度并在溢出时横向滚动显示 */
+.lg-ctx-portal {
+  max-width: var(--lg-ctx-max-w, 268px);
+}
+
+.lg-ctx-portal .lg-menu-main,
+.lg-ctx-portal .lg-menu-inner {
+  max-width: var(--lg-ctx-max-w, 268px) !important;
+  box-sizing: border-box;
+}
+
+.lg-menu-portal .lg-menu-item,
+.lg-menu-portal .lg-menu-sep,
+.lg-ctx-portal .lg-ctx-menu-header {
+  flex-shrink: 0;
+}
+
+.lg-menu-portal .lg-menu-sep + .lg-menu-sep {
+  display: none;
+}
+
+.lg-menu-portal .lg-menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.lg-ctx-portal .lg-ctx-menu-header {
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 10px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.lg-ctx-portal .lg-menu-item {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.lg-ctx-portal .lg-menu-item > span:first-child:not(:last-child) {
+  flex-shrink: 0;
+}
+
+.lg-ctx-portal .lg-menu-item > span:last-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lg-ctx-portal .lg-ctx-marquee-host {
+  overflow: hidden !important;
+  text-overflow: clip !important;
+  white-space: nowrap !important;
+}
+
+.lg-ctx-portal .lg-ctx-marquee-track {
+  display: inline-block;
+  will-change: transform;
+  animation: lg-ctx-marquee var(--lg-marquee-dur, 5s) linear infinite;
+}
+
+@keyframes lg-ctx-marquee {
+  0%,
+  18% {
+    transform: translate3d(0, 0, 0);
+  }
+  72%,
+  90% {
+    transform: translate3d(var(--lg-marquee-dx, 0px), 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 /* 顶部自适应玻璃导航栏（不覆盖内部子按钮自身的 SVG 折射滤镜） */
@@ -57,7 +138,7 @@
 
 /* 横屏底部播放控制栏 Liquid Glass 容器（薄透深浅磨砂底膜 + 高对比前景文字） */
 :root[data-ui-style="liquidGlass"] .lg-floating-player-bar {
-  background: rgba(252, 253, 255, 0.46) !important;
+  background: rgba(252, 253, 255, 0.32) !important;
   color: #0e1015;
   font-weight: 600;
   border-color: rgba(255, 255, 255, 0.34) !important;
@@ -74,7 +155,7 @@
 }
 
 :root[data-ui-style="liquidGlass"].dark .lg-floating-player-bar {
-  background: rgba(16, 18, 24, 0.5) !important;
+  background: rgba(16, 18, 24, 0.35) !important;
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.18) !important;
   box-shadow:

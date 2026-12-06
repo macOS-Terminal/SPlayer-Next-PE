@@ -24,10 +24,16 @@ import { applyLyricCjkTransform } from "@/utils/lyric/cjkTransform";
 import { isEAC3Codec, isLosslessCodec } from "@/utils/quality";
 import { applySpatialLyricOffset, extractTTMLSpatialOffset } from "@/utils/lyric/spatialOffset";
 import { applyWordRomanization } from "@/utils/lyric/wordRomanization";
-import { applyChineseRuby } from "@/utils/lyric/chineseRuby";
+import {
+  applyChineseRuby,
+  filterLinesRubyVisibility,
+  isWordPinyinRuby,
+  type PinyinTaggedWord,
+} from "@/utils/lyric/chineseRuby";
 
 export const useMediaStore = defineStore("media", () => {
   watchLyricPreference();
+  const settings = useSettingsStore();
 
   /** 当前歌曲轻量信息 */
   const track = shallowRef<Track | null>(null);
@@ -66,9 +72,14 @@ export const useMediaStore = defineStore("media", () => {
   /** 同步当前歌词源到主进程 */
   const syncToMain = (): void => {
     try {
+      const filteredLyrics = filterLinesRubyVisibility(
+        toRaw(parsedLyric.value),
+        settings.lyric.showRuby,
+        settings.lyric.chineseRuby,
+      );
       const payload = {
         track: track.value ? toRaw(track.value) : null,
-        lyric: toRaw(parsedLyric.value),
+        lyric: filteredLyrics,
         source: activeLyric.value ? toRaw(activeLyric.value) : null,
       };
       window.api.nowPlaying.update(payload);
@@ -76,6 +87,13 @@ export const useMediaStore = defineStore("media", () => {
       console.error("[media] syncToMain failed", error);
     }
   };
+
+  watch(
+    () => [settings.lyric.showRuby, settings.lyric.chineseRuby],
+    () => {
+      if (track.value && parsedLyric.value.length > 0) syncToMain();
+    },
+  );
 
   /**
    * 更新 track
@@ -223,7 +241,6 @@ export const useMediaStore = defineStore("media", () => {
     let authors: string[] = [];
     let detectedSpatialOffset = 0;
     let hasWordTiming = false;
-    const settings = useSettingsStore();
     if (source && input) {
       try {
         const currentCodec = detail.value?.quality?.codec || track.value?.quality?.codec;
@@ -283,8 +300,8 @@ export const useMediaStore = defineStore("media", () => {
         applyLyricLanguages(nextLines);
         // AMLL 只给行级 x-roman，逐词音译需要宿主按字形权重切分后才可用
         applyWordRomanization(nextLines);
-        // 中文拼音注音（Ruby），独立开关控制，默认关闭
-        applyChineseRuby(nextLines, settings.lyric.chineseRuby);
+        // 预先生成带 isPinyinRuby 标记的中文拼音，由渲染端与 syncToMain 按 settings.lyric.chineseRuby 独立显隐，实现与 showRuby 完全解耦且即时切换
+        applyChineseRuby(nextLines, true);
         authors = result.metadata.authors?.length
           ? result.metadata.authors
           : extractLyricAuthors(input.content, source.format);
@@ -309,6 +326,16 @@ export const useMediaStore = defineStore("media", () => {
     if (hasContent && cjkMode && cjkMode !== "none") {
       applyLyricCjkTransform(nextLines, cjkMode).then((transformed) => {
         if (token !== transformToken) return;
+        for (let i = 0; i < transformed.length; i++) {
+          const origWords = nextLines[i]?.words;
+          const nextWords = transformed[i]?.words;
+          if (!origWords || !nextWords) continue;
+          for (let j = 0; j < nextWords.length; j++) {
+            if (origWords[j] && isWordPinyinRuby(origWords[j])) {
+              (nextWords[j] as PinyinTaggedWord).isPinyinRuby = true;
+            }
+          }
+        }
         parsedLyric.value = transformed;
         syncToMain();
       });

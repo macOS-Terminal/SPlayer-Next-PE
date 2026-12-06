@@ -484,8 +484,7 @@ const resolveOnlineUrl = async (
     // 这正是《夜曲》等曲目「拉取很慢」的主因，且插件结果必然更低、一定会被丢弃。
     if (officialResolved.ok && !officialResolved.isTrial && isQualityShortfall(track, songLevel)) {
       const before = track.quality?.level;
-      const dolbyHopeless =
-        songLevel === "dolby" && rankOf(before) >= QUALITY_RANK.lossless;
+      const dolbyHopeless = songLevel === "dolby" && rankOf(before) >= QUALITY_RANK.lossless;
       if (!dolbyHopeless) {
         const upgradeTarget: QualityLevel = songLevel === "dolby" ? "hi-res" : songLevel;
         const upgraded = await resolveByPlugin(track, upgradeTarget, options.skipPluginIds ?? []);
