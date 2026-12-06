@@ -21,13 +21,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NODE_VERSION: 24.x
   PACKAGE_NAME: splayer-next-pe
 
 jobs:
   publish:
     name: Publish packages
-    # 仅在 Release 工作流成功时发布
+    # 仅在触发方工作流成功时发布
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event.workflow_run.conclusion == 'success'
@@ -39,19 +38,10 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
-      # workflow_run 触发时产物属于触发方运行，需按 run-id 下载
-      - name: Download release artifacts
-        uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
-          run-id: ${{ github.event.workflow_run.id || '' }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: 24.x
 
       - name: Resolve version
         id: version
@@ -65,6 +55,40 @@ jobs:
           VERSION="${VERSION#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "发布版本: $VERSION"
+
+      # 从 Release assets 直接下载，手动触发与自动触发都能取到成品
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh release download "v${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir artifacts \
+            --pattern "*.exe" \
+            --pattern "*.dmg" \
+            --pattern "*.zip" \
+            --pattern "*.AppImage" \
+            --pattern "*.deb" \
+            --pattern "*.rpm" \
+            --pattern "*.tar.gz" \
+            --pattern "*.pkg.tar.zst" \
+            --clobber || true
+          ls -1 artifacts || true
+
+      # Android APK 由独立的构建工作流产出，从其运行产物中取
+      - name: Download Android APK
+        uses: actions/download-artifact@v8
+        with:
+          name: SPlayer-Next-android
+          path: artifacts
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id || '' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
 
       - name: Upload artifacts to GitHub Packages
         env:
