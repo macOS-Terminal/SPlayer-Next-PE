@@ -104,6 +104,67 @@ const createNamespaceProxy = <T extends object>(
     },
   });
 
+/** 构造兼容 Electron `IpcResponse` 的成功响应 */
+const ipcOk = <T>(data: T): { success: true; data: T } => ({ success: true, data });
+
+/**
+ * 构造统计接口兜底实现，返回空集合避免首页启动阶段读取数组属性报错
+ * @param bridge - Android 原生桥接实例
+ * @returns 与 Electron StatsApi 兼容的统计接口
+ */
+const createAndroidStatsBridge = (bridge?: AndroidBridge): Window["api"]["stats"] => ({
+  recordPlay: () => {},
+  recordFavorite: () => {},
+  getStatsSummary: () =>
+    callBridge(bridge, "stats:getStatsSummary", [], () => ({
+      todayListenedMs: 0,
+      weekListenedMs: 0,
+      lastWeekListenedMs: 0,
+      totalListenedMs: 0,
+      weekPlayCount: 0,
+      totalPlayCount: 0,
+      weekFavoriteAdds: 0,
+      streakDays: 0,
+    })),
+  getTopTracks: (limit) => callBridge(bridge, "stats:getTopTracks", [limit], () => []),
+  getRecentTracks: (limit) => callBridge(bridge, "stats:getRecentTracks", [limit], () => []),
+  getLibraryStats: () =>
+    callBridge(bridge, "stats:getLibraryStats", [], () => ({
+      trackCount: 0,
+      albumCount: 0,
+      artistCount: 0,
+      totalDurationMs: 0,
+      totalFileSize: 0,
+      codecs: [],
+    })),
+  getPlayHistoryDaily: (days) => callBridge(bridge, "stats:getPlayHistoryDaily", [days], () => []),
+  getPlayHistoryHourly: () => callBridge(bridge, "stats:getPlayHistoryHourly", [], () => []),
+  getTopAlbums: (limit) => callBridge(bridge, "stats:getTopAlbums", [limit], () => []),
+  getTopArtists: (limit) => callBridge(bridge, "stats:getTopArtists", [limit], () => []),
+});
+
+/**
+ * 构造流媒体服务器接口兜底实现，返回空服务器列表避免读取 `servers` 报错
+ * @param bridge - Android 原生桥接实例
+ * @returns 与 Electron StreamingApi 兼容的流媒体接口
+ */
+const createAndroidStreamingBridge = (bridge?: AndroidBridge): Window["api"]["streaming"] =>
+  createNamespaceProxy<Window["api"]["streaming"]>("streaming", bridge, {
+    listServers: () => callBridge(bridge, "streaming:listServers", [], () => []),
+    loadServers: () =>
+      callBridge(bridge, "streaming:loadServers", [], () => ({
+        servers: [],
+        activeServerId: null,
+      })),
+    getSnapshot: () =>
+      callBridge(bridge, "streaming:getSnapshot", [], () => ({
+        songs: [],
+        albums: [],
+        artists: [],
+        playlists: [],
+      })),
+  });
+
 /**
  * 构造 Android 端音频播放桥接实现（优先转发原生媒体服务，缺失时回落 Web Audio）
  * @param bridge - Android 原生桥接实例
@@ -307,15 +368,23 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
       getPathForFile: () => "",
     },
     library: createNamespaceProxy("library", bridge, {
-      getTracks: () => callBridge(bridge, "library:getTracks", [], () => []),
-      getFolders: () => callBridge(bridge, "library:getFolders", [], () => []),
+      getTracks: () => callBridge(bridge, "library:getTracks", [], () => ipcOk([])),
+      getFolders: () => callBridge(bridge, "library:getFolders", [], () => ipcOk([])),
       getStats: () =>
-        callBridge(bridge, "library:getStats", [], () => ({
-          trackCount: 0,
-          albumCount: 0,
-          artistCount: 0,
-          totalSize: 0,
-        })),
+        callBridge(bridge, "library:getStats", [], () =>
+          ipcOk({
+            trackCount: 0,
+            albumCount: 0,
+            artistCount: 0,
+            totalSize: 0,
+          }),
+        ),
+      getTrackCount: () => callBridge(bridge, "library:getTrackCount", [], () => ipcOk(0)),
+      getRandomTrack: () => callBridge(bridge, "library:getRandomTrack", [], () => ipcOk(null)),
+      getRandomTracks: (limit) =>
+        callBridge(bridge, "library:getRandomTracks", [limit], () => ipcOk([])),
+      getAlbums: () => callBridge(bridge, "library:getAlbums", [], () => ipcOk([])),
+      getArtists: () => callBridge(bridge, "library:getArtists", [], () => ipcOk([])),
     }),
     playlist: createNamespaceProxy("playlist", bridge, {
       list: () => callBridge(bridge, "playlist:list", [], () => []),
@@ -388,11 +457,9 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
         cancel: (cacheKey) => callBridge(bridge, "cache:song:cancel", [cacheKey], () => undefined),
       },
     },
-    stats: createNamespaceProxy("stats", bridge),
+    stats: createAndroidStatsBridge(bridge),
     hotkey: createNamespaceProxy("hotkey", bridge),
-    streaming: createNamespaceProxy("streaming", bridge, {
-      listServers: () => callBridge(bridge, "streaming:listServers", [], () => []),
-    }),
+    streaming: createAndroidStreamingBridge(bridge),
     recognition: createNamespaceProxy("recognition", bridge),
     lastfm: createNamespaceProxy("lastfm", bridge),
     externalApi: {

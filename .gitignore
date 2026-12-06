@@ -32,3 +32,10 @@ package-lock.json
 # Code signing certificates
 *.pfx
 *.p12
+
+# Android 构建产物
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/web/

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+  <!-- 状态栏与导航栏透明，由 WebView 自行绘制以匹配安全区变量 -->
+  <style name="Theme.SPlayerNext" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <item name="android:windowBackground">@color/app_background</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+    <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="p">shortEdges</item>
+  </style>
+
+</resources>

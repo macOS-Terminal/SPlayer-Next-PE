@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("electron", () => ({ app: mocks.app }));
 vi.mock("@electron-toolkit/utils", () => ({ is: { dev: true } }));
 vi.mock("@main/store", () => ({ store: { get: vi.fn() } }));
-vi.mock("./paths", () => ({ defaultCacheDir: "cache" }));
+vi.mock("./paths", () => ({ defaultCacheDir: "cache", isPortableMode: false }));
 
 describe("HRTF 资源路径", () => {
   it("开发目录与打包目录均定位到分发的 joc 资源", async () => {

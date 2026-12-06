@@ -1,5 +1,10 @@
+import { installAndroidRuntime } from "./platform/android";
+
 /** 显示启动层并在首屏就绪后移交播放控制，避免静态导入 Vue 或业务模块 */
 export const bootstrap = async (): Promise<void> => {
+  // 必须在读取 window.api 之前安装 Android 适配层，WebView 容器没有 Electron preload 兜底
+  installAndroidRuntime();
+
   const splash = document.getElementById("app-loading")!;
   const root = document.getElementById("app")!;
   const logo = splash.querySelector<Element>(".splash-logo");

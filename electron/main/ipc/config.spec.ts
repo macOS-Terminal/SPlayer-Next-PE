@@ -129,6 +129,7 @@ vi.mock("@main/utils/nativeLoader", () => ({
 }));
 vi.mock("@main/utils/proxy", () => ({
   getNetworkProxyUrl: () => mocks.data.system.networkProxy.protocol,
+  getEffectiveProxyUrl: () => mocks.data.system.networkProxy.protocol,
   applyGlobalFetchProxy: vi.fn(async () => {}),
   applySessionsProxy: async () => {
     mocks.proxy = mocks.data.system.networkProxy.protocol;
@@ -325,5 +326,6 @@ it.each(["D:\\Lyrics", ""])("迁移旧版歌词库目录 %j 和开关", (repoDir
   expect(config.localLyric).toEqual({
     repoDirs: repoDir ? [repoDir] : [],
     enableLocalLyricOverride: !!repoDir,
+    matchLevel: "standard",
   });
 });

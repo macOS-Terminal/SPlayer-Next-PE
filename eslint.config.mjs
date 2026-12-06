@@ -14,6 +14,7 @@ export default defineConfig(
     "**/build/",
     "**/resources/",
     "**/public/",
+    "android/app/src/main/assets/web/",
     "vendor/applemusic-like-lyrics/",
     "vendor/lyric-kit/",
     "src/vendor/liquid-glass-ui/liquid-glass-ui.*",

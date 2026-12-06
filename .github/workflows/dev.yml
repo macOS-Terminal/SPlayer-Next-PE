@@ -135,5 +135,5 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.tar.gz
-            dist/*.pacman
+            dist/*.pkg.tar.zst
           if-no-files-found: ignore

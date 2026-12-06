@@ -458,15 +458,14 @@ describe("冷启动恢复操作代次", () => {
   it.each(["停止", "切歌"])("恢复进度期间手动%s，迟到 Seek 不触发自动播放", async (action) => {
     mocks.autoPlay = true;
     const { promise, resolve: finish } = Promise.withResolvers<unknown>();
-    mocks.seek.mockReturnValueOnce(promise);
+    mocks.request.mockReturnValueOnce(promise);
     const restoring = player.restoreLastTrack();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.seek).toHaveBeenCalledExactlyOnceWith(resumePosition);
 
     if (action === "停止") await player.stop();
     else await player.nextTrack();
     mocks.play.mockClear();
-    finish({ success: true });
+    finish({ data: [{ url: newUrl, freeTrialInfo: null }] });
     await restoring;
 
     expect(mocks.play).not.toHaveBeenCalled();
@@ -491,13 +490,10 @@ describe("冷启动恢复操作代次", () => {
 
       expect(mocks.load).toHaveBeenCalledExactlyOnceWith(
         newUrl,
-        expect.objectContaining({ autoPlay: false }),
+        expect.objectContaining({ autoPlay: true, startPosition: resumePosition }),
       );
-      expect(mocks.seek).toHaveBeenCalledExactlyOnceWith(resumePosition);
-      expect(mocks.play).toHaveBeenCalledOnce();
-      expect(mocks.seek.mock.invocationCallOrder[0]).toBeLessThan(
-        mocks.play.mock.invocationCallOrder[0]!,
-      );
+      expect(mocks.seek).not.toHaveBeenCalled();
+      // autoPlay 走 load 内部直接置为 playing，不再额外调用 play
       expect(status.state).toBe("playing");
       expect(status.position).toBe(resumePosition);
       expect(media.track?.id).toBe("current");

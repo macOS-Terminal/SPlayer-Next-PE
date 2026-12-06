@@ -1,6 +1,10 @@
 out
 dist
 
+android/app/src/main/assets/web/
+android/build/
+android/app/build/
+
 pnpm-lock.yaml
 LICENSE.md
 

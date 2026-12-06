@@ -25,6 +25,7 @@ vi.mock("@main/utils/nativeLoader", () => ({
 vi.mock("@main/utils/config", () => ({ getCoverCacheDir: () => "covers", isDev: true }));
 vi.mock("@main/utils/logger", () => ({
   playerLog: { info: vi.fn(), warn: vi.fn() },
+  systemLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   nativeLogsDir: "logs",
 }));
 vi.mock("@main/store", () => ({ store: { get: () => true } }));
@@ -44,7 +45,7 @@ describe("原生播放器初始化与重置", () => {
   });
 
   it("原生引擎使用代理解析 SOCKS5 目标域名，关闭代理后恢复直连", async () => {
-    const proxy = vi.spyOn(await import("@main/utils/proxy"), "getNetworkProxyUrl");
+    const proxy = vi.spyOn(await import("@main/utils/proxy"), "getEffectiveProxyUrl");
     proxy.mockReturnValue("socks5://127.0.0.1:7890");
     const { getEngine, syncEngineProxy } = await import("./engine");
     const engine = getEngine();

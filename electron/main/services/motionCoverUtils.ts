@@ -36,8 +36,24 @@ export interface QMMvMp4Entry {
   comm_url?: string[];
 }
 
-const ALBUM_EDITION_SUFFIX_RE =
-  /(?:\s*[([（【](?:[^)\]）】]*(?:version|deluxe|explicit|clean|remaster(?:ed)?|anniversary|expanded|special|platinum|bonus|edition|live|acoustic|single|ep|soundtrack|reissue|standard|explicit\s+version|纪念|豪华|精选|特别|典藏|重置|重制|现场)[^)\]）】]*)[)\]）】]|\s*[-–:]\s*(?:single|ep|deluxe(?:\s+edition)?|remaster(?:ed)?|anniversary(?:\s+edition)?)\b.*$)/gi;
+/** 发行版本修饰词，括号内、空格分隔与短横线分隔三种写法共用 */
+const ALBUM_EDITION_WORDS =
+  "(?:version|deluxe|explicit|clean|remaster(?:ed)?|anniversary|expanded|special|platinum|bonus|edition|live|acoustic|single|ep|soundtrack|reissue|standard|explicit\\s+version|纪念|豪华|精选|特别|典藏|重置|重制|现场)(?:版)?";
+
+/**
+ * 匹配专辑名末尾的发行版本修饰，支持括号包裹、`-`/`:` 分隔与空格分隔三种写法
+ * 例：`目标专辑 豪华版`、`Album (Deluxe)`、`Album - Single`
+ */
+const ALBUM_EDITION_SUFFIX_RE = new RegExp(
+  "(?:\\s*[([（【][^)\\]）】]*" +
+    ALBUM_EDITION_WORDS +
+    "[^)\\]）】]*[)\\]）】]" +
+    "|\\s*[-–:]\\s*(?:single|ep|deluxe(?:\\s+edition)?|remaster(?:ed)?|anniversary(?:\\s+edition)?)\\b.*$" +
+    "|\\s+" +
+    ALBUM_EDITION_WORDS +
+    "$)",
+  "gi",
+);
 
 /**
  * 剥离专辑名末尾的发行版本修饰后缀（如 Taylor's Version / Deluxe / Single 等），保留核心专辑名称

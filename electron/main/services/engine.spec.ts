@@ -35,9 +35,14 @@ vi.mock("@main/utils/config", () => ({
 vi.mock("@main/store", () => ({
   store: { get: (key: string) => (key === "player" ? mocks.playback : mocks.config) },
 }));
-vi.mock("@main/utils/proxy", () => ({ getNetworkProxyUrl: () => null }));
+vi.mock("@main/utils/proxy", () => ({
+  getNetworkProxyUrl: () => null,
+  getEffectiveProxyUrl: () => null,
+  syncProxyEnv: vi.fn(),
+}));
 vi.mock("@main/utils/logger", () => ({
   playerLog: { info: vi.fn(), warn: mocks.warn },
+  systemLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   nativeLogsDir: "logs",
 }));
 

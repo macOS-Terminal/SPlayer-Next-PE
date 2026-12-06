@@ -230,6 +230,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
+          # Release 标题使用纯版本号，不带 v 前缀
+          TITLE="$APP_VERSION"
           # 重跑场景：若同名 release 已存在则先删除，避免脏状态（保留 tag）
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes
@@ -237,7 +239,7 @@ jobs:
           if [ "$UPDATE_CHANNEL" != "latest" ]; then
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TAG" \
+              --title "$TITLE" \
               --generate-notes \
               --verify-tag \
               --prerelease \
@@ -245,7 +247,7 @@ jobs:
           else
             gh release create "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "$RELEASE_TAG" \
+              --title "$TITLE" \
               --generate-notes \
               --verify-tag \
               --draft \

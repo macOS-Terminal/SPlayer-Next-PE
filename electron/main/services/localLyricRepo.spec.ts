@@ -106,10 +106,11 @@ it("按歌手区分同名歌词，子目录中的新增、原地修改与删除�
   await writeFile(file, "[ti:夜曲]\n[ar:周杰伦]");
   await writeFile(join(sub, "翻唱.lys"), "[ti:夜曲]\n[ar:其他歌手]");
   await vi.waitFor(async () => expect(await matchLocalLyric(song)).toContain("周杰伦"));
+  // standard 模式要求歌手匹配：其他歌手的同名翻唱不应顶替周杰伦的原唱
   await writeFile(file, "[ti:新歌]\n[ar:周杰伦]");
   await vi.waitFor(async () => {
     expect(await matchLocalLyric({ ...song, title: "新歌" })).toContain("新歌");
-    expect(await matchLocalLyric(song)).toContain("其他歌手");
+    expect(await matchLocalLyric(song)).toBeNull();
   });
   await rm(file);
   await vi.waitFor(async () =>

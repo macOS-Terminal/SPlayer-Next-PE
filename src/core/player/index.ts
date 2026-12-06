@@ -803,25 +803,37 @@ export const seek = async (posMs: number, restartRound = false): Promise<boolean
   // 设置 seek 目标，屏蔽旧 position 推送
   seekTarget = posMs;
 
-  const result = await (restartRound
-    ? window.api.player.seek(posMs, true)
-    : window.api.player.seek(posMs));
-  if (token !== trackToken) return false;
-  if (result.success) {
-    status.position = posMs;
-    playback.setCurrentTime(posMs);
-    return true;
+  let applied = false;
+  try {
+    const result = await (restartRound
+      ? window.api.player.seek(posMs, true)
+      : window.api.player.seek(posMs));
+    if (token !== trackToken) return false;
+    if (result.success) {
+      applied = true;
+      status.position = posMs;
+      playback.setCurrentTime(posMs);
+      return true;
+    }
+    status.position = playback.setCurrentTime(previousPosition, { force: true });
+    if (result.error !== ErrorCode.LOAD_SUPERSEDED) {
+      return recoverFromSourceFailure(
+        {
+          error: result.error ?? ErrorCode.UNKNOWN,
+          position: posMs,
+          httpStatus: result.httpStatus,
+        },
+        restartRound,
+      );
+    }
+    return false;
+  } finally {
+    // IPC 抛错时也要解除 seek 冻结，否则进度插值会一直停在冻结状态
+    if (!applied && token === trackToken) {
+      seekTarget = null;
+      playback.setSeeking(false);
+    }
   }
-  seekTarget = null;
-  playback.setSeeking(false);
-  status.position = playback.setCurrentTime(previousPosition, { force: true });
-  if (result.error !== ErrorCode.LOAD_SUPERSEDED) {
-    return recoverFromSourceFailure(
-      { error: result.error ?? ErrorCode.UNKNOWN, position: posMs, httpStatus: result.httpStatus },
-      restartRound,
-    );
-  }
-  return false;
 };
 
 /**

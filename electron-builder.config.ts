@@ -31,6 +31,8 @@ if (updateChannel !== inferredUpdateChannel) {
 
 const LINUX_PACKAGE_NAME = "splayer-next-pe";
 const LINUX_ARTIFACT_NAME = `${LINUX_PACKAGE_NAME}-\${version}-\${arch}.\${ext}`;
+/** Arch 包使用 fpm 原生扩展名 .pkg.tar.zst，不走通用 ${ext} */
+const PACMAN_ARTIFACT_NAME = `${LINUX_PACKAGE_NAME}-\${version}-\${arch}.pkg.tar.zst`;
 /** Linux 打包冲突声明（与原版及 AUR 同名包互斥安装） */
 const LINUX_CONFLICTS_FPM_ARGS = [
   "--conflicts",
@@ -218,11 +220,15 @@ const config: Configuration = {
     desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
   pacman: {
-    artifactName: LINUX_ARTIFACT_NAME,
+    artifactName: PACMAN_ARTIFACT_NAME,
     packageName: LINUX_PACKAGE_NAME,
     fpm: LINUX_CONFLICTS_FPM_ARGS,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
+    // Arch 官方仓库统一使用 zstd，产物为 .pkg.tar.zst
+    compression: "zstd",
     depends: [
+      // 运行时由系统 electron 包提供，应用只携带自身资源
+      "electron",
       "gtk3",
       "libnotify",
       "nss",

@@ -86,6 +86,7 @@ vi.mock("@main/services/playerPreload", () => ({
 }));
 vi.mock("@main/utils/logger", () => ({
   playerLog: { info: vi.fn(), debug: vi.fn(), error: vi.fn() },
+  systemLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@main/services/media", () => ({
   setMetadata: mocks.metadata,
@@ -95,7 +96,10 @@ vi.mock("@main/services/media", () => ({
     mocks.mediaEvent = callback;
   },
 }));
-vi.mock("@main/services/nowPlaying", () => ({ prepareTransition: mocks.prepareTransition }));
+vi.mock("@main/services/nowPlaying", () => ({
+  prepareTransition: mocks.prepareTransition,
+  onPlayStateChange: vi.fn(),
+}));
 vi.mock("@main/services/device", () => ({
   cancelPendingReinit: vi.fn(),
   pauseForDeviceSwitch: (p: { pauseImmediately?: () => void }) => {
@@ -117,6 +121,7 @@ vi.mock("@main/utils/powerBlocker", () => ({ updatePowerBlocker: vi.fn() }));
 vi.mock("@main/services/lastfm", () => ({
   onTrackLoaded: vi.fn(),
   onStopped: vi.fn(),
+  onState: vi.fn(),
   onRepeatOneRestart: mocks.lastfmRestart,
 }));
 vi.mock("@main/services/neteaseScrobble", () => ({
@@ -130,6 +135,7 @@ vi.mock("@main/services/streaming/playback", () => ({
   startStreamingPlayback: mocks.streamingStart,
   stopStreamingPlayback: mocks.streamingStop,
   onStreamingSeek: vi.fn(),
+  onStreamingState: vi.fn(),
 }));
 vi.mock("@main/services/streaming/adapters/resolve", () => ({
   invalidateStreamingSession: vi.fn(),

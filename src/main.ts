@@ -8,7 +8,6 @@ import App from "./App.vue";
 import router from "./router";
 import i18n from "./i18n";
 
-import { installAndroidRuntime } from "./platform/android";
 import { useThemeStore } from "./stores/theme";
 import { useSettingsStore } from "./stores/settings";
 import { useHotkeyStore } from "./stores/hotkey";
@@ -16,8 +15,6 @@ import { initPlayer, playFiles, restoreLastTrack } from "./core/player";
 import { handleOrpheus } from "./services/orpheus";
 import { installHotkeyManager } from "./core/hotkey/manager";
 import { vRipple } from "./directives/ripple";
-
-installAndroidRuntime();
 
 const pinia = createPinia();
 pinia.use(piniaPersistedstate);
