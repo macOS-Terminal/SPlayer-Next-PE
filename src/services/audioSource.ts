@@ -53,11 +53,31 @@ const cacheKeyForTrack = (track: Track, songLevel: QualityLevel): string | null 
   if (track.source === "streaming" && track.serverId && track.originalId) {
     return `s:${track.serverId}:${track.originalId}:${track.serverRevision ? `r${track.serverRevision}` : ""}`;
   }
+  /**
+   * 曲目版本指纹
+   *
+   * 缓存只按「平台:ID:档位」建键时，一旦某次取址拿到的是翻唱/错版音频，
+   * 这份错音频会永远命中该键（真实案例：《夜曲》缓存里躺着 225s 的 vorbis 翻唱，
+   * 而原版是 227s，之后每次都直接播它）。
+   * 把标题+歌手+时长并入键，曲目信息或时长一变就自然走到新键，不再复用脏缓存。
+   * @returns 稳定短指纹
+   */
+  const versionTag = (() => {
+    const title = (track.title ?? "").trim();
+    const artists = (track.artists ?? []).map((a) => a.name).join("/");
+    if (!title) return "";
+    const seconds = Math.round((track.duration ?? 0) / 1000);
+    let hash = 0;
+    for (const ch of `${title}|${artists}|${seconds}`) {
+      hash = (hash * 31 + ch.codePointAt(0)!) | 0;
+    }
+    return `:v${(hash >>> 0).toString(36)}`;
+  })();
   if (track.source === "kugou" && track.id) {
-    return `o:kugou:${track.id}:${track.extId ?? ""}:${songLevel}`;
+    return `o:kugou:${track.id}:${track.extId ?? ""}:${songLevel}${versionTag}`;
   }
   if (isOnlinePlatform(track.source) && track.id) {
-    return `o:${track.source}:${track.id}:${songLevel}`;
+    return `o:${track.source}:${track.id}:${songLevel}${versionTag}`;
   }
   return null;
 };
