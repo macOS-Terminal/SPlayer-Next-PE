@@ -50,9 +50,10 @@ const copyStaticAssets = (): void => {
  */
 const buildApk = (release: boolean): void => {
   console.log(`[BuildAndroid] 构建 ${release ? "release" : "debug"} APK`);
-  const gradlew = process.platform === "win32" ? "gradlew.bat" : "./gradlew";
   const task = release ? "assembleRelease" : "assembleDebug";
-  execSync(`${gradlew} ${task}`, {
+  // 经 sh 调用避免依赖 gradlew 的可执行位，部分 checkout 环境会丢失该权限
+  const command = process.platform === "win32" ? `gradlew.bat ${task}` : `sh ./gradlew ${task}`;
+  execSync(command, {
     cwd: androidDir,
     stdio: "inherit",
     env: { ...process.env, ANDROID_HOME: process.env.ANDROID_HOME ?? "" },
