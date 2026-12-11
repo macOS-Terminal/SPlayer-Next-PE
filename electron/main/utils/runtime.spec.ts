@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   isPackaged: false,
-  appPath: "/repo/SPlayer-Next",
+  appPath: "/repo/SPlayer-Next" as string,
 }));
 
 vi.mock("electron", () => ({

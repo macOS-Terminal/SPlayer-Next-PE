@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   app: {
     isPackaged: false,
-    getAppPath: () => "/repo/SPlayer-Next",
+    getAppPath: (): string => "/repo/SPlayer-Next",
     getName: () => "SPlayer",
     getVersion: () => "1.0.0",
   },
