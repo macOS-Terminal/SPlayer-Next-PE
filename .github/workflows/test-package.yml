@@ -1,0 +1,141 @@
+# 手动触发的单目标验证构建：只产出 Linux x64 的 pacman 包（.pkg.tar.zst）
+# 用途：在不动 6 平台发布矩阵的前提下，快速验证 Arch 包修复是否生效
+name: Test Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "本次构建/发布的标题"
+        required: false
+        default: "Test"
+        type: string
+      tag:
+        description: "发布标签（同名 Release 会被覆盖重建，标记为 prerelease）"
+        required: false
+        default: "test"
+        type: string
+
+run-name: ${{ inputs.title || 'Test' }}
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: 24.x
+  RELEASE_TAG: ${{ inputs.tag || 'test' }}
+  RELEASE_TITLE: ${{ inputs.title || 'Test' }}
+
+concurrency:
+  group: test-package-${{ inputs.tag || 'test' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build linux-x64 pacman
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out git repository
+        uses: actions/checkout@v5
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: 安装系统依赖 (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libasound2-dev libdbus-1-dev libpipewire-0.3-dev libpulse-dev pkg-config clang \
+            rpm libarchive-tools
+
+      - name: Clean workspace
+        shell: bash
+        run: rm -rf dist out
+
+      - name: 移除 .npmrc
+        shell: bash
+        run: rm -f .npmrc
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 只构建 pacman 目标，其余 Linux 格式（AppImage/deb/rpm/tar.gz）跳过
+      - name: Build pacman package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: pnpm build:linux:pacman
+
+      # 产物体检：格式、体积、启动器指向、Chromium 许可全文是否已剔除
+      - name: Inspect artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="$(ls dist/*.pkg.tar.zst | head -n 1)"
+          echo "产物：$PKG"
+          ls -l "$PKG"
+          SIZE=$(stat -c%s "$PKG")
+          echo "体积：$SIZE 字节（$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1048576}') MiB）"
+          bsdtar -tf "$PKG" | head -30
+          echo "---- 启动器 ----"
+          bsdtar -xOf "$PKG" usr/bin/SPlayer-Next 2>/dev/null \
+            || bsdtar -xOf "$PKG" "$(bsdtar -tf "$PKG" | grep -E 'usr/bin/' | head -n 1)"
+          if bsdtar -tf "$PKG" | grep -q "LICENSES.chromium.html"; then
+            echo "::warning::产物里仍有 LICENSES.chromium.html（体积会回升约 19.2 MiB）"
+          else
+            echo "OK：未包含 LICENSES.chromium.html"
+          fi
+          for f in dist/*.pkg.tar.zst; do
+            echo "$(basename "$f")  sha256=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SPlayer-Next-linux-x64-pacman
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    name: Publish Test release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: SPlayer-Next-linux-x64-pacman
+          path: assets
+
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l assets
+          # 同名 Release 先清掉，避免重复资产（tag 一并清理）
+          gh release delete "$RELEASE_TAG" --yes --cleanup-tag || true
+          gh release create "$RELEASE_TAG" \
+            --title "$RELEASE_TITLE" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --notes "仅 x64 Arch 包（.pkg.tar.zst）的验证构建，来源 commit \`$GITHUB_SHA\`，运行记录 #$GITHUB_RUN_NUMBER。" \
+            assets/*.pkg.tar.zst
+          gh release view "$RELEASE_TAG" --json tagName,name,isPrerelease,assets \
+            --template '{{.tagName}} / {{.name}} / prerelease={{.isPrerelease}}{{"\n"}}{{range .assets}}{{.name}}  {{.size}} 字节{{"\n"}}{{end}}'
