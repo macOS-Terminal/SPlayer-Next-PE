@@ -163,7 +163,7 @@ export const defaultSystemConfig: SystemConfig = {
     onboardingCompleted: false,
     agreedAgreementVersion: 1,
     neteaseRealIp: false,
-    kugouLoginVersion: "standard",
+    kugouLoginVersion: "concept",
     networkProxy: {
       protocol: "off",
       host: "127.0.0.1",

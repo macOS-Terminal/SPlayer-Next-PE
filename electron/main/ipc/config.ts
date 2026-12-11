@@ -45,6 +45,7 @@ import { syncProxyEnv } from "@main/utils/proxy";
 import type { EqualizerSettings } from "@shared/types/settings";
 import { refreshPowerBlocker } from "@main/utils/powerBlocker";
 import { requestAllDataReset } from "@main/services/dataReset";
+import { cancelKugouQrLogin } from "@main/apis/kugou/modules/login_qr";
 
 /**
  * 应用配置写入后的副作用
@@ -69,6 +70,9 @@ const applyConfigChange = async (
       break;
     case "update.channel":
       syncUpdateChannel();
+      break;
+    case "system.kugouLoginVersion":
+      cancelKugouQrLogin();
       break;
     case "media.systemMediaControls":
       value ? enableMedia() : disableMedia();
