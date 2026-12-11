@@ -85,23 +85,39 @@ jobs:
       - name: Inspect artifact
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           PKG="$(ls dist/*.pkg.tar.zst | head -n 1)"
           echo "产物：$PKG"
           ls -l "$PKG"
           SIZE=$(stat -c%s "$PKG")
           echo "体积：$SIZE 字节（$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1048576}') MiB）"
-          bsdtar -tf "$PKG" | head -30
+          LIST="$(bsdtar -tf "$PKG")"
+          echo "$LIST" | head -40
+          echo "---- .PKGINFO ----"
+          bsdtar -xOf "$PKG" .PKGINFO || true
           echo "---- 启动器 ----"
-          bsdtar -xOf "$PKG" usr/bin/SPlayer-Next 2>/dev/null \
-            || bsdtar -xOf "$PKG" "$(bsdtar -tf "$PKG" | grep -E 'usr/bin/' | head -n 1)"
-          if bsdtar -tf "$PKG" | grep -q "LICENSES.chromium.html"; then
+          LAUNCHER="$(echo "$LIST" | grep -E '(^|/)SPlayer-Next$' | head -n 1 || true)"
+          echo "启动器路径：${LAUNCHER:-未找到}"
+          if [ -n "$LAUNCHER" ]; then
+            bsdtar -xOf "$PKG" "$LAUNCHER" || true
+          fi
+          # 硬性校验：资源以 asar 分发，且系统 electron 形态的启动器必须指向它
+          if ! echo "$LIST" | grep -q "resources/app.asar"; then
+            echo "::error::产物缺少 resources/app.asar"
+            exit 1
+          fi
+          if [ -n "$LAUNCHER" ] && ! bsdtar -xOf "$PKG" "$LAUNCHER" | grep -q "app.asar"; then
+            echo "::error::启动器未指向 resources/app.asar"
+            exit 1
+          fi
+          if echo "$LIST" | grep -q "LICENSES.chromium.html"; then
             echo "::warning::产物里仍有 LICENSES.chromium.html（体积会回升约 19.2 MiB）"
           else
             echo "OK：未包含 LICENSES.chromium.html"
           fi
           for f in dist/*.pkg.tar.zst; do
-            echo "$(basename "$f")  sha256=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+            SHA="$(sha256sum "$f" | cut -d' ' -f1)"
+            echo "体积 $SIZE 字节（$(awk -v s="$SIZE" 'BEGIN{printf "%.2f", s/1048576}') MiB），sha256 \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload artifact
