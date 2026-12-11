@@ -64,13 +64,53 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      # 有证书就注入，没有则 Gradle 会回退到 debug 证书（产物依然可安装）
+      - name: 准备 release 签名证书
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "未提供 ANDROID_KEYSTORE_BASE64，本次回退到 debug 证书签名"
+            exit 0
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          echo "::add-mask::$KEYSTORE_PASSWORD"
+          echo "::add-mask::$KEY_PASSWORD"
+          {
+            echo "SPLAYER_KEYSTORE_FILE=$KEYSTORE_PATH"
+            echo "SPLAYER_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "SPLAYER_KEY_ALIAS=$KEY_ALIAS"
+            echo "SPLAYER_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Build APK
         run: pnpm build:android
+
+      # 签名是本项目的既有缺陷：未配置 signingConfigs 时 Gradle 只产出
+      # app-release-unsigned.apk，用户拿到装不上。这里强制校验，防止再次回归
+      - name: 校验 APK 已签名并重命名
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(ls -1 android/app/build/outputs/apk/release/*.apk | head -1)
+          echo "构建产物: $APK"
+          APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
+          VERSION=$(node -p "require('./package.json').version")
+          OUT="SPlayer-Next-${VERSION}-android.apk"
+          cp "$APK" "$OUT"
+          echo "APK_NAME=$OUT" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SPlayer-Next-android
-          path: android/app/build/outputs/apk/**/*.apk
+          path: SPlayer-Next-*-android.apk
           if-no-files-found: error
           retention-days: 30

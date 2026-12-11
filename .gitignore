@@ -32,6 +32,9 @@ package-lock.json
 # Code signing certificates
 *.pfx
 *.p12
+*.jks
+*.keystore
+android/keystore.properties
 
 # Android 构建产物
 android/.gradle/
