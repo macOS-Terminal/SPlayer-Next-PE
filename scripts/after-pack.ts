@@ -36,7 +36,11 @@ const afterPack = async (context: AfterPackContext): Promise<void> => {
 
   // Arch 包使用系统 electron 运行时，剔除内置 Chromium
   if (context.targets.some((target) => target.name === "pacman")) {
-    await convertToSystemElectron(context.appOutDir);
+    await convertToSystemElectron(
+      context.appOutDir,
+      (context.packager.platformSpecificBuildOptions as { executableArgs?: string[] })
+        .executableArgs ?? [],
+    );
   }
 };
 
@@ -73,6 +77,9 @@ const RUNTIME_ENTRIES = [
   "v8_context_snapshot.bin",
   "vk_swiftshader_icd.json",
   "locales",
+  // Chromium 的第三方许可全文（约 20 MB）：运行时由系统 electron 包分发，
+  // 应用目录再带一份等于白占 19.77 MiB 安装体积
+  "LICENSES.chromium.html",
 ];
 
 /**
@@ -95,8 +102,12 @@ const hasAppAsar = async (appDir: string): Promise<boolean> => {
  * 运行时改为依赖系统 electron 包，应用目录只保留 resources 与原生模块，
  * 避免每个应用都塞一份完整 Chromium 运行时
  * @param appOutDir - electron-builder 产出的应用目录
+ * @param executableArgs - electron-builder 配置里的启动参数（替换二进制后需自行透传）
  */
-const convertToSystemElectron = async (appOutDir: string): Promise<void> => {
+const convertToSystemElectron = async (
+  appOutDir: string,
+  executableArgs: string[],
+): Promise<void> => {
   if (!(await hasAppAsar(appOutDir))) {
     console.warn("[AfterPack] 未找到 resources/app.asar，跳过 system-wide 转换");
     return;
@@ -107,9 +118,12 @@ const convertToSystemElectron = async (appOutDir: string): Promise<void> => {
   }
 
   // 启动器在安装后才执行，因此使用固定的安装路径而非打包期目录
+  // executableArgs 由 electron-builder 配置提供（--class 用于对齐 desktopName / StartupWMClass），
+  // 替换二进制后 electron-builder 不再生成启动器，这里必须自己带上
+  const extraArgs = executableArgs.map((arg) => ` ${arg}`).join("");
   const launcher = `#!/bin/sh
 # 启动系统提供的 electron 运行时，加载同目录 resources/app.asar
-exec ${SYSTEM_ELECTRON_LIB}/electron "$@" --app="${INSTALL_DIR}/resources/app.asar"
+exec ${SYSTEM_ELECTRON_LIB}/electron${extraArgs} "${INSTALL_DIR}/resources/app.asar" "$@"
 `;
   const launcherPath = join(appOutDir, APP_DIR_NAME);
   try {
