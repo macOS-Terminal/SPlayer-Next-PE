@@ -1,15 +1,18 @@
-import { is } from "@electron-toolkit/utils";
 import { app } from "electron";
 import path from "node:path";
 import { store } from "@main/store";
 import { defaultCacheDir, isPortableMode } from "./paths";
+import { isPackaged, resourcesRoot } from "./runtime";
 import type { JocSettings } from "@shared/types/joc";
 
 /**
  * 是否为开发环境
+ *
+ * 不以 `app.isPackaged` 直接判断：系统 electron 加载 app.asar 时该值为 false，
+ * 会把发行版误判成开发环境（日志落到 dev 目录、自动更新被禁用）
  * @returns boolean
  */
-export const isDev = is.dev;
+export const isDev = !isPackaged();
 
 /**
  * 解析随应用分发的 HRTF 路径，开发目录与原生模块使用相同根目录
@@ -18,8 +21,7 @@ export const isDev = is.dev;
  */
 export const getJocHrtfPath = (hrtf: JocSettings["hrtf"]): string =>
   path.join(
-    process.env.SPLAYER_RESOURCES_PATH ||
-      (app.isPackaged ? process.resourcesPath : path.join(process.cwd(), "resources")),
+    resourcesRoot(),
     "joc",
     `joc-hrtf-${hrtf}.jochrtf`,
   );

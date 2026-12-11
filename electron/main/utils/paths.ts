@@ -2,6 +2,7 @@ import { app } from "electron";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import type { AutoMixComponentId } from "@shared/types/automix";
+import { isPackaged } from "./runtime";
 
 /**
  * 解析并初始化便携模式
@@ -12,7 +13,7 @@ import type { AutoMixComponentId } from "@shared/types/automix";
  * @returns 是否处于便携模式
  */
 const resolvePortableMode = (): boolean => {
-  if (!app.isPackaged || process.platform !== "win32") return false;
+  if (!isPackaged() || process.platform !== "win32") return false;
   const exeDir = path.dirname(app.getPath("exe"));
   const sentinelPath = path.join(exeDir, ".portable");
   const portableUserData = path.join(exeDir, "UserData");

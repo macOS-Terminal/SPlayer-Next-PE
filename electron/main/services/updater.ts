@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { sendToMain } from "@main/utils/broadcast";
 import { store } from "@main/store";
 import { isDev, isMac, isPortable, isAppX } from "@main/utils/config";
+import { isPackaged, resourcesRoot } from "@main/utils/runtime";
 import { updaterLog } from "@main/utils/logger";
 import type { UpdateEvent, UpdateMeta, UpdateMode, UpdateState } from "@shared/types/update";
 import { UPDATE_CHANNELS, type UpdateChannel } from "@shared/types/settings";
@@ -88,11 +89,11 @@ const checkReleaseByGitHubApi = async (channel: UpdateChannel): Promise<UpdateMe
 /** 根据实际安装形式决定能力，解压版和开发环境只允许检查 */
 const getMode = (): UpdateMode => {
   if (isAppX) return "store";
-  if (!app.isPackaged || isDev || isMac || isPortable) return "external";
+  if (!isPackaged() || isDev || isMac || isPortable) return "external";
   if (process.platform === "win32") return "inApp";
   if (process.platform === "linux") {
     if (process.env.APPIMAGE) return "inApp";
-    const identity = join(process.resourcesPath, "package-type");
+    const identity = join(resourcesRoot(), "package-type");
     if (
       existsSync(identity) &&
       ["deb", "rpm", "pacman"].includes(readFileSync(identity, "utf8").trim())

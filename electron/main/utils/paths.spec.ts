@@ -15,6 +15,8 @@ vi.mock("electron", () => ({
     get isPackaged() {
       return state.isPackaged;
     },
+    // 未打包时入口是项目目录，不会以 .asar 结尾
+    getAppPath: () => "/repo/SPlayer-Next",
     getPath: (name: string) => {
       if (name === "exe") return state.exePath;
       if (name === "userData") return state.currentUserData;
