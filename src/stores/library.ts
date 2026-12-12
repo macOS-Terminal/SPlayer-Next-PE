@@ -155,6 +155,7 @@ export const useLibraryStore = defineStore("library", () => {
   /** 开始扫描 */
   const startScan = async (incremental = true): Promise<void> => {
     if (scanning.value) return;
+    subscribeScanProgress();
     scanning.value = true;
     scanProgress.value = { phase: "scanning", total: 0, scanned: 0 };
     try {
@@ -205,9 +206,9 @@ export const useLibraryStore = defineStore("library", () => {
 
   let unsubscribe: (() => void) | null = null;
 
-  /** 监听扫描进度 */
+  /** 两个缓存页面共用监听，避免页面卸载时漏掉扫描结果 */
   const subscribeScanProgress = (): void => {
-    unsubscribe?.();
+    if (unsubscribe) return;
     unsubscribe = window.api.library.onScanProgress((data) => {
       scanProgress.value = data;
       if (data.phase === "done") {
@@ -225,9 +226,12 @@ export const useLibraryStore = defineStore("library", () => {
     });
   };
 
-  const unsubscribeScanProgress = (): void => {
-    unsubscribe?.();
-    unsubscribe = null;
+  onScopeDispose(() => unsubscribe?.());
+
+  /** 首次进入页面时加载音乐库，已有曲目时只做增量扫描 */
+  const loadAndScan = async (): Promise<void> => {
+    if (!initialized.value) await load();
+    if (scanDirs.value.length > 0) await startScan(tracks.value.length > 0);
   };
 
   /** 删除曲目文件并刷新列表 */
@@ -363,8 +367,7 @@ export const useLibraryStore = defineStore("library", () => {
     cancelScan,
     addScanDir,
     removeScanDir,
-    subscribeScanProgress,
-    unsubscribeScanProgress,
+    loadAndScan,
     deleteTracks,
     applyTrackUpdates,
     getArtistAvatar,
