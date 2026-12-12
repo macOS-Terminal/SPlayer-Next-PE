@@ -1,6 +1,8 @@
 import type { SettingCategory } from "@/types/settings-schema";
 import { useSettingsStore } from "@/stores/settings";
+import { usePluginAccountStore } from "@/stores/pluginAccount";
 import PlatformAccount from "@/components/settings/custom/PlatformAccount.vue";
+import PluginAccounts from "@/components/settings/custom/PluginAccounts.vue";
 import SkipKeywordsConfig from "@/components/settings/custom/SkipKeywordsConfig.vue";
 import IconLucideSettings from "~icons/lucide/settings";
 
@@ -39,6 +41,15 @@ const otherCategory: SettingCategory = {
             "settings.platformLogin.loginQr",
             "settings.platformLogin.manualCookie",
           ],
+        },
+        {
+          key: "pluginAccounts",
+          type: "custom",
+          component: PluginAccounts,
+          fullWidth: true,
+          descriptionKey: "settings.platformLogin.desc",
+          keywords: ["settings.platformLogin.title", "settings.platformLogin.loginQr"],
+          visible: () => usePluginAccountStore().accounts.length > 0,
         },
       ],
     },

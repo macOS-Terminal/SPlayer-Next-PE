@@ -1,7 +1,7 @@
 import type { PluginsConfig } from "../types/plugin";
 
 /** 当前 Host API 级别；插件 `@apiLevel` 必须 ≤ 此值才加载 */
-export const HOST_API_LEVEL = 5;
+export const HOST_API_LEVEL = 6;
 
 /** 各动作的默认超时（毫秒）。新增动作时在此追加。 */
 export const ACTION_TIMEOUTS = {
@@ -11,6 +11,13 @@ export const ACTION_TIMEOUTS = {
   musicLyric: 15_000,
   musicPic: 15_000,
   musicComment: 15_000,
+  accountQr: 15_000,
+  accountQrCheck: 15_000,
+  accountProfile: 15_000,
+  accountLogout: 15_000,
+  libraryLiked: 20_000,
+  libraryPlaylists: 20_000,
+  libraryPlaylist: 20_000,
 } as const;
 
 /** 网络请求最大超时 */

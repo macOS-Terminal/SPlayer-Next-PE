@@ -24,6 +24,48 @@ const candidateSchema = z.looseObject({
 });
 
 /**
+ * 把插件返回的候选转换为可持久化的独立来源曲目
+ * @param pluginId - 插件标识
+ * @param source - 插件内的来源 key
+ * @param list - 插件返回的候选列表
+ * @param limit - 最多保留的条数
+ * @returns 去重并通过校验的曲目
+ */
+export const candidatesToTracks = (
+  pluginId: string,
+  source: string,
+  list: unknown[],
+  limit: number,
+): Track[] => {
+  const items: Track[] = [];
+  const seen = new Set<string>();
+  for (const candidate of list.slice(0, limit)) {
+    try {
+      // 队列会保留取数参数，限制单曲大小，避免把完整接口响应一并持久化。
+      const serialized = JSON.stringify(candidate);
+      if (!serialized || Buffer.byteLength(serialized, "utf8") > 8192) continue;
+      const parsed = candidateSchema.safeParse(JSON.parse(serialized));
+      if (!parsed.success || seen.has(parsed.data.id)) continue;
+      const musicInfo = parsed.data;
+      seen.add(musicInfo.id);
+      items.push({
+        id: `plugin:${[pluginId, source, musicInfo.id].map(encodeURIComponent).join(":")}`,
+        source: "plugin",
+        plugin: { pluginId, source, musicInfo },
+        title: musicInfo.name,
+        artists: musicInfo.singer ? [{ name: musicInfo.singer }] : [],
+        album: musicInfo.album ? { name: musicInfo.album } : undefined,
+        duration: musicInfo.durationMs ?? 0,
+        cover: musicInfo.cover,
+      });
+    } catch {
+      // 不可序列化的候选无法在重启后恢复，忽略该条结果。
+    }
+  }
+  return items;
+};
+
+/**
  * 搜索独立插件来源并转换为可持久化的曲目
  * @param args - 插件、来源、关键词与分页参数
  * @returns 曲目列表及分页信息
@@ -60,31 +102,7 @@ export const searchPluginTracks = async (args: PluginSearchArgs): Promise<Plugin
   }
   if (!Array.isArray(result?.list)) throw new Error("Invalid plugin search result");
 
-  const items: Track[] = [];
-  const seen = new Set<string>();
-  for (const candidate of result.list.slice(0, limit)) {
-    try {
-      // 队列会保留取数参数，限制单曲大小，避免把完整接口响应一并持久化。
-      const serialized = JSON.stringify(candidate);
-      if (!serialized || Buffer.byteLength(serialized, "utf8") > 8192) continue;
-      const parsed = candidateSchema.safeParse(JSON.parse(serialized));
-      if (!parsed.success || seen.has(parsed.data.id)) continue;
-      const musicInfo = parsed.data;
-      seen.add(musicInfo.id);
-      items.push({
-        id: `plugin:${[pluginId, source, musicInfo.id].map(encodeURIComponent).join(":")}`,
-        source: "plugin",
-        plugin: { pluginId, source, musicInfo },
-        title: musicInfo.name,
-        artists: musicInfo.singer ? [{ name: musicInfo.singer }] : [],
-        album: musicInfo.album ? { name: musicInfo.album } : undefined,
-        duration: musicInfo.durationMs ?? 0,
-        cover: musicInfo.cover,
-      });
-    } catch {
-      // 不可序列化的候选无法在重启后恢复，忽略该条结果。
-    }
-  }
+  const items = candidatesToTracks(pluginId, source, result.list, limit);
   const offset = (page - 1) * limit;
   const reportedTotal =
     Number.isSafeInteger(result.total) && result.total! >= 0 ? result.total! : undefined;
