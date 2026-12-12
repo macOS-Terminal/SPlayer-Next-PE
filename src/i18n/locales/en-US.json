@@ -1617,6 +1617,8 @@
       "left": "Left",
       "center": "Center",
       "right": "Right",
+      "top": "Top",
+      "bottom": "Bottom",
       "justify": "Justify"
     },
     "desktopLyricWordByWord": {
