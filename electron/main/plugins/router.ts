@@ -152,6 +152,21 @@ export const invokeMenu = async (args: PluginInvokeMenuArgs): Promise<MenuClickR
   return result;
 };
 
+/**
+ * 在已就绪的插件上调用任意动作
+ * @param rt - 插件运行时
+ * @param action - 动作名
+ * @param params - 动作入参
+ * @param timeoutMs - 超时毫秒数
+ * @returns 插件处理器的返回值
+ */
+export const callAction = <T = unknown>(
+  rt: PluginRuntime,
+  action: PluginAction,
+  params: unknown,
+  timeoutMs: number,
+): Promise<T> => callOn<T>(rt, action, params, timeoutMs);
+
 /** 在某插件上搜某源候选（host 元数据匹配用） */
 export const callMusicSearch = (rt: PluginRuntime, req: MusicSearchReq): Promise<MusicSearchRes> =>
   callOn<MusicSearchRes>(rt, "musicSearch", req, ACTION_TIMEOUTS.musicSearch);

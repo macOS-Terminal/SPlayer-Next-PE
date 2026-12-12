@@ -3,6 +3,7 @@ defineOptions({ name: "Favorites" });
 
 import type { CoverItem } from "@/types/artist";
 import { useUserStore } from "@/stores/user";
+import { encodePluginCollectionId, usePluginAccountStore } from "@/stores/pluginAccount";
 import {
   albumsToCoverItems,
   artistsToCoverItems,
@@ -18,6 +19,30 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
+const pluginAccount = usePluginAccountStore();
+
+/** 可展示歌单的已登录插件账号 */
+const playlistAccounts = computed(() =>
+  pluginAccount.loggedInAccounts.filter((account) => account.supportsPlaylists),
+);
+
+/** 内置账号或任一插件账号已登录 */
+const hasAccount = computed(() => user.isLoggedIn || playlistAccounts.value.length > 0);
+
+watch(
+  playlistAccounts,
+  (accounts) => {
+    for (const account of accounts) {
+      pluginAccount.ensurePlaylists(account.pluginId).catch((err) => {
+        console.warn("[favorites] 读取插件歌单失败", account.pluginId, err);
+      });
+    }
+  },
+  { immediate: true },
+);
+
+/** 插件歌单卡片对应的合集路由，键为卡片 ID */
+const pluginRoutes = new Map<string, string>();
 
 type FavTab = "playlist" | "album" | "artist";
 
@@ -41,12 +66,34 @@ const tabs = computed(() => [
   { key: "artist" satisfies FavTab, label: t("favorites.tabs.artist") },
 ]);
 
-const playlistItems = computed<CoverItem[]>(() =>
-  user.subscribedPlaylists.map((pl) => ({
+const playlistItems = computed<CoverItem[]>(() => {
+  const items = user.subscribedPlaylists.map((pl) => ({
     ...playlistToCoverItem(pl),
     subtitle: pl.trackCount ? t("common.totalSongs", { count: pl.trackCount }) : "",
-  })),
-);
+  }));
+  pluginRoutes.clear();
+  for (const account of playlistAccounts.value) {
+    for (const playlist of pluginAccount.playlists[account.pluginId] ?? []) {
+      const collectionId = encodePluginCollectionId(account.pluginId, account.source, playlist.id);
+      const id = `plugin:${collectionId}`;
+      pluginRoutes.set(
+        id,
+        `/collection/plugin/playlist/${encodeURIComponent(collectionId)}?name=${encodeURIComponent(playlist.name)}`,
+      );
+      const count = playlist.trackCount
+        ? t("common.totalSongs", { count: playlist.trackCount })
+        : "";
+      items.push({
+        id,
+        title: playlist.name,
+        cover: playlist.cover,
+        subtitle: [account.name, count].filter(Boolean).join(" · "),
+        trackCount: playlist.trackCount ?? 0,
+      });
+    }
+  }
+  return items;
+});
 
 const albumItems = computed<CoverItem[]>(() => albumsToCoverItems(user.albums));
 
@@ -80,7 +127,10 @@ const countMeta = computed(() => {
 });
 
 const handleClick = (item: CoverItem): void => {
-  if (activeTab.value === "artist") {
+  const pluginRoute = pluginRoutes.get(item.id);
+  if (pluginRoute) {
+    router.push(pluginRoute);
+  } else if (activeTab.value === "artist") {
     router.push(`/artist/netease/${encodeURIComponent(item.id)}`);
   } else {
     router.push(`/collection/netease/${activeTab.value}/${encodeURIComponent(item.id)}`);
@@ -98,7 +148,7 @@ const handleClick = (item: CoverItem): void => {
         </h1>
         <Transition name="fade" mode="out-in">
           <span
-            v-if="user.isLoggedIn"
+            v-if="hasAccount"
             :key="activeTab"
             class="flex items-center gap-1.5 text-sm text-on-surface-variant/50 truncate"
           >
@@ -110,7 +160,7 @@ const handleClick = (item: CoverItem): void => {
       <STabs :model-value="activeTab" :tabs="tabs" @update:model-value="onTabSwitch" />
     </div>
     <!-- 未登录 -->
-    <div v-if="!user.isLoggedIn" class="flex-1 flex items-center justify-center">
+    <div v-if="!hasAccount" class="flex-1 flex items-center justify-center">
       <div class="text-center text-on-surface-variant/60">
         <IconMaterialSymbolsFavoriteOutline class="size-12 mx-auto mb-3 opacity-30" />
         <div class="text-sm">{{ t("favorites.notLogin") }}</div>

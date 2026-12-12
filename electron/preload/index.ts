@@ -551,6 +551,13 @@ const api = {
      * @returns 可播放曲目及分页信息
      */
     search: (args: PluginSearchArgs) => ipcRenderer.invoke("plugin:search", args),
+    accountQr: (pluginId) => ipcRenderer.invoke("plugin:accountQr", pluginId),
+    accountQrCheck: (pluginId, key) => ipcRenderer.invoke("plugin:accountQrCheck", pluginId, key),
+    accountProfile: (pluginId) => ipcRenderer.invoke("plugin:accountProfile", pluginId),
+    accountLogout: (pluginId) => ipcRenderer.invoke("plugin:accountLogout", pluginId),
+    libraryLiked: (args) => ipcRenderer.invoke("plugin:libraryLiked", args),
+    libraryPlaylists: (args) => ipcRenderer.invoke("plugin:libraryPlaylists", args),
+    libraryPlaylist: (args) => ipcRenderer.invoke("plugin:libraryPlaylist", args),
     // 解析播放 URL
     resolveUrl: (args: PluginResolveUrlArgs) => ipcRenderer.invoke("plugin:resolveUrl", args),
     // 触发插件自定义菜单项

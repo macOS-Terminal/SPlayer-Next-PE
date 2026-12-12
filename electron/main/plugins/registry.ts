@@ -14,6 +14,7 @@ import { app } from "electron";
 import { writeFileSync as atomicWriteSync } from "atomically";
 import type {
   PlaybackEventKind,
+  PluginAccountCapability,
   PluginAction,
   PluginInfo,
   PluginManifest,
@@ -45,6 +46,24 @@ const manifestFile = (): string => path.join(pluginsRoot(), "manifest.json");
 
 /** 已内化为原生实现的旧版插件标识，启动时跳过加载以免冲突 */
 const BUILTIN_SUPERSEDED_PLUGINS = new Set(["matugen-next"]);
+
+/**
+ * 校验插件声明的平台账号，丢弃形状不合法的声明
+ * @param declared - 插件 register 传入的账号声明
+ * @returns 可展示的账号声明，不合法时为 null
+ */
+const parsePluginAccount = (declared: unknown): PluginAccountCapability | null => {
+  if (!declared || typeof declared !== "object") return null;
+  const { name, source, userIdLabel } = declared as Record<string, unknown>;
+  if (typeof name !== "string" || !name.trim() || name.length > 64) return null;
+  if (typeof source !== "string" || !source || source.length > 128) return null;
+  return {
+    name: name.trim(),
+    source,
+    userIdLabel:
+      typeof userIdLabel === "string" && userIdLabel.length <= 16 ? userIdLabel : undefined,
+  };
+};
 
 interface StoredManifest {
   version: 1;
@@ -118,6 +137,8 @@ export interface PluginRuntime {
   settings: PluginSettingItem[];
   /** 插件声明的菜单项，展示和执行时检查 ui 权限 */
   menus: PluginMenuItem[];
+  /** 插件声明的平台账号，展示和调用时检查 ui 权限 */
+  account: PluginAccountCapability | null;
   /** router 注册的 pending 调用 */
   pending: Map<
     string,
@@ -203,6 +224,7 @@ class PluginRegistry extends EventEmitter {
         controls: false,
         settings: [],
         menus: [],
+        account: null,
         pending: new Map(),
       });
     }
@@ -364,6 +386,7 @@ class PluginRegistry extends EventEmitter {
       controls: false,
       settings: [],
       menus: [],
+      account: null,
       pending: new Map(),
     };
     this.runtimes.set(manifest.id, rt);
@@ -471,6 +494,7 @@ class PluginRegistry extends EventEmitter {
     rt.controls = false;
     rt.settings = [];
     rt.menus = [];
+    rt.account = null;
 
     if (rt.enabled) await this.start(rt).catch(() => {});
     else this.setStatus(rt, { state: "disabled" });
@@ -585,6 +609,7 @@ class PluginRegistry extends EventEmitter {
           controls: rt.controls,
           settings: rt.settings,
           menus: rt.menus,
+          account: rt.account,
         });
         this.primePlaybackSubscriber(rt);
       },
@@ -631,21 +656,24 @@ class PluginRegistry extends EventEmitter {
             controls: rt.controls,
             settings: rt.settings,
             menus: rt.menus,
+            account: rt.account,
           });
         }
       },
-      onRegistered: ({ events, controls, settings, menus }) => {
+      onRegistered: ({ events, controls, settings, menus, account: declared }) => {
         const before = this.hasPlaybackSubscribers();
+        const account = parsePluginAccount(declared);
         rt.events = events;
         rt.controls = controls;
         rt.settings = settings;
         rt.menus = menus;
+        rt.account = account;
         if (rt.status.state === "ready") {
-          this.setStatus(rt, { ...rt.status, events, controls, settings, menus }, before);
+          this.setStatus(rt, { ...rt.status, events, controls, settings, menus, account }, before);
         } else {
           this.setStatus(
             rt,
-            { state: "ready", sources: {}, events, controls, settings, menus },
+            { state: "ready", sources: {}, events, controls, settings, menus, account },
             before,
           );
         }

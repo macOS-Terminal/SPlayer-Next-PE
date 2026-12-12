@@ -20,7 +20,19 @@ import type { CommentTab, MusicCommentItem } from "./comment";
  * 支持的插件动作
  */
 export type PluginAction =
-  "musicUrl" | "menuClick" | "musicSearch" | "musicLyric" | "musicPic" | "musicComment";
+  | "musicUrl"
+  | "menuClick"
+  | "musicSearch"
+  | "musicLyric"
+  | "musicPic"
+  | "musicComment"
+  | "accountQr"
+  | "accountQrCheck"
+  | "accountProfile"
+  | "accountLogout"
+  | "libraryLiked"
+  | "libraryPlaylists"
+  | "libraryPlaylist";
 
 /**
  * 音质等级
@@ -86,12 +98,29 @@ export interface PluginMenuItem {
   sources?: string[];
 }
 
+/**
+ * 插件声明的平台账号
+ *
+ * 声明后宿主在「平台登录」里展示该账号的扫码登录入口，
+ * 并从 `source` 指向的独立来源读取喜欢的歌曲与歌单
+ */
+export interface PluginAccountCapability {
+  /** 账号所属平台的展示名 */
+  name: string;
+  /** 账号曲库对应的独立来源 key（register.sources 中的键） */
+  source: string;
+  /** 用户标识的展示标签，缺省为 ID */
+  userIdLabel?: string;
+}
+
 /** 插件能力注册上报的载荷（worker → 主进程的 registered 消息与注册表回调共用） */
 export interface PluginRegistration {
   events: PlaybackEventKind[];
   controls: boolean;
   settings: PluginSettingItem[];
   menus: PluginMenuItem[];
+  /** 平台账号声明，未声明为 null */
+  account: PluginAccountCapability | null;
 }
 
 /** register 入参：按需声明音源、事件、控制、设置与菜单 */
@@ -101,6 +130,8 @@ export interface RegisterArgs {
   controls?: boolean;
   settings?: PluginSettingItem[];
   menus?: PluginMenuItem[];
+  /** 平台账号声明，传 null 撤销 */
+  account?: PluginAccountCapability | null;
 }
 
 /** 插件可用的播放面 */
@@ -207,6 +238,8 @@ export type PluginStatus =
       settings?: PluginSettingItem[];
       /** UI 类贡献的菜单项 */
       menus?: PluginMenuItem[];
+      /** 插件声明的平台账号 */
+      account?: PluginAccountCapability | null;
     }
   | { state: "error"; error: { code: string; message: string } }
   | { state: "disabled" };
@@ -363,6 +396,69 @@ export interface MusicCommentRes {
   limit: number;
 }
 
+/** accountQr：生成一张登录二维码 */
+export interface AccountQrRes {
+  /** 轮询二维码状态用的标识 */
+  key: string;
+  /** 二维码内容；也可以是 data:image 图片地址 */
+  content: string;
+}
+
+/** accountQrCheck：查询二维码状态，确认登录后由插件自行保存登录态 */
+export interface AccountQrCheckReq {
+  key: string;
+}
+export interface AccountQrCheckRes {
+  state: "expired" | "waiting" | "scanned" | "success";
+  nickname?: string;
+  avatarUrl?: string;
+}
+
+/** accountProfile：当前登录账号资料，未登录返回 null */
+export interface PluginAccountProfile {
+  userId: string;
+  nickname: string;
+  avatarUrl?: string;
+  isVip?: boolean;
+}
+
+/** libraryLiked：分页读取账号喜欢的歌曲 */
+export interface LibraryPageReq {
+  source: string;
+  /** 页码，从 1 开始 */
+  page: number;
+  limit: number;
+}
+
+/** 账号曲库中的歌单 */
+export interface PluginPlaylistInfo {
+  /** 该源内的歌单 id */
+  id: string;
+  name: string;
+  cover?: string;
+  description?: string;
+  creator?: string;
+  trackCount?: number;
+}
+
+/** libraryPlaylists：账号创建与收藏的歌单 */
+export interface LibraryPlaylistsReq {
+  source: string;
+}
+export interface LibraryPlaylistsRes {
+  list: PluginPlaylistInfo[];
+}
+
+/** libraryPlaylist：分页读取歌单歌曲 */
+export interface LibraryPlaylistReq extends LibraryPageReq {
+  /** 歌单 id */
+  id: string;
+}
+export interface LibraryPlaylistRes extends MusicSearchRes {
+  /** 歌单信息 */
+  info?: PluginPlaylistInfo;
+}
+
 /** Action → 请求/响应映射，用于 HostApi.on 的重载。新增动作时在此追加。 */
 export interface ActionIO {
   musicUrl: { req: MusicUrlReq; res: MusicUrlRes };
@@ -371,6 +467,13 @@ export interface ActionIO {
   musicLyric: { req: MusicLyricReq; res: MusicLyricRes };
   musicPic: { req: MusicPicReq; res: MusicPicRes };
   musicComment: { req: MusicCommentReq; res: MusicCommentRes };
+  accountQr: { req: Record<string, never>; res: AccountQrRes };
+  accountQrCheck: { req: AccountQrCheckReq; res: AccountQrCheckRes };
+  accountProfile: { req: Record<string, never>; res: PluginAccountProfile | null };
+  accountLogout: { req: Record<string, never>; res: void };
+  libraryLiked: { req: LibraryPageReq; res: MusicSearchRes };
+  libraryPlaylists: { req: LibraryPlaylistsReq; res: LibraryPlaylistsRes };
+  libraryPlaylist: { req: LibraryPlaylistReq; res: LibraryPlaylistRes };
 }
 
 /* 宿主暴露给插件的 API */
@@ -610,6 +713,23 @@ export interface PluginMatchCoverResult {
   error?: string;
 }
 
+export interface PluginLibraryPageArgs extends LibraryPageReq {
+  pluginId: string;
+}
+
+export interface PluginLibraryPlaylistsArgs {
+  pluginId: string;
+  source: string;
+}
+
+export interface PluginLibraryPlaylistArgs extends LibraryPlaylistReq {
+  pluginId: string;
+}
+
+export interface PluginLibraryPlaylistResult extends PluginSearchResult {
+  info?: PluginPlaylistInfo;
+}
+
 /** 插件市场条目 */
 export interface MarketPlugin {
   id: string;
@@ -675,6 +795,20 @@ export interface PluginsApi {
   matchLyric: (args: PluginMatchLyricArgs) => Promise<PluginMatchLyricResult>;
   /** 经插件兜底匹配封面：host 复用同一次匹配，再 musicPic */
   matchCover: (args: PluginMatchCoverArgs) => Promise<PluginMatchCoverResult>;
+  /** 生成插件账号的登录二维码 */
+  accountQr: (pluginId: string) => Promise<AccountQrRes>;
+  /** 查询插件账号的二维码状态 */
+  accountQrCheck: (pluginId: string, key: string) => Promise<AccountQrCheckRes>;
+  /** 读取插件账号资料，未登录返回 null */
+  accountProfile: (pluginId: string) => Promise<PluginAccountProfile | null>;
+  /** 退出插件账号 */
+  accountLogout: (pluginId: string) => Promise<void>;
+  /** 分页读取插件账号喜欢的歌曲 */
+  libraryLiked: (args: PluginLibraryPageArgs) => Promise<PluginSearchResult>;
+  /** 读取插件账号的歌单 */
+  libraryPlaylists: (args: PluginLibraryPlaylistsArgs) => Promise<PluginPlaylistInfo[]>;
+  /** 分页读取插件歌单的歌曲 */
+  libraryPlaylist: (args: PluginLibraryPlaylistArgs) => Promise<PluginLibraryPlaylistResult>;
   /** 拉取插件市场列表 */
   market: () => Promise<{ ok: boolean; plugins: MarketPlugin[]; error?: string }>;
   /** 订阅插件状态变化 */

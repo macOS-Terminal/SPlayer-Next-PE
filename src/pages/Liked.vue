@@ -6,8 +6,10 @@ import type { ContentScope } from "@/types/collection";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
+import { usePluginAccountStore } from "@/stores/pluginAccount";
 import { useStatusStore } from "@/stores/status";
 import { usePortraitMode } from "@/composables/usePortraitMode";
+import { toast } from "@/composables/useToast";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 import IconLucideListChecks from "~icons/lucide/list-checks";
@@ -17,18 +19,67 @@ const { t } = useI18n();
 const library = useLibraryStore();
 const user = useUserStore();
 const status = useStatusStore();
+const pluginAccount = usePluginAccountStore();
 const { isPortrait } = usePortraitMode();
 
+const PLUGIN_TAB_PREFIX = "plugin:";
+
+/** 可展示喜欢列表的已登录插件账号 */
+const likedAccounts = computed(() =>
+  pluginAccount.loggedInAccounts.filter((account) => account.supportsLiked),
+);
+
+/** 当前选中的插件账号，未选中或账号已失效时为空 */
+const selectedPluginId = ref<string | null>(null);
+const activeAccount = computed(
+  () => likedAccounts.value.find((account) => account.pluginId === selectedPluginId.value) ?? null,
+);
+
 /** 当前 tab */
-const tab = computed({
-  get: () => status.likedPageTab,
-  set: (v: ContentScope) => (status.likedPageTab = v),
+const tab = computed<string>({
+  get: () =>
+    activeAccount.value ? PLUGIN_TAB_PREFIX + activeAccount.value.pluginId : status.likedPageTab,
+  set: (v) => {
+    if (v.startsWith(PLUGIN_TAB_PREFIX)) {
+      selectedPluginId.value = v.slice(PLUGIN_TAB_PREFIX.length);
+    } else {
+      selectedPluginId.value = null;
+      status.likedPageTab = v as ContentScope;
+    }
+  },
 });
 
 const tabs = computed(() => [
   { key: "local", label: t("liked.tabs.local") },
   { key: "online", label: t("liked.tabs.online") },
+  ...likedAccounts.value.map((account) => ({
+    key: PLUGIN_TAB_PREFIX + account.pluginId,
+    label: account.name,
+  })),
 ]);
+
+/** 当前插件账号喜欢的歌曲 */
+const pluginTracks = computed<Track[]>(() =>
+  activeAccount.value ? (pluginAccount.likedTracks[activeAccount.value.pluginId] ?? []) : [],
+);
+
+const pluginLoading = computed(
+  () => !!activeAccount.value && pluginAccount.likedLoading[activeAccount.value.pluginId] === true,
+);
+
+/**
+ * 加载当前插件账号喜欢的歌曲
+ * @param force - 是否重新拉取
+ */
+const loadPluginLiked = (force = false): void => {
+  const account = activeAccount.value;
+  if (!account) return;
+  pluginAccount.ensureLiked(account.pluginId, force).catch((err) => {
+    toast.error(err instanceof Error ? err.message : String(err));
+  });
+};
+
+watch(activeAccount, () => loadPluginLiked(), { immediate: true });
 
 const searchQuery = ref("");
 
@@ -53,14 +104,23 @@ watch(
 );
 
 /** 当前 tab 的曲目 */
-const currentTracks = computed<Track[]>(() =>
-  tab.value === "local" ? localTracks.value : user.likedPlaylistTracks,
-);
+const currentTracks = computed<Track[]>(() => {
+  if (activeAccount.value) return pluginTracks.value;
+  return tab.value === "local" ? localTracks.value : user.likedPlaylistTracks;
+});
 
 const playbackContext = computed<PlaybackContext | undefined>(() => {
   if (tab.value === "local") {
     return {
       originId: "liked",
+      originType: "page",
+      originName: t("liked.title"),
+    };
+  }
+  if (activeAccount.value) {
+    return {
+      provider: "plugin",
+      originId: `liked:${activeAccount.value.pluginId}`,
       originType: "page",
       originName: t("liked.title"),
     };
@@ -88,7 +148,7 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 /** 更多菜单 */
 const moreMenuItems = computed<DropdownMenuItem[]>(() => {
   const items: DropdownMenuItem[] = [];
-  if (tab.value === "online") {
+  if (tab.value !== "local") {
     items.push({
       key: "refresh",
       label: t("common.refreshCache"),
@@ -105,7 +165,8 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
 
 const handleMoreMenu = (key: string): void => {
   if (key === "refresh") {
-    user.ensureLikedPlaylist(true);
+    if (activeAccount.value) loadPluginLiked(true);
+    else user.ensureLikedPlaylist(true);
   } else if (key === "batch") {
     songListRef.value?.enterBatch();
   }
@@ -203,6 +264,42 @@ const handleMoreMenu = (key: string): void => {
         <div class="text-center text-on-surface-variant/50">
           <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
           <div class="text-sm">{{ t("liked.empty.local") }}</div>
+        </div>
+      </div>
+      <!-- 插件账号 tab -->
+      <div
+        v-else-if="activeAccount && pluginTracks.length > 0"
+        :key="`plugin-list-${activeAccount.pluginId}`"
+        class="flex-1 min-h-0"
+      >
+        <SongList
+          ref="songListRef"
+          :items="pluginTracks"
+          :search-query="searchQuery"
+          :show-size="false"
+          source="plugin"
+          :playback-context="playbackContext"
+          enable-sort
+        />
+      </div>
+      <div
+        v-else-if="activeAccount && pluginLoading"
+        key="plugin-loading"
+        class="flex-1 flex items-center justify-center"
+      >
+        <div class="text-center text-on-surface-variant/60">
+          <SLoading class="text-4xl text-primary/70 mb-4 mx-auto block" />
+          <div class="text-sm">{{ t("common.loading") }}</div>
+        </div>
+      </div>
+      <div
+        v-else-if="activeAccount"
+        key="plugin-empty"
+        class="flex-1 flex items-center justify-center"
+      >
+        <div class="text-center text-on-surface-variant/50">
+          <IconMaterialSymbolsFavoriteOutlineRounded class="size-12 mx-auto mb-3 opacity-30" />
+          <div class="text-sm">{{ t("liked.empty.online") }}</div>
         </div>
       </div>
       <!-- 在线 tab -->
