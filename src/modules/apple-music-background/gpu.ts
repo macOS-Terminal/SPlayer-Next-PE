@@ -43,52 +43,96 @@ const colorDistSq = (
   return (2 + rm) * dr * dr + 4 * dg * dg + (3 - rm) * db * db;
 };
 
+const rgbToHsl = (r: number, g: number, b: number): [number, number, number] => {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const l = (mx + mn) * 0.5;
+  const d = mx - mn;
+  if (d < 1e-6) return [0, 0, l];
+  const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  let h = 0;
+  if (mx === r) {
+    h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+  } else if (mx === g) {
+    h = ((b - r) / d + 2) / 6;
+  } else {
+    h = ((r - g) / d + 4) / 6;
+  }
+  return [h, s, l];
+};
+
+const hue2rgb = (p: number, q: number, t: number): number => {
+  let tt = t;
+  if (tt < 0) tt += 1;
+  if (tt > 1) tt -= 1;
+  if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+  if (tt < 1 / 2) return q;
+  if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+  return p;
+};
+
+const hslToRgb = (h: number, s: number, l: number): [number, number, number] => {
+  if (s < 1e-6) return [l, l, l];
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+};
+
 /**
- * 正版 Apple Music 单色簇色彩校准：
- * 1. 通过凸映射亮度曲线把暗封面压稳（《那天下雨了》深邃不发亮）、亮封面打开通透度（《Shape of You》《Cruel Summer》）；
- * 2. 以目标亮度为中心重构并按自然彩度增益拉伸色差（而非等比缩放 RGB 导致粉彩变灰），
- *    同时保留亮封面上的深暗点缀簇（如《Shape of You》黑色色块）与暗暖封面的克制饱和度。
+ * 正版 Apple Music 锁色相 HSL 提纯校准（V17.1）：
+ * 1. 在 HSL 空间严格锁定原图色相 H（如《Harumeku》守住樱花粉不偏灰紫、《Bruno》守住带绿意的深海青蓝）；
+ * 2. 亮色系（avgLuma > 0.48）去灰提纯、拉开中间调通透感（如玻璃般清澈），并用同色系深暗调替代脏灰；
+ * 3. 暗色系（avgLuma <= 0.48）保留高纯色相与柔和环境光底噪，避免大面积暗部发脏或死黑。
  */
 const calibrateClusterColor = (
   r: number,
   g: number,
   b: number,
   avgLuma: number,
+  domHue: number,
 ): [number, number, number] => {
-  const lCur = lumaRgb(r, g, b);
-  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-  const isDarkAccent = Math.max(0, Math.min(1, (avgLuma - lCur - 0.22) / 0.26));
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const lPercep = lumaRgb(r, g, b);
+  const isBrightCover = avgLuma > 0.48;
+  const isDarkAccent = Math.max(0, Math.min(1, (avgLuma - lPercep - 0.24) / 0.25));
 
-  const lBase = Math.pow(Math.max(lCur, 1e-4), 1.16) * 0.65 + 0.04;
-  const darkLift = 0.048 * (1 - Math.min(1, Math.max(0, (avgLuma - 0.14) / 0.22)));
-  const lTarget =
-    isDarkAccent > 0.35
-      ? Math.max(0.015, Math.min(0.09, lCur * 0.5))
-      : Math.min(0.6, Math.max(0.11, lBase + darkLift));
+  // 严格锁定原图色相；仅当亮封面上的近黑色暗点缀色自身无色相时，微弱继承主色相防止发灰发脏
+  const hOut = isDarkAccent > 0.45 && s < 0.25 ? domHue : h;
 
-  const tHasHue = Math.min(1, Math.max(0, (chroma - 0.02) / 0.05));
-  const tPastel =
-    tHasHue *
-    (1 - Math.min(1, Math.max(0, (chroma - 0.1) / 0.34))) *
-    Math.min(1, Math.max(0, (lCur - 0.38) / 0.3));
-  const tVivid = Math.min(1, Math.max(0, (chroma - 0.45) / 0.35));
-  const chromaGain =
-    isDarkAccent > 0.35 ? 0.5 : 1.24 + 0.78 * tPastel - 0.16 * tVivid;
-
-  let nr = Math.min(0.94, Math.max(0, lTarget + (r - lCur) * chromaGain));
-  let ng = Math.min(0.94, Math.max(0, lTarget + (g - lCur) * chromaGain));
-  let nb = Math.min(0.94, Math.max(0, lTarget + (b - lCur) * chromaGain));
-
-  // 钳位后亮度回锁：防止高饱和青/蓝色（如《Shape of You》）因 R 通道归零钳位而反向推高整体亮度与霓虹感
-  const actualL = lumaRgb(nr, ng, nb);
-  if (actualL > lTarget + 0.005 && isDarkAccent <= 0.35) {
-    const s = lTarget / actualL;
-    nr *= s;
-    ng *= s;
-    nb *= s;
+  let lOut: number;
+  if (isDarkAccent > 0.4) {
+    lOut = Math.max(0.055, Math.min(0.14, l * 0.55));
+  } else if (isBrightCover) {
+    lOut = Math.min(0.64, Math.max(0.38, 0.24 + Math.pow(l, 1.05) * 0.46));
+  } else {
+    lOut = Math.min(0.42, Math.max(0.14, 0.08 + Math.pow(l, 1.12) * 0.48));
   }
 
-  return [nr, ng, nb];
+  let sOut: number;
+  if (s < 0.04) {
+    sOut = s;
+  } else if (isDarkAccent > 0.4) {
+    sOut = Math.min(0.55, Math.max(0.22, s * 0.85));
+  } else if (isBrightCover) {
+    sOut = Math.min(0.88, Math.max(s * 0.9, Math.pow(s, 0.68) * 0.88));
+  } else {
+    sOut = Math.min(0.86, Math.max(s * 1.1, Math.pow(s, 0.66) * 0.9));
+  }
+
+  let [nr, ng, nb] = hslToRgb(hOut, sOut, lOut);
+  const pLuma = lumaRgb(nr, ng, nb);
+  const maxPLuma = isBrightCover ? 0.6 : 0.38;
+  if (pLuma > maxPLuma && isDarkAccent <= 0.4) {
+    const ratio = maxPLuma / pLuma;
+    const lAdj = Math.max(0.2, lOut * (0.35 + 0.65 * ratio));
+    [nr, ng, nb] = hslToRgb(hOut, sOut, lAdj);
+  }
+
+  return [
+    Math.min(0.95, Math.max(0, nr)),
+    Math.min(0.95, Math.max(0, ng)),
+    Math.min(0.95, Math.max(0, nb)),
+  ];
 };
 
 /**
@@ -181,7 +225,7 @@ const extractAreaBlobs = (
         const d = colorDistSq(bin.r, bin.g, bin.b, c[0], c[1], c[2]);
         if (d < minD) minD = d;
       }
-      const score = minD * Math.pow(bin.count, 0.45) * (1 + bin.chroma * 0.45);
+      const score = minD * Math.pow(bin.count, 0.45) * (1 + bin.chroma * 0.55);
       if (score > bestScore) {
         bestScore = score;
         bestBin = bin;
@@ -230,7 +274,7 @@ const extractAreaBlobs = (
       sumG[bestK] = sumG[bestK]! + bin.g * bin.count;
       sumB[bestK] = sumB[bestK]! + bin.b * bin.count;
       sumW[bestK] = sumW[bestK]! + bin.count;
-      const cw = bin.count * (0.45 + bin.chroma * 1.8);
+      const cw = bin.count * (0.35 + bin.chroma * 2.4);
       chSumR[bestK] = chSumR[bestK]! + bin.r * cw;
       chSumG[bestK] = chSumG[bestK]! + bin.g * cw;
       chSumB[bestK] = chSumB[bestK]! + bin.b * cw;
@@ -244,25 +288,31 @@ const extractAreaBlobs = (
     }
   }
 
-  const clusters: Array<{ rgb: [number, number, number]; weight: number }> = [];
+  const rawClusters: Array<{ rgb: [number, number, number]; weight: number }> = [];
   for (let k = 0; k < BLOB_COUNT; k++) {
     const w = sumW[k]! / totalPx;
     if (w > 0.025) {
       const c = centroids[k]!;
       const cw = chSumW[k]!;
-      const cr = cw > 0 ? 0.55 * (chSumR[k]! / cw) + 0.45 * c[0] : c[0];
-      const cg = cw > 0 ? 0.55 * (chSumG[k]! / cw) + 0.45 * c[1] : c[1];
-      const cb = cw > 0 ? 0.55 * (chSumB[k]! / cw) + 0.45 * c[2] : c[2];
-      clusters.push({
-        rgb: calibrateClusterColor(cr, cg, cb, avgLuma),
-        weight: w,
-      });
+      const cr = cw > 0 ? 0.65 * (chSumR[k]! / cw) + 0.35 * c[0] : c[0];
+      const cg = cw > 0 ? 0.65 * (chSumG[k]! / cw) + 0.35 * c[1] : c[1];
+      const cb = cw > 0 ? 0.65 * (chSumB[k]! / cw) + 0.35 * c[2] : c[2];
+      rawClusters.push({ rgb: [cr, cg, cb], weight: w });
     }
   }
-  if (clusters.length === 0) {
+  if (rawClusters.length === 0) {
     return createDefaultModernBlobs();
   }
-  clusters.sort((a, b) => b.weight - a.weight);
+  rawClusters.sort((a, b) => b.weight - a.weight);
+  const [domHue] = rgbToHsl(
+    rawClusters[0]!.rgb[0],
+    rawClusters[0]!.rgb[1],
+    rawClusters[0]!.rgb[2],
+  );
+  const clusters = rawClusters.map((item) => ({
+    rgb: calibrateClusterColor(item.rgb[0], item.rgb[1], item.rgb[2], avgLuma, domHue),
+    weight: item.weight,
+  }));
 
   const out = new Float32Array(BLOB_COUNT * 4);
   for (let k = 0; k < BLOB_COUNT; k++) {
