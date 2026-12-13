@@ -373,11 +373,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :data-reduced-motion="settings.reducedMotion ? 'true' : 'false'"
         >
           <PlayerCover
-            :motion-variant="settings.player.landscapeImmersiveCover === 'off' ? 'square' : 'tall'"
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="landscapeMotionReady = $event"
           />
-          <!-- 沉浸封面右侧边缘与底部区域（贯通至左下角）两级渐进模糊羽化；顶部与左侧贴边保持清晰 -->
+          <!-- 沉浸封面左、右、下三边两级渐进模糊羽化（左侧克制、右侧紧致、底部贯通至左下角；仅顶部保持自然衔接） -->
           <template v-if="landscapeMaskActive">
             <div
               class="landscape-cover-pblur landscape-cover-pblur--tier1 pointer-events-none absolute inset-0 transition-opacity duration-600"
@@ -421,21 +420,21 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 左侧全屏沉浸封面底部控件区加深暗色遮罩（自歌名上方起渐变，右缘紧致羽化不渗透至歌词区） -->
+      <!-- 左侧全屏沉浸封面底部控件区暗色遮罩（起点微下移以保留歌名行附近柔化过渡，歌手名下方至进度条沉入深暗底色） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(51%,92vh)] h-[56%]"
+        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(51%,92vh)] h-[50%]"
         style="
           background: linear-gradient(
             to top,
-            rgba(0, 0, 0, 0.62) 0%,
-            rgba(0, 0, 0, 0.46) 28%,
-            rgba(0, 0, 0, 0.24) 56%,
-            rgba(0, 0, 0, 0.08) 78%,
+            rgba(0, 0, 0, 0.64) 0%,
+            rgba(0, 0, 0, 0.52) 34%,
+            rgba(0, 0, 0, 0.28) 62%,
+            rgba(0, 0, 0, 0.08) 82%,
             transparent 100%
           );
-          mask-image: linear-gradient(to right, #000 0%, #000 66%, transparent 96%);
-          -webkit-mask-image: linear-gradient(to right, #000 0%, #000 66%, transparent 96%);
+          mask-image: linear-gradient(to right, #000 0%, #000 82%, transparent 98%);
+          -webkit-mask-image: linear-gradient(to right, #000 0%, #000 82%, transparent 98%);
         "
         aria-hidden="true"
       />
@@ -616,46 +615,78 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: 0;
-  width: min(49%, 88vh);
-  height: 70%;
+  width: min(49.5%, 89vh);
+  height: 76%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   transform: translateX(0) scale(1);
   z-index: 0;
 }
 
-/* 对齐 3:4 竖版沉浸封面构图：适度收紧横向视野贴近左右主窗，顶部保留拱顶留白，保持主体相对歌名的垂直锚点 */
+/* 回退过度缩放以完整保留左右两扇彩窗与顶部拱顶呼吸空间，并使主体自然下沉衔接歌名上缘 */
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-still img),
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion),
 .landscape-cover-pblur-img {
-  object-position: 47% 44%;
-  transform: scale(1.06);
-  transform-origin: 48% 54%;
+  object-position: 50% 28%;
+  transform: scale(1);
+  transform-origin: 50% 50%;
   transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 右侧边缘与底部区域（含左下角）两级渐进模糊：先柔焦散开再融入暗底，顶部与左侧贴边保持清晰 */
+/* 左、右、下三边两级渐进模糊：左侧克制（约 5%–8% vw）、右侧后移收紧（约 42%–49.5% vw）、底部微下移贯通左下角 */
 .landscape-cover-pblur--tier1 {
   z-index: 4;
   mask-image:
-    linear-gradient(to right, transparent 0%, transparent 62%, rgb(0 0 0 / 0.85) 80%, #000 94%),
-    linear-gradient(to bottom, transparent 0%, transparent 56%, rgb(0 0 0 / 0.85) 76%, #000 92%);
+    linear-gradient(
+      to right,
+      #000 0%,
+      rgb(0 0 0 / 0.82) 5.5%,
+      transparent 14.5%,
+      transparent 84%,
+      rgb(0 0 0 / 0.78) 91%,
+      #000 97%
+    ),
+    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.84) 83%, #000 93%);
   mask-composite: add;
   -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, transparent 62%, rgb(0 0 0 / 0.85) 80%, #000 94%),
-    linear-gradient(to bottom, transparent 0%, transparent 56%, rgb(0 0 0 / 0.85) 76%, #000 92%);
+    linear-gradient(
+      to right,
+      #000 0%,
+      rgb(0 0 0 / 0.82) 5.5%,
+      transparent 14.5%,
+      transparent 84%,
+      rgb(0 0 0 / 0.78) 91%,
+      #000 97%
+    ),
+    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.84) 83%, #000 93%);
   -webkit-mask-composite: source-over;
 }
 
 .landscape-cover-pblur--tier2 {
   z-index: 5;
   mask-image:
-    linear-gradient(to right, transparent 0%, transparent 74%, rgb(0 0 0 / 0.92) 89%, #000 100%),
-    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.92) 86%, #000 100%);
+    linear-gradient(
+      to right,
+      #000 0%,
+      rgb(0 0 0 / 0.86) 3.5%,
+      transparent 9%,
+      transparent 89%,
+      rgb(0 0 0 / 0.9) 95%,
+      #000 100%
+    ),
+    linear-gradient(to bottom, transparent 0%, transparent 77%, rgb(0 0 0 / 0.92) 90%, #000 100%);
   mask-composite: add;
   -webkit-mask-image:
-    linear-gradient(to right, transparent 0%, transparent 74%, rgb(0 0 0 / 0.92) 89%, #000 100%),
-    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.92) 86%, #000 100%);
+    linear-gradient(
+      to right,
+      #000 0%,
+      rgb(0 0 0 / 0.86) 3.5%,
+      transparent 9%,
+      transparent 89%,
+      rgb(0 0 0 / 0.9) 95%,
+      #000 100%
+    ),
+    linear-gradient(to bottom, transparent 0%, transparent 77%, rgb(0 0 0 / 0.92) 90%, #000 100%);
   -webkit-mask-composite: source-over;
 }
 
@@ -664,7 +695,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-cover-pblur-img--tier2 {
-  filter: blur(22px);
+  filter: blur(20px);
+  transform: scale(1.025);
 }
 
 /* 动态视频封面在孤立合成层内启用同轮廓渐进 backdrop-filter，避免读取后方动态背景 */
@@ -674,20 +706,20 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-cover-pblur--tier2.landscape-cover-pblur--live {
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
 }
 
 .landscape-cover-scrim {
   z-index: 6;
   background: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 0.14) 0%,
-    transparent 20%,
-    transparent 50%,
-    rgba(0, 0, 0, 0.3) 70%,
-    rgba(0, 0, 0, 0.66) 88%,
-    rgba(0, 0, 0, 0.84) 100%
+    rgba(0, 0, 0, 0.12) 0%,
+    transparent 16%,
+    transparent 62%,
+    rgba(0, 0, 0, 0.24) 76%,
+    rgba(0, 0, 0, 0.56) 90%,
+    rgba(0, 0, 0, 0.78) 100%
   );
 }
 
@@ -707,21 +739,23 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   mask-image:
     linear-gradient(
       to right,
-      rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 68%,
-      rgb(0 0 0 / calc(1 - 0.18 * var(--immersive-feather))) 77%,
-      rgb(0 0 0 / calc(1 - 0.58 * var(--immersive-feather))) 86%,
-      rgb(0 0 0 / calc(1 - 0.9 * var(--immersive-feather))) 93%,
-      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 97%,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 0%,
+      rgb(0 0 0 / calc(1 - 0.75 * var(--immersive-feather))) 2.5%,
+      rgb(0 0 0 / calc(1 - 0.28 * var(--immersive-feather))) 6.5%,
+      rgb(0 0 0 / 1) 12%,
+      rgb(0 0 0 / 1) 85%,
+      rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 90%,
+      rgb(0 0 0 / calc(1 - 0.65 * var(--immersive-feather))) 95%,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 99.5%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     ),
     linear-gradient(
       to bottom,
       rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 56%,
-      rgb(0 0 0 / calc(1 - 0.18 * var(--immersive-feather))) 69%,
-      rgb(0 0 0 / calc(1 - 0.58 * var(--immersive-feather))) 83%,
-      rgb(0 0 0 / calc(1 - 0.9 * var(--immersive-feather))) 93%,
+      rgb(0 0 0 / 1) 72%,
+      rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 81%,
+      rgb(0 0 0 / calc(1 - 0.64 * var(--immersive-feather))) 89%,
+      rgb(0 0 0 / calc(1 - 0.92 * var(--immersive-feather))) 95%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     );
   -webkit-mask-composite: source-in;

@@ -141,13 +141,13 @@ const {
           :start-at="marqueeStartAt"
           :pause="APPLE_MARQUEE_PAUSE_MS"
           curve="apple"
-          class="max-w-full py-0.5 tracking-[0.15px]"
+          class="max-w-full tracking-[0.15px]"
           :class="
             props.headerOnly
-              ? 'font-semibold leading-[1.32] text-[clamp(18px,4.8vw,24px)] text-cover/95'
+              ? 'py-0.5 font-semibold leading-[1.32] text-[clamp(18px,4.8vw,24px)] text-cover/95'
               : props.portrait
-                ? 'font-semibold leading-[1.32] text-[clamp(21px,5.4vw,28px)] text-cover/95'
-                : 'font-medium leading-[1.26] text-[clamp(21px,2.75vh,26px)] text-white/95'
+                ? 'py-0.5 font-semibold leading-[1.32] text-[clamp(21px,5.4vw,28px)] text-cover/95'
+                : 'apple-landscape-title pt-0.5 pb-0 leading-[1.22] text-[clamp(21px,2.75vh,26px)] text-white/95'
           "
         >
           {{ displayTrack?.title }}
@@ -170,7 +170,7 @@ const {
               ? 'leading-[1.35] text-[clamp(15px,4vw,20px)] text-cover/60'
               : props.portrait
                 ? 'leading-[1.35] text-[clamp(17px,4.4vw,23px)] text-cover/60'
-                : 'mt-[3px] font-normal leading-[1.28] text-[clamp(19px,2.5vh,24px)] text-white/58'
+                : 'mt-[2px] font-normal leading-[1.26] text-[clamp(19px,2.5vh,24px)] text-white/58'
           "
         >
           <template v-if="artists.length">
@@ -498,6 +498,28 @@ const {
 </template>
 
 <style scoped>
+/* 横屏歌名优先匹配具备真实 Medium/SemiBold 字重的中文字体，并以 580 字重规避微软雅黑 500 向下回退至 400 的问题 */
+.apple-landscape-title {
+  font-family: var(
+    --user-font,
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "SF Pro Display",
+    "Segoe UI Variable",
+    "Noto Sans CJK SC",
+    "Source Han Sans SC",
+    "Source Han Sans CN",
+    "HarmonyOS Sans SC",
+    "MiSans",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    sans-serif
+  );
+  font-weight: 580;
+  font-variation-settings: "wght" 580;
+}
+
 .apple-transition-shine {
   color: transparent;
   background: linear-gradient(
