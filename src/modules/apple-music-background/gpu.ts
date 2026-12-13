@@ -52,14 +52,12 @@ export class BackgroundGpu {
   private readonly uClassic: WebGLUniformLocation | null;
 
   private prevPalette = new Float32Array([
-    0.14, 0.16, 0.22,
-    0.18, 0.22, 0.30,
-    0.22, 0.27, 0.36,
-    0.26, 0.31, 0.42,
-    0.16, 0.20, 0.28,
-    0.24, 0.28, 0.38,
-    0.30, 0.34, 0.44,
-    0.20, 0.24, 0.34,
+    0.16, 0.20, 0.28, 1.0,
+    0.22, 0.27, 0.36, 0.65,
+    0.26, 0.31, 0.42, 0.58,
+    0.14, 0.17, 0.24, 0.55,
+    0.30, 0.34, 0.44, 0.50,
+    0.20, 0.24, 0.34, 0.45,
   ]);
   private currPalette = new Float32Array(this.prevPalette);
   private paletteDirty = true;
@@ -177,9 +175,9 @@ export class BackgroundGpu {
   }
 
   /**
-   * 更新前后 8 色液态色板用于 680ms 切歌平滑过渡
-   * @param prev - 旧封面 8 色色板（长度 24）
-   * @param curr - 新封面 8 色色板（长度 24）
+   * 更新前后 6 组面积比例星云色板用于 680ms 切歌平滑过渡
+   * @param prev - 旧封面 6 组 RGBA 色板（长度 24）
+   * @param curr - 新封面 6 组 RGBA 色板（长度 24）
    */
   setPalette(prev: Float32Array, curr: Float32Array): void {
     this.prevPalette = prev;
@@ -218,8 +216,8 @@ export class BackgroundGpu {
         : this.outWidth / Math.max(1, this.outHeight);
 
     if (this.paletteDirty) {
-      if (this.uPrevColors) gl.uniform3fv(this.uPrevColors, this.prevPalette);
-      if (this.uCurrColors) gl.uniform3fv(this.uCurrColors, this.currPalette);
+      if (this.uPrevColors) gl.uniform4fv(this.uPrevColors, this.prevPalette);
+      if (this.uCurrColors) gl.uniform4fv(this.uCurrColors, this.currPalette);
       this.paletteDirty = false;
     }
 

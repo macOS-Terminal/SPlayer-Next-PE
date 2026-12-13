@@ -20,21 +20,19 @@ const COVER_TRANSITION_MS = 680;
 /** 歌词/纯封面模式过渡时长（毫秒） */
 const LYRICS_TRANSITION_MS = 450;
 
-/** 液态网格色板颜色数量（8 个封面真实代表色） */
-const PALETTE_COLOR_COUNT = 8;
-/** 液态网格色板浮点数组长度（8 × RGB） */
-const PALETTE_FLOAT_LEN = PALETTE_COLOR_COUNT * 3;
+/** 有机星云色板槽位数量（1 氛围基底 + 5 浮动星云） */
+const PALETTE_COLOR_COUNT = 6;
+/** 有机星云色板浮点数组长度（6 × RGBA，其中 A 为面积占比强度） */
+const PALETTE_FLOAT_LEN = PALETTE_COLOR_COUNT * 4;
 
-/** 默认回退 8 色液态色板（柔和中性蓝灰） */
+/** 默认回退 6 组面积比例星云色板（柔和中性蓝灰） */
 const DEFAULT_PALETTE = new Float32Array([
-  0.14, 0.16, 0.22,
-  0.18, 0.22, 0.30,
-  0.22, 0.27, 0.36,
-  0.26, 0.31, 0.42,
-  0.16, 0.20, 0.28,
-  0.24, 0.28, 0.38,
-  0.30, 0.34, 0.44,
-  0.20, 0.24, 0.34,
+  0.16, 0.20, 0.28, 1.0,
+  0.22, 0.27, 0.36, 0.65,
+  0.26, 0.31, 0.42, 0.58,
+  0.14, 0.17, 0.24, 0.55,
+  0.30, 0.34, 0.44, 0.50,
+  0.20, 0.24, 0.34, 0.45,
 ]);
 
 const clamp = (value: number, min: number, max: number): number => {
@@ -232,7 +230,7 @@ export const extractArtworkPalette = (
   const imageData = context.getImageData(0, 0, width, height);
   const { data } = imageData;
 
-  // 裁切 4% 外缘白边并在最多 48×48 网格上采样，确保极低 CPU 开销（<0.5ms/曲）
+  // 裁切 4% 外缘白边并在最多 48×48 网格上采样，确保单曲提取 < 0.5ms
   const marginX = Math.floor(width * 0.04);
   const marginY = Math.floor(height * 0.04);
   const spanW = Math.max(1, width - marginX * 2);
@@ -275,11 +273,11 @@ export const extractArtworkPalette = (
       pxR[n] = r;
       pxG[n] = g;
       pxB[n] = b;
-      // 6 维感知特征：RGB + 1.35× 色度偏移，拉大不同色相簇之间的距离
-      pxF0[n] = (r - luma) * 1.35;
-      pxF1[n] = (g - luma) * 1.35;
-      pxF2[n] = (b - luma) * 1.35;
-      pxW[n] = 0.35 + chroma * 2.4;
+      pxF0[n] = (r - luma) * 1.15;
+      pxF1[n] = (g - luma) * 1.15;
+      pxF2[n] = (b - luma) * 1.15;
+      // 尊重封面真实面积，同时温和加权色彩丰富区域，确保主色永远胜出
+      pxW[n] = 0.55 + chroma * 1.45;
       n++;
     }
   }
@@ -291,8 +289,8 @@ export const extractArtworkPalette = (
   const avgLuma = clamp(lumaSum / n, 0.03, 0.97);
   const mono = clamp(1 - chromaticCount / n / 0.1, 0, 1);
 
-  // 10 簇确定性 K-Means++ 聚类，充分捕获封面中的每一种真实颜色
-  const K = 10;
+  // 8 簇确定性 K-Means++ 聚类
+  const K = 8;
   const cR = new Float32Array(K);
   const cG = new Float32Array(K);
   const cB = new Float32Array(K);
@@ -420,7 +418,7 @@ export const extractArtworkPalette = (
   const clusters: Cluster[] = [];
   for (let k = 0; k < K; k++) {
     const area = pxCounts[k]! / n;
-    if (area < 0.012 || wSums[k]! <= 1e-5) continue;
+    if (area < 0.015 || wSums[k]! <= 1e-5) continue;
     const r = clamp(cR[k]!, 0, 1);
     const g = clamp(cG[k]!, 0, 1);
     const b = clamp(cB[k]!, 0, 1);
@@ -432,16 +430,19 @@ export const extractArtworkPalette = (
     return { palette: new Float32Array(DEFAULT_PALETTE), monochromeMix: mono, avgLuma };
   }
 
-  clusters.sort((a, b) => b.area * (0.55 + b.s * 1.1) - a.area * (0.55 + a.s * 1.1));
+  // 按真实面积 × 温和色彩权重排序，确保 c0 始终是封面真正的主色氛围基底
+  clusters.sort((a, b) => b.area * (0.75 + b.s * 0.55) - a.area * (0.75 + a.s * 0.55));
+  const dom = clusters[0]!;
 
-  // 贪心最大最小感知色差挑选 8 个最丰富、最真实的封面代表色
-  const selected: Cluster[] = [clusters[0]!];
+  // 挑选 5 团浮动有机星云：兼顾色相多样性与真实面积占比，抑制少量纯黑文字/符号喧宾夺主
+  const selected: Cluster[] = [dom];
   const remaining = clusters.slice(1);
   while (selected.length < PALETTE_COLOR_COUNT && remaining.length > 0) {
     let bestI = 0;
     let bestScore = -1;
     for (let i = 0; i < remaining.length; i++) {
       const cand = remaining[i]!;
+      const isMinorBlack = cand.l < 0.14 && cand.s < 0.25 && cand.area < 0.24 && dom.l > 0.3;
       let minRgbD = Infinity;
       let minHD = Infinity;
       for (const sItem of selected) {
@@ -450,8 +451,9 @@ export const extractArtworkPalette = (
         if (rgbD < minRgbD) minRgbD = rgbD;
         if (hD < minHD) minHD = hD;
       }
-      const div = minRgbD * 1.4 + minHD * 1.6 * Math.max(0.2, cand.s);
-      const score = div * (0.55 + cand.s * 1.15) * Math.pow(cand.area, 0.38);
+      const div = minRgbD * 1.15 + minHD * 1.45 * Math.max(0.2, cand.s);
+      let score = div * (0.6 + cand.s) * Math.pow(cand.area, 0.58);
+      if (isMinorBlack) score *= 0.18;
       if (score > bestScore) {
         bestScore = score;
         bestI = i;
@@ -459,56 +461,64 @@ export const extractArtworkPalette = (
     }
     selected.push(remaining.splice(bestI, 1)[0]!);
   }
+
+  // 单色/极简封面自动补充温和邻近明暗云团，绝不凭空生成异色或死黑
   while (selected.length < PALETTE_COLOR_COUNT) {
-    selected.push({ ...selected[selected.length % selected.length]! });
+    const idxPad = selected.length;
+    const lShift = idxPad % 2 === 1 ? 0.09 : -0.09;
+    const hShift = idxPad % 2 === 1 ? 0.025 : -0.025;
+    selected.push({
+      r: dom.r,
+      g: dom.g,
+      b: dom.b,
+      area: dom.area * 0.35,
+      h: (dom.h + hShift + 1) % 1,
+      s: dom.s,
+      l: clamp(dom.l + lShift, 0.08, 0.78),
+    });
   }
 
-  // 真色保真标定：深色封面保持深邃浓郁，纯白/浅色封面保持通透浅珠光（绝不凭空压出灰黑）
-  const isBrightCover = smoothstepRange(0.6, 0.88, avgLuma);
-  const isDarkCover = smoothstepRange(0.42, 0.16, avgLuma);
-  const lCeil = 0.48 + 0.29 * smoothstepRange(0.22, 0.78, avgLuma);
-
-  const calibrated: Array<{ h: number; s: number; l: number; r: number; g: number; b: number }> = [];
-  for (const c of selected) {
-    let sNew =
-      c.s > 0.05 ? Math.min(0.96, c.s * 1.24 + 0.04 * smoothstepRange(0.06, 0.35, c.s)) : c.s;
-    let lNew =
-      c.l > 0.68
-        ? 0.68 + (c.l - 0.68) * 0.28
-        : c.l * (0.86 - 0.2 * isDarkCover) + 0.025 * (1 - isDarkCover);
-
-    // 浅白底封面（如《勾指起誓》《反乌托邦》）：过滤极小面积黑线条，避免在纯白背景里凭空生成灰黑块
-    if (isBrightCover > 0.45 && c.area < 0.14 && lNew < 0.45) {
-      lNew = 0.58 + 0.1 * isBrightCover;
-      sNew *= 0.35;
-    }
-
-    const lFloor =
-      0.035 + 0.015 * (1 - isDarkCover) + 0.48 * isBrightCover * (c.area < 0.25 ? 1 : 0);
-    lNew = clamp(lNew, lFloor, lCeil);
-
-    const [r, g, b] = hslToRgb(c.h, sNew, lNew);
-    const rr = clamp(r, 0.015, 0.88);
-    const gg = clamp(g, 0.015, 0.88);
-    const bb = clamp(b, 0.015, 0.88);
-    const [oh, os, ol] = rgbToHsl(rr, gg, bb);
-    calibrated.push({ h: oh, s: os, l: ol, r: rr, g: gg, b: bb });
-  }
-
-  // 按色相环与明度排序，使相邻色块之间自然呈现丝滑和谐的多彩渐变过渡
-  calibrated.sort((a, b) => {
-    const ah = a.s > 0.08 ? a.h : -1;
-    const bh = b.s > 0.08 ? b.h : -1;
-    if (ah !== bh) return ah - bh;
-    return a.l - b.l;
-  });
+  const isBrightCover = smoothstepRange(0.62, 0.88, avgLuma);
+  const isDarkCover = smoothstepRange(0.4, 0.16, avgLuma);
+  const lCeil = 0.52 + 0.25 * smoothstepRange(0.22, 0.78, avgLuma);
 
   const palette = new Float32Array(PALETTE_FLOAT_LEN);
   for (let i = 0; i < PALETTE_COLOR_COUNT; i++) {
-    const c = calibrated[i]!;
-    palette[i * 3] = c.r;
-    palette[i * 3 + 1] = c.g;
-    palette[i * 3 + 2] = c.b;
+    const c = selected[i]!;
+    let hV = c.h;
+    let sV = c.s;
+    let lV = c.l;
+
+    // 少量纯黑元素（如《Divide》的黑色除号或白底封面的黑线条）转为同色系深邃暗影或柔白银雾，杜绝黑块污染
+    if (i > 0 && c.area < 0.25 && lV < 0.18 && sV < 0.25) {
+      if (isBrightCover > 0.45) {
+        hV = dom.h;
+        sV = dom.s * 0.4;
+        lV = 0.62 + 0.08 * isBrightCover;
+      } else if (dom.l > 0.28) {
+        hV = (dom.h - 0.025 + 1) % 1;
+        sV = Math.max(dom.s * 0.88, 0.45);
+        lV = Math.max(0.18, dom.l * 0.56);
+      }
+    }
+
+    const sNew =
+      sV > 0.05 ? Math.min(0.95, sV * 1.18 + 0.03 * smoothstepRange(0.06, 0.35, sV)) : sV;
+    let lNew =
+      lV > 0.66
+        ? 0.66 + (lV - 0.66) * 0.28
+        : lV * (0.76 - 0.12 * isDarkCover) + 0.03 * (1 - isDarkCover);
+
+    const lFloor = 0.05 + 0.48 * isBrightCover * (c.area < 0.3 ? 1 : 0);
+    lNew = clamp(lNew, lFloor, lCeil);
+
+    const [r, g, b] = hslToRgb(hV, sNew, lNew);
+    const strength = i === 0 ? 1.0 : clamp(0.32 + Math.sqrt(c.area) * 1.15, 0.32, 0.88);
+
+    palette[i * 4] = clamp(r, 0.02, 0.88);
+    palette[i * 4 + 1] = clamp(g, 0.02, 0.88);
+    palette[i * 4 + 2] = clamp(b, 0.02, 0.88);
+    palette[i * 4 + 3] = strength;
   }
 
   return { palette, monochromeMix: mono, avgLuma };
