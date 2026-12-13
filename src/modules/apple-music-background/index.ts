@@ -14,7 +14,7 @@ export interface BackgroundState {
 }
 
 /** 封面上传至 GPU 的最大缩略图边长（保持原始宽高比，减少显存与解码开销） */
-const MAX_COVER_SIZE = 300;
+const MAX_COVER_SIZE = 512;
 /** Apple Music 新版（modern）切歌封面交叉淡入时长（毫秒） */
 const COVER_TRANSITION_MS = 680;
 /** 歌词/纯封面模式过渡时长（毫秒） */
@@ -757,7 +757,7 @@ export class AppleMusicBackground {
     if (shouldDraw) {
       this.lastDraw = now;
       try {
-        this.gpu?.resize(this.cssWidth, this.cssHeight);
+        this.gpu?.resize(this.cssWidth, this.cssHeight, this.state.renderScale);
         this.gpu?.render({
           timeMs: this.animationTimeMs,
           coverMix: this.coverMix,

@@ -98,7 +98,7 @@ describe("背景会话生命周期", () => {
     decodes[0].resolve();
     await loading;
     const uploaded = gpu.setCover.mock.calls[0][0] as HTMLCanvasElement;
-    expect([uploaded.width, uploaded.height]).toEqual([300, 150]);
+    expect([uploaded.width, uploaded.height]).toEqual([512, 256]);
     expect(callbacks.size).toBe(1);
     frame(100);
     expect(gpu.render).toHaveBeenCalledOnce();
