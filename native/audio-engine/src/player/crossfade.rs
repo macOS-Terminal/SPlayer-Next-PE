@@ -117,8 +117,11 @@ impl InnerPlayer {
         let Some(output) = &self.output else {
             return Ok(None);
         };
-        let sample_rate = u64::from(output.sample_rate());
-        let channels = u64::from(output.channels());
+        // 输出格式先取值，后面 take_prepared 需要可变借用，不能再持有 self.output 的引用
+        let output_sample_rate = output.sample_rate();
+        let output_channels = output.channels();
+        let sample_rate = u64::from(output_sample_rate);
+        let channels = u64::from(output_channels);
         let rate = sample_rate * channels;
         let Some(playback) = self.playback.as_ref().map(Arc::clone) else {
             return Ok(None);
@@ -132,6 +135,10 @@ impl InnerPlayer {
         let Some(ready) = self.take_prepared(Some(id), source) else {
             return Ok(None);
         };
+        // 预载格式与当前输出流不一致时放弃过渡：混音必须跑在同一采样率上，否则滤波器系数全错
+        if u64::from(ready.shared.sample_rate()) != sample_rate {
+            return Ok(None);
+        }
         ensure!(ready.shared.output_ready(), "下一曲尚未准备好音频样本");
         let next_end = next_end_seconds
             .unwrap_or(ready.metadata.duration_secs)
@@ -223,6 +230,7 @@ impl InnerPlayer {
                 envelopes: automix
                     .as_ref()
                     .map(|plan| plan.envelopes.as_slice().try_into().unwrap()),
+                output_sample_rate,
                 gapless,
             },
         );
@@ -234,7 +242,8 @@ impl InnerPlayer {
             }
         };
         if let Some(plan) = &automix {
-            let lead_secs = (plan.out_start - self.position() - 0.25).clamp(0.35, 1.5) as f32;
+            // 变速器需要足够的预热时间，太晚插入会吞掉旧曲尾部的一小段，最快也要 0.8 秒
+            let lead_secs = (plan.out_start - self.position() - 0.25).clamp(0.8, 2.4) as f32;
             self.tempo
                 .lock()
                 .set_automix_ramp(1.0, auto_rate, lead_secs, false);

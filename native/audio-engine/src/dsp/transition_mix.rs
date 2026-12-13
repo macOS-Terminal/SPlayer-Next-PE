@@ -2,10 +2,96 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 
 use crate::decoder::transition_source::MixEnvelope;
 
+/// 软限幅的拐点，低于此电平完全透明
+const SOFT_KNEE: f32 = 0.9;
+
+/// 采样率无关的相关度平滑时长（毫秒），用于估计两路信号是否来自同一母带
+const CORRELATION_SMOOTH_MS: f32 = 20.0;
+
 /// S 型平滑步进曲线，两端斜率为零且严格保持 0 / 0.5 / 1 不动点，消除声部边界突变
 #[inline]
 fn smooth_step(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
+}
+
+/// 廉价软限幅：拐点以下完全透明，以上按有界有理曲线压缩到 1
+///
+/// 旧实现使用 `exp`，每个输出采样一次指数运算，且在拐点处二阶导数不连续，
+/// 高频密集段落会听出"发毛"。这里换成 `s / (1 + s)`，在拐点处值与一阶导都连续，
+/// 单调、有界、无过冲，代价是一次除法。
+/// @param sample - 混音后的单个采样
+/// @returns 保持符号且不超过 1 的采样
+#[inline]
+pub(crate) fn soft_clip(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
+    let level = sample.abs();
+    if level <= SOFT_KNEE {
+        return sample;
+    }
+    let span = 1.0 - SOFT_KNEE;
+    let over = (level - SOFT_KNEE) / span;
+    (SOFT_KNEE + span * over / (1.0 + over)).copysign(sample)
+}
+
+/// 相关度自适应的交叉曲线
+///
+/// 等功率曲线（cos/sin）假设两路信号不相关，功率相加恒定；但同专辑、同母带、
+/// 同一录音的不同段落高度相关，此时幅度相加，中点为 +3dB，是过载爆音的主要来源。
+/// 这里用短时归一化互相关在两条曲线之间连续插值：不相关走等功率，相关走线性。
+pub(crate) struct MixCurve {
+    cross: f32,
+    energy: f32,
+    coefficient: f32,
+}
+
+impl MixCurve {
+    /// 创建无历史的相关度估计
+    /// @param sample_rate - 输出采样率
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        let rate = sample_rate.max(8_000) as f32;
+        Self {
+            cross: 0.0,
+            energy: 0.0,
+            coefficient: 1.0 - (-1.0 / (rate * CORRELATION_SMOOTH_MS / 1000.0)).exp(),
+        }
+    }
+
+    /// 用同一时刻的两路采样更新相关度估计
+    /// @param outgoing - 当前曲采样
+    /// @param incoming - 下一曲采样
+    #[inline]
+    pub(crate) fn observe(&mut self, outgoing: f32, incoming: f32) {
+        let alpha = self.coefficient;
+        self.cross += (outgoing * incoming - self.cross) * alpha;
+        self.energy += ((outgoing * outgoing + incoming * incoming) * 0.5 - self.energy) * alpha;
+    }
+
+    /// 当前估计的相关系数，0 为不相关，1 为同相
+    /// @returns 零到一之间的相关系数
+    #[inline]
+    fn correlation(&self) -> f32 {
+        if self.energy <= 1e-7 {
+            return 0.0;
+        }
+        (self.cross / self.energy).clamp(0.0, 1.0)
+    }
+
+    /// 按总进度计算两路增益，相关时向线性曲线靠拢以避免中点过载
+    /// @param progress - 总进度
+    /// @returns 当前曲与下一曲的增益
+    #[inline]
+    pub(crate) fn gains(&self, progress: f32) -> [f32; 2] {
+        let p = progress.clamp(0.0, 1.0);
+        let (sin, cos) = (p * FRAC_PI_2).sin_cos();
+        // 留出 10% 余量，避免估计抖动导致曲线跳变
+        let weight = self.correlation() * 0.9;
+        [
+            cos * (1.0 - weight) + (1.0 - p) * weight,
+            sin * (1.0 - weight) + p * weight,
+        ]
+    }
 }
 
 /// 按总进度计算两路鼓、贝斯、人声、伴奏增益，贝斯先衰减旧曲低频再平滑切入新曲低频以免冲突
@@ -49,7 +135,7 @@ impl BandCrossover {
     /// @param sample_rate - 输出采样率
     /// @param channels - 输出声道数
     pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
-        let sr = sample_rate.max(1000) as f32;
+        let sr = sample_rate.max(8_000) as f32;
         let omega = TAU * 170.0_f32.min(sr * 0.25) / sr;
         let alpha = omega.sin() / (2.0 * FRAC_1_SQRT_2);
         let b0 = (1.0 + omega.cos()) / 2.0 / (1.0 + alpha);
@@ -180,7 +266,8 @@ impl KickSplit {
     /// @param sample_rate - 输出采样率
     /// @param channels - 输出声道数
     pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
-        let omega = TAU * 150.0 / sample_rate as f32;
+        let sr = sample_rate.max(8_000) as f32;
+        let omega = TAU * 150.0 / sr;
         let alpha = omega.sin() / (2.0 * FRAC_1_SQRT_2);
         let b0 = (1.0 + omega.cos()) / 2.0 / (1.0 + alpha);
         Self {
@@ -191,7 +278,7 @@ impl KickSplit {
                 -2.0 * omega.cos() / (1.0 + alpha),
                 (1.0 - alpha) / (1.0 + alpha),
             ],
-            history: vec![[0.0; 4]; channels],
+            history: vec![[0.0; 4]; channels.max(1)],
         }
     }
 
@@ -201,9 +288,11 @@ impl KickSplit {
     /// @returns 低频部分
     pub(crate) fn low(&mut self, sample: f32, channel: usize) -> f32 {
         let [b0, b1, b2, a1, a2] = self.coefficients;
-        let [x1, x2, y1, y2] = self.history[channel];
+        let len = self.history.len();
+        let slot = &mut self.history[channel % len];
+        let [x1, x2, y1, y2] = *slot;
         let high = b0 * sample + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-        self.history[channel] = [sample, x1, high, y1];
+        *slot = [sample, x1, high, y1];
         sample - high
     }
 }
@@ -223,6 +312,58 @@ pub(crate) fn level_curve(ratio: f32, progress: f32) -> [f32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    /// 软限幅在小信号上完全透明，大信号单调且有界
+    fn soft_clip_is_transparent_below_the_knee_and_bounded_above() {
+        assert_eq!(soft_clip(0.5), 0.5);
+        assert_eq!(soft_clip(-0.9), -0.9);
+        let mut previous = 0.9_f32;
+        for step in 1..=200 {
+            let value = soft_clip(0.9 + step as f32 * 0.02);
+            assert!(value >= previous, "{value} < {previous}");
+            assert!(value <= 1.0);
+            assert!(previous - value < 0.02);
+            previous = value;
+        }
+        assert!(soft_clip(f32::INFINITY).abs() <= 1.0);
+    }
+
+    #[test]
+    /// 拐点两侧的一阶导连续，避免硬拐角产生高频互调
+    fn soft_clip_keeps_the_first_derivative_continuous() {
+        let left = 0.9_f32;
+        let above = 0.9 + 1e-4;
+        let below = 0.9 - 1e-4;
+        let slope_below = (soft_clip(left) - soft_clip(below)) / 1e-4;
+        let slope_above = (soft_clip(above) - soft_clip(left)) / 1e-4;
+        assert!((slope_below - slope_above).abs() < 0.01);
+    }
+
+    #[test]
+    /// 不相关信号保持等功率，相关信号收敛到线性曲线
+    fn mix_curve_tracks_signal_correlation() {
+        let mut independent = MixCurve::new(48_000);
+        let mut correlated = MixCurve::new(48_000);
+        for index in 0..48_000 {
+            let a = (TAU * 220.0 * index as f32 / 48_000.0).sin();
+            let b = (TAU * 317.0 * index as f32 / 48_000.0).sin();
+            independent.observe(a, b);
+            correlated.observe(a, a);
+        }
+        let uncorrelated_gains = independent.gains(0.5);
+        let correlated_gains = correlated.gains(0.5);
+        let uncorrelated_power = uncorrelated_gains[0] * uncorrelated_gains[0]
+            + uncorrelated_gains[1] * uncorrelated_gains[1];
+        assert!(
+            (uncorrelated_power - 1.0).abs() < 0.02,
+            "{uncorrelated_power}"
+        );
+        // 相关信号在中点的幅度和应接近 1，而不是等功率曲线的 √2
+        let correlated_sum = correlated_gains[0] + correlated_gains[1];
+        assert!(correlated_sum < 1.05, "{correlated_sum}");
+        assert!(correlated_sum > 0.95, "{correlated_sum}");
+    }
 
     #[test]
     /// 底鼓分频保留 60 Hz 而滤掉踩镲频段

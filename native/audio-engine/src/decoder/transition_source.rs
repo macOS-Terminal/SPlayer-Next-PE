@@ -9,7 +9,7 @@ use super::buffer::Shared;
 use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
 use crate::dsp::transition_mix::{
-    level_curve, stem_gains, BandCrossover, KickSplit, TransitionTailFx,
+    level_curve, soft_clip, stem_gains, BandCrossover, KickSplit, MixCurve, TransitionTailFx,
 };
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
@@ -32,18 +32,6 @@ pub fn transition_reason(decision: u8) -> &'static str {
 /// 前导静音每个输出帧最多扫描的下一曲帧数，长静音可在过渡起点前跳完
 const INTRO_SCAN_FRAMES: u64 = 8;
 
-/// 混音后的柔性峰值保护，避免两首相关音频在等功率曲线中硬削波并隔离非有限采样
-fn soft_ceiling(sample: f32) -> f32 {
-    if !sample.is_finite() {
-        return 0.0;
-    }
-    let level = sample.abs();
-    if level <= 0.95 {
-        return sample;
-    }
-    (0.95 + 0.05 * (1.0 - (-(level - 0.95) / 0.05).exp())).copysign(sample)
-}
-
 /// 待提交到输出回调的过渡命令，所有内存均在控制线程分配
 struct TransitionCommand {
     next: Box<DecoderSampleReader>,
@@ -65,6 +53,7 @@ struct TransitionCommand {
     crossover_b: BandCrossover,
     tail_fx: TransitionTailFx,
     gain_smooth_alpha: f32,
+    sample_rate: u32,
     real_audio: bool,
     gapless: bool,
 }
@@ -103,6 +92,8 @@ pub struct TransitionPlan {
     pub auto_start_sample: Option<u64>,
     pub level_ratio: Option<f32>,
     pub envelopes: Option<[MixEnvelope; 8]>,
+    /// 提交时输出流的实际采样率，用于校验预载格式是否仍与设备一致
+    pub output_sample_rate: u32,
     /// 接续点为源音频终点
     pub gapless: bool,
 }
@@ -122,6 +113,7 @@ struct ActiveTransition {
     gains: [[f32; 5]; 2],
     smoothed_gains: [[f32; 5]; 2],
     levels: [f32; 2],
+    curve: MixCurve,
     last_a: [f32; 8],
     eof_hold: f32,
     cancelling: u64,
@@ -175,6 +167,16 @@ impl TransitionControl {
         self.cancel_requested.store(false, Ordering::Release);
         self.set_speed_ratio(1.0);
         let sample_rate = shared.sample_rate();
+        // 混音固定跑在输出采样率上，预载格式与设备不一致时宁可放弃过渡，也不要用错误的滤波系数出声
+        let output_rate = if plan.output_sample_rate == 0 {
+            sample_rate
+        } else {
+            plan.output_sample_rate
+        };
+        anyhow::ensure!(
+            output_rate == sample_rate,
+            "下一曲采样率与输出流不一致，放弃自动混音"
+        );
         let ch = shared.channels() as usize;
         let command = TransitionCommand {
             intro_frame: vec![0.0; ch],
@@ -187,6 +189,7 @@ impl TransitionControl {
             } else {
                 1.0
             },
+            sample_rate,
             real_audio: sample_rate >= 8_000,
             next: Box::new(DecoderSampleReader::new(shared)),
             earliest_sample: plan.earliest_sample,
@@ -335,6 +338,8 @@ impl TransitionSource {
                 self.speed_ratio = f64::from(f32::from_bits(
                     self.control.speed_ratio.load(Ordering::Acquire),
                 ));
+                // 曲线在命令移动进过渡状态前按同一采样率建好，避免二次读取已移出的字段
+                let curve = MixCurve::new(command.sample_rate);
                 let mut next = ActiveTransition {
                     command,
                     elapsed: 0,
@@ -350,6 +355,7 @@ impl TransitionSource {
                     gains: [[1.0; 5], [0.0; 5]],
                     smoothed_gains: [[1.0; 5], [0.0; 5]],
                     levels: [1.0; 2],
+                    curve,
                     last_a: [0.0; 8],
                     eof_hold: 1.0,
                     cancelling: 0,
@@ -422,7 +428,10 @@ impl TransitionSource {
             }
             None => {
                 // 原曲提前到达文件尾时用指数微衰减兜底，配合空间尾音防止样本硬切“戛然而止”
-                if transition.command.real_audio && !transition.command.gapless && transition.eof_hold > 0.0001 {
+                if transition.command.real_audio
+                    && !transition.command.gapless
+                    && transition.eof_hold > 0.0001
+                {
                     if channel_idx == 0 {
                         transition.eof_hold *= 0.9985;
                     }
@@ -477,8 +486,22 @@ impl TransitionSource {
             transition.command.next.next().unwrap_or(0.0)
         };
         let stems_b = transition.command.next.current_stems();
+        // 相关度估计按采样推进，帧末选增益；同母带素材自动靠向线性曲线，避免中点过载。
+        // 任一侧静音时相关度无定义，此时不更新估计：否则下一曲断流期间会被拖回等功率曲线，
+        // 恢复出声的那一帧增益会突然抬高，听感就是交接中途“被推了一下”。
+        if sample.abs() > 1e-4 && b.abs() > 1e-4 {
+            transition.curve.observe(sample, b);
+        }
         if !from_intro && transition.command.next.is_underrun() {
-            return Some(sample * transition.gains[0][3]);
+            // 下一曲暂时断流时保留当前曲的完整声部，不能只留下主干导致音色突变
+            let g = &transition.smoothed_gains;
+            let mut mixed = sample * g[0][3] * transition.levels[0];
+            if transition.command.envelopes.is_some() {
+                for index in 0..3 {
+                    mixed += stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
+                }
+            }
+            return Some(soft_clip(mixed));
         }
         if a.is_none() && transition.faded == 0 && (gapless || !transition.command.real_audio) {
             if transition.command.next.is_underrun() {
@@ -534,9 +557,13 @@ impl TransitionSource {
                 } else {
                     progress_now
                 };
-                (transition.gains[1][3], transition.gains[0][3]) = (p * FRAC_PI_2).sin_cos();
                 if let Some(spans) = transition.command.envelopes {
                     transition.gains = stem_gains(&spans, progress_now);
+                } else {
+                    // 相关度自适应的双路曲线：不相关走等功率，相关走线性，避免叠加中点 +3dB
+                    let curve = transition.curve.gains(p);
+                    transition.gains[0][3] = curve[0];
+                    transition.gains[1][3] = curve[1];
                 }
                 if transition.command.real_audio {
                     // 采样率无关的 4ms 一阶增益平滑，近零误差直接吸附目标值，防止切换尾端残留微弱爆音
@@ -563,7 +590,10 @@ impl TransitionSource {
             }
         }
         let g = &transition.smoothed_gains;
-        let mut mixed = if transition.command.real_audio && transition.command.envelopes.is_none() && !cancel_requested {
+        let mut mixed = if transition.command.real_audio
+            && transition.command.envelopes.is_none()
+            && !cancel_requested
+        {
             // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
             let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
             let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
@@ -578,12 +608,8 @@ impl TransitionSource {
         };
         if transition.command.envelopes.is_some() {
             for index in 0..3 {
-                mixed += stems_a[index]
-                    * (g[0][index] - g[0][3])
-                    * transition.levels[0];
-                mixed += stems_b[index]
-                    * (g[1][index] - g[1][3])
-                    * transition.levels[1];
+                mixed += stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
+                mixed += stems_b[index] * (g[1][index] - g[1][3]) * transition.levels[1];
             }
             mixed += transition.command.kick.low(stems_b[0], channel_idx)
                 * (g[1][4] - g[1][0])
@@ -592,7 +618,11 @@ impl TransitionSource {
         if transition.command.real_audio && !gapless && !cancel_requested {
             // 分轨模式下仅把旧曲旋律伴奏层送入扩散尾音，避免底鼓/人声浑浊；普通交叉淡化采用克制湿声
             let send_gain = ((progress_now - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
-            let wet_scale = if transition.command.envelopes.is_some() { 0.12 } else { 0.18 };
+            let wet_scale = if transition.command.envelopes.is_some() {
+                0.12
+            } else {
+                0.18
+            };
             let wet_gain = (1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0)) * wet_scale;
             let fx_source = if transition.command.envelopes.is_some() {
                 raw_sample - stems_a[0] - stems_a[1] - stems_a[2]
@@ -600,24 +630,30 @@ impl TransitionSource {
                 raw_sample
             };
             let dry_for_fx = fx_source * g[0][3] * transition.levels[0] * send_gain;
-            mixed += transition.command.tail_fx.process(dry_for_fx, channel_idx, wet_gain);
+            mixed += transition
+                .command
+                .tail_fx
+                .process(dry_for_fx, channel_idx, wet_gain);
         }
         if cancel_requested {
+            // 先在仍持有过渡状态时算出本采样，再交还借用去做取消，避免同一时刻两次可变借用
+            let out = soft_clip(mixed);
             if transition.cancelling >= self.cancel_samples
                 && transition.cancelling % self.channels == 0
             {
                 self.cancel_transition();
             }
-            return Some(soft_ceiling(mixed));
+            return Some(out);
         }
         transition.faded += 1;
         transition.fade_progress += self.speed_ratio;
-        if transition.fade_progress >= transition.command.fade_samples as f64
-            && transition.faded % self.channels == 0
-        {
+        let fade_done = transition.fade_progress >= transition.command.fade_samples as f64
+            && transition.faded % self.channels == 0;
+        let out = soft_clip(mixed);
+        if fade_done {
             self.finish_transition();
         }
-        Some(soft_ceiling(mixed))
+        Some(out)
     }
 }
 

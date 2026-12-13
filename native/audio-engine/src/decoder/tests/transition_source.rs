@@ -1,6 +1,21 @@
 use super::*;
 use crate::decoder::buffer::AudioChunk;
 
+/// 常数素材下相关度估计是瞬时的：c = 2ab/(a²+b²)，曲线按 0.9c 在等功率与线性之间插值
+/// @param a - 当前曲恒定幅度
+/// @param b - 下一曲恒定幅度
+/// @param progress - 交接进度 0..1
+/// @returns 当前曲与下一曲的增益
+fn blended_gains(a: f32, b: f32, progress: f32) -> (f32, f32) {
+    let c = 2.0 * a * b / (a * a + b * b);
+    let weight = 0.9 * c;
+    let (sin, cos) = (progress * FRAC_PI_2).sin_cos();
+    (
+        cos * (1.0 - weight) + (1.0 - progress) * weight,
+        sin * (1.0 - weight) + progress * weight,
+    )
+}
+
 /// 构造统一测试时间轴，人声在中点交接，其余声部沿完整窗口变化
 fn mix_envelopes() -> [MixEnvelope; 8] {
     let mut spans = [MixEnvelope {
@@ -417,10 +432,19 @@ fn skipped_stereo_intro_preserves_channel_order() {
 
 #[test]
 fn mixed_peak_has_a_smooth_ceiling() {
-    assert_eq!(soft_ceiling(0.8), 0.8);
-    assert!(soft_ceiling(1.3) < 1.0);
-    assert!(soft_ceiling(1.3) > soft_ceiling(1.0));
-    assert_eq!(soft_ceiling(-1.3), -soft_ceiling(1.3));
+    assert_eq!(soft_clip(0.8), 0.8);
+    assert!(soft_clip(1.3) < 1.0);
+    assert!(soft_clip(1.3) > soft_clip(1.0));
+    assert_eq!(soft_clip(-1.3), -soft_clip(1.3));
+    // 拐点处值与一阶导都连续：0.9 上下不得出现折角，否则密集高频会听出毛刺
+    let knee = 0.9_f32;
+    assert!((soft_clip(knee) - knee).abs() < 1e-6);
+    let below = (soft_clip(knee) - soft_clip(knee - 1e-4)) / 1e-4;
+    let above = (soft_clip(knee + 1e-4) - soft_clip(knee)) / 1e-4;
+    assert!(
+        (below - above).abs() < 0.01,
+        "slope jumps at knee: {below} vs {above}"
+    );
 }
 
 #[test]
@@ -467,7 +491,8 @@ fn underrun_keeps_outgoing_gain_and_resumes_the_envelope() {
     for _ in 0..60 {
         source.next();
     }
-    let expected = 0.6 * (0.59 * FRAC_PI_2).cos();
+    let (outgoing, _) = blended_gains(0.6, 0.4, 0.59);
+    let expected = 0.6 * outgoing;
     for _ in 0..20 {
         assert!((source.next().unwrap() - expected).abs() < 0.0001);
     }
@@ -501,7 +526,8 @@ fn outgoing_eof_does_not_jump_incoming_gain_to_full_volume() {
     for _ in 0..50 {
         source.next();
     }
-    assert!((source.next().unwrap() - 0.4 * FRAC_PI_2.sin() / 2.0_f32.sqrt()).abs() < 0.0001);
+    let (_, incoming) = blended_gains(0.6, 0.4, 0.5);
+    assert!((source.next().unwrap() - 0.4 * incoming).abs() < 0.0001);
     assert!(!signals.completed.load(Ordering::Acquire));
 }
 
@@ -540,7 +566,9 @@ fn changing_speed_preserves_gain_and_scales_remaining_fade() {
     }
     control.set_speed_ratio(2.0);
     source.begin_callback();
-    assert!((source.next().unwrap() - 1.0 / 2.0_f32.sqrt()).abs() < 0.0001);
+    let (outgoing, incoming) = blended_gains(0.6, 0.4, 0.5);
+    let expected = 0.6 * outgoing + 0.4 * incoming;
+    assert!((source.next().unwrap() - expected).abs() < 0.0001);
     for _ in 0..24 {
         source.next();
     }
