@@ -4,8 +4,13 @@ import { ipcMain } from "electron";
 import { clearNeteaseCookies, mergeNeteaseCookies } from "@main/apis/netease";
 import { cookieToJson } from "@main/apis/netease/core/cookie";
 import { clearQQMusicCookies, mergeQQMusicCookies } from "@main/apis/qqmusic";
-import { clearKugouSession, mergeKugouSession } from "@main/apis/kugou";
-import { openNeteaseLoginWindow } from "@main/window/login";
+import { clearKugouSession, saveKugouLogin } from "@main/apis/kugou";
+import {
+  openKugouLoginWindow,
+  openNeteaseLoginWindow,
+  openQQMusicLoginWindow,
+  parseKugouCookieRecord,
+} from "@main/window/login";
 import { coreLog } from "@main/utils/logger";
 import type { ApiPlatform } from "@shared/types/apis";
 import { callPlatformApi } from "@main/services/platformApi";
@@ -34,6 +39,18 @@ export const registerApisIpc = (): void => {
         const cookies = await openNeteaseLoginWindow();
         if (!cookies) return { ok: false, error: "canceled" };
         mergeNeteaseCookies(cookies);
+        return { ok: true };
+      }
+      if (platform === "qqmusic") {
+        const cookies = await openQQMusicLoginWindow();
+        if (!cookies) return { ok: false, error: "canceled" };
+        mergeQQMusicCookies(cookies);
+        return { ok: true };
+      }
+      if (platform === "kugou") {
+        const cookies = await openKugouLoginWindow();
+        if (!cookies) return { ok: false, error: "canceled" };
+        saveKugouLogin(cookies);
         return { ok: true };
       }
       return { ok: false, error: "unsupported platform" };
@@ -65,10 +82,11 @@ export const registerApisIpc = (): void => {
       return { ok: true };
     }
     if (platform === "kugou") {
-      if (!parsed.token || !parsed.userid) {
+      const normalized = parseKugouCookieRecord(parsed);
+      if (!normalized) {
         return { ok: false, error: "missing token or userid" };
       }
-      mergeKugouSession(parsed);
+      saveKugouLogin(normalized);
       return { ok: true };
     }
     return { ok: false, error: "unsupported platform" };

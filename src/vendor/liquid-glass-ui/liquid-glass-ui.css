@@ -1,6 +1,6 @@
 /*!
  * Liquid Glass UI — SwiftUI-Style Component Library v2.1.0
- * True Kube Snell-Descartes optical refraction · FlClash portal metaball & 1:1 stacked submenu
+ * True Kube Snell-Descartes optical refraction · Liquid Morph portal metaball & 1:1 stacked submenu
  * Natural background-adaptive yzrt buttons · Apple Music iOS 26 scroll-minimize dock
  */
 :root {
@@ -77,7 +77,7 @@ body.light, .lg-theme-light {
     inset 0 1px 1px var(--lg-glass-rim),
     inset 0 -1px 1px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  will-change: transform, opacity;
+
 }
 .lg-circle-lens {
   background: rgba(255, 255, 255, 0.03);
@@ -118,7 +118,7 @@ body.light, .lg-theme-light {
   position: absolute; top: 1px; width: 60px; height: 36px; border-radius: 18px;
   cursor: grab; touch-action: none;
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22), inset 0 1px 1px rgba(255, 255, 255, 0.68);
-  transform-origin: center center; will-change: transform, background-color;
+  transform-origin: center center; will-change: transform;
 }
 .lg-slider-thumb:active { cursor: grabbing; }
 
@@ -148,7 +148,7 @@ body.light, .lg-theme-light {
   position: absolute; top: 33.5px; left: 0; width: 146px; height: 92px; border-radius: 46px;
   margin-left: -21.95px; cursor: grab; touch-action: none;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18), inset 0 1px 1px rgba(255, 255, 255, 0.62);
-  will-change: transform, background-color;
+  will-change: transform;
 }
 
 /* 3. Subtle, Natural Background-Adaptive yzrt Buttons (ZERO harsh neon halo!) */
@@ -188,13 +188,13 @@ body.light, .lg-theme-light {
     inset 0 -1px 1px rgba(0, 0, 0, 0.16),
     0 4px 12px rgba(0, 0, 0, 0.22);
   color: #fff; cursor: pointer; touch-action: none;
-  will-change: transform, opacity;
+
 }
 .lg-yzrt-mini-pill { height: 46px; padding: 0 16px; gap: 16px; }
 .lg-yzrt-mini-circle { width: 46px; height: 46px; font-size: 22px; font-weight: 400; }
 .lg-yzrt-mini-drop { height: 36px; padding: 0 13px; gap: 6px; font-size: 13.5px; font-weight: 600; color: #7dd3fc; }
 
-/* 4. Portal-Mounted FlClash Liquid Metaball Menu + 1:1 Stacked Submenu (image_ba2522.png) */
+/* 4. Portal-Mounted Liquid Morph Metaball Menu + 1:1 Stacked Submenu (image_ba2522.png) */
 .lg-menu-anchor { position: relative; display: inline-block; }
 .lg-menu-portal {
   position: fixed; z-index: 95;
@@ -205,7 +205,7 @@ body.light, .lg-theme-light {
   position: relative; width: 100%; border-radius: 26px; overflow: hidden;
   background: rgba(var(--lg-glass-rgb), var(--lg-menu-tint-alpha));
   transform-origin: top right;
-  will-change: transform, opacity, clip-path;
+
 }
 .lg-menu-main.morphing { border-color: transparent; box-shadow: none; }
 .lg-menu-rim-svg {
@@ -219,8 +219,8 @@ body.light, .lg-theme-light {
 }
 .lg-menu-inner {
   padding: 10px 10px 12px; display: flex; flex-direction: column; gap: 2px;
+  transform-origin: top left; 
   overflow-y: auto; max-height: 100%; overscroll-behavior: contain;
-  transform-origin: top left; will-change: transform, opacity;
 }
 .lg-quick-row {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
@@ -253,10 +253,12 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: r
 .lg-menu-item.selected { color: var(--lg-accent); font-weight: 600; }
 .lg-menu-item.danger { color: var(--lg-red); }
 .lg-menu-item.disabled { opacity: 0.42; pointer-events: none; cursor: default; }
+.lg-menu-item, .lg-menu-sep { flex-shrink: 0; }
+.lg-menu-sep + .lg-menu-sep { display: none; }
 .lg-menu-sep { height: 1px; margin: 4px 14px; background: var(--lg-border); }
 .lg-menu-chev { margin-left: auto; opacity: 0.72; flex-shrink: 0; will-change: transform; }
 
-/* 1:1 FlClash Submenu Card (image_ba2522.png + popup_test.dart):
+/* 1:1 液态融球 Submenu Card:
    - Anchored directly on top of opening row, settles wider leftward without moving parent
    - Only submenu carries a crisp divider directly under its header
    - Pure height/width reveal with ZERO scaleY text distortion */
@@ -269,7 +271,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: r
     inset 0 1px 1px var(--lg-glass-rim),
     inset 0 -1px 1px rgba(0, 0, 0, 0.18);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  will-change: height, width, opacity;
+
 }
 .lg-sub-head {
   display: flex; align-items: center; gap: 14px;
@@ -305,7 +307,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: r
   position: absolute; left: 0; top: 0; width: 100%; height: 60px; z-index: 2;
   background: var(--lg-dock-bg);
   pointer-events: none; visibility: hidden;
-  will-change: clip-path, opacity;
+  will-change: opacity;
 }
 .lg-dock-fusion-svg {
   position: absolute; left: 0; top: 0; width: 100%; height: 60px; z-index: 5;
@@ -328,7 +330,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: r
   background: var(--lg-dock-bg);
   box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  touch-action: none; cursor: pointer; will-change: transform, width;
+  touch-action: none; cursor: pointer; will-change: transform;
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 .lg-dock-bar.search-mode .lg-dock-left { width: 60px; }
@@ -364,7 +366,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-item:hover { background: r
   border: 1px solid rgba(255, 255, 255, 0.18);
   display: flex; align-items: center; justify-content: center;
   color: var(--lg-text); cursor: pointer; overflow: hidden;
-  will-change: width, transform;
+  will-change: transform;
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 .lg-dock-bar.search-mode .lg-dock-right {
@@ -401,7 +403,7 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
   display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px;
   color: var(--lg-text); overflow: hidden; cursor: pointer;
   transform-origin: center center;
-  will-change: transform, width, left, opacity;
+
   transition:
     transform 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
     width 0.36s cubic-bezier(0.22, 1.12, 0.36, 1),
@@ -445,7 +447,7 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
   color: rgba(235, 235, 245, 0.78);
   font-family: var(--lg-sf-text); font-size: 14px; font-weight: 500; letter-spacing: -0.01em;
   cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
-  will-change: transform, opacity;
+
   transition: background-color 0.34s ease-out, border-color 0.34s ease-out, box-shadow 0.34s ease-out, color 0.16s ease;
 }
 .lg-picker-inline.pill-rebound {
@@ -507,7 +509,7 @@ body.light .lg-pad-stage {
 }
 .lg-pad-lens {
   position: absolute; top: 4px; left: 4px; height: 40px; border-radius: 20px;
-  pointer-events: none; z-index: 4; transform-origin: center center; will-change: transform, width;
+  pointer-events: none; z-index: 4; transform-origin: center center; will-change: transform;
 }
 .lg-pad-tab {
   position: relative; z-index: 3; padding: 0 18px; height: 40px;
@@ -517,12 +519,6 @@ body.light .lg-pad-stage {
 }
 .lg-pad-tab.active { color: var(--lg-accent); }
 .lg-pad-body { padding: 18px 26px 26px; text-align: center; }
-.lg-pad-stage.bare {
-  background: transparent; border: 0; min-height: auto; border-radius: 0; overflow: visible; width: auto;
-}
-body.light .lg-pad-stage.bare { background: transparent; }
-.lg-pad-stage.bare .lg-pad-top { padding: 0; }
-.lg-pad-stage.bare .lg-pad-body { display: none; }
 
 /* 9. iOS 26 Native Liquid Glass Alert Dialog (Zoom-Down 1.14->1.00 Pop-In, In-Place 1.00->0.94 Fade-Out, Native systemFill Buttons) */
 .lg-alert-portal {
@@ -546,7 +542,7 @@ body.light .lg-pad-stage.bare { background: transparent; }
     inset 0 -1px 1px rgba(0, 0, 0, 0.22);
   color: #f5f5f7;
   transform-origin: center center;
-  will-change: transform, opacity;
+
 }
 body.light .lg-alert-card {
   background: rgba(255, 255, 255, 0.24);
@@ -615,7 +611,7 @@ body.light .lg-alert-btn.destructive:hover { background: rgba(255, 59, 48, 0.20)
   border: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 1px var(--lg-glass-rim);
   pointer-events: none; visibility: hidden;
-  transform-origin: bottom center; will-change: transform, opacity;
+  transform-origin: bottom center; 
 }
 .lg-dock-ctx.open { pointer-events: auto; }
 .lg-dock-ctx-head {
@@ -628,3 +624,376 @@ body.light .lg-alert-btn.destructive:hover { background: rgba(255, 59, 48, 0.20)
   width: 18px; height: 18px; object-fit: contain; border-radius: 4px; flex-shrink: 0; display: block;
 }
 .lg-quick-btn .lg-icon-img { width: 20px; height: 20px; }
+
+/* =========================================================================
+ *  Apple Music iOS 26/27 Lyric Tools: GlassKaraokeButton & GlassTranslateButton
+ * ========================================================================= */
+.lg-karaoke-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  transform-origin: center bottom;
+  border: none;
+  outline: none;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), inset 0 2px 3px -1px rgba(255, 255, 255, 0.30), inset 0 -2px 3px -1px rgba(255, 255, 255, 0.24);
+}
+.lg-karaoke-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.26), inset 0 2px 3px -1px rgba(255, 255, 255, 0.32), inset 0 -2px 3px -1px rgba(255, 255, 255, 0.18);
+}
+
+.lg-karaoke-btn::before,
+.lg-translate-btn:not(.active)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  padding: 1.5px;
+  background:
+    radial-gradient(62% 28% at 50% 0%, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.20) 50%, rgba(255, 255, 255, 0) 100%),
+    radial-gradient(62% 28% at 50% 100%, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.16) 50%, rgba(255, 255, 255, 0) 100%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.lg-karaoke-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.98);
+  border-radius: 0;
+  pointer-events: none;
+  opacity: 0;
+}
+.lg-karaoke-icon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+@keyframes lg-km-glyph-pop {
+  0% { transform: scale(0.76) rotate(-10deg); }
+  52% { transform: scale(1.14) rotate(5deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.lg-karaoke-btn.sparkling .lg-karaoke-icon svg,
+.lg-karaoke-btn.sparkling .lg-karaoke-icon .lg-mask-glyph {
+  animation: lg-km-glyph-pop 0.42s cubic-bezier(0.22, 1.32, 0.36, 1);
+}
+
+.lg-karaoke-icon svg {
+  display: block;
+}
+.lg-translate-btn {
+  position: relative;
+  display: inline-block;
+  padding: 0;
+  border: none;
+  outline: none;
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), inset 0 2px 3px -1px rgba(255, 255, 255, 0.30), inset 0 -2px 3px -1px rgba(255, 255, 255, 0.24);
+}
+.lg-translate-btn.active {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.lg-translate-icon {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  pointer-events: none;
+}
+.lg-mask-glyph {
+  display: block;
+  width: 34px;
+  height: 34px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+.lg-mask-translate {
+  width: 35px;
+  height: 35px;
+}
+
+/* Merged from SPlayer-Next (feat/lyrics-manager-dev): bare pad tabs, transient context menu marquee, Electron no-drag & animation pause */
+.lg-pad-stage.bare {
+  background: transparent; border: 0; min-height: auto; border-radius: 0; overflow: visible; width: auto;
+}
+body.light .lg-pad-stage.bare { background: transparent; }
+.lg-pad-stage.bare .lg-pad-top { padding: 0; }
+.lg-pad-stage.bare .lg-pad-body { display: none; }
+
+.lg-menu-portal,
+.lg-alert-portal,
+.lg-menu-portal *,
+.lg-alert-portal * {
+  -webkit-app-region: no-drag;
+}
+
+.lg-ctx-portal {
+  max-width: var(--lg-ctx-max-w, 268px);
+}
+.lg-ctx-portal .lg-menu-main,
+.lg-ctx-portal .lg-menu-inner {
+  max-width: var(--lg-ctx-max-w, 268px) !important;
+  box-sizing: border-box;
+}
+.lg-ctx-portal .lg-ctx-menu-header {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 10px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.lg-ctx-portal .lg-menu-item {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.lg-ctx-portal .lg-menu-item > span:first-child:not(:last-child) {
+  flex-shrink: 0;
+}
+.lg-ctx-portal .lg-menu-item > span:last-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-ctx-portal .lg-ctx-marquee-host {
+  overflow: hidden !important;
+  text-overflow: clip !important;
+  white-space: nowrap !important;
+}
+.lg-ctx-portal .lg-ctx-marquee-track {
+  display: inline-block;
+  will-change: transform;
+  animation: lg-ctx-marquee var(--lg-marquee-dur, 5s) linear infinite;
+}
+@keyframes lg-ctx-marquee {
+  0%, 18% { transform: translate3d(0, 0, 0); }
+  72%, 90% { transform: translate3d(var(--lg-marquee-dx, 0px), 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+[data-lg-animating="true"] .lg-menu-portal * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Merged from SPlayer-Next commits 6a731e7b & a40dc37c: lyric tools glass popover animation & compact toggle host */
+.lg-lyric-popover {
+  transform-origin: top right;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(var(--lg-glass-rgb), 0.72);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.36);
+  transition: opacity 0.3s cubic-bezier(0.22, 1.2, 0.36, 1),
+              transform 0.3s cubic-bezier(0.22, 1.2, 0.36, 1),
+              backdrop-filter 0.3s cubic-bezier(0.22, 1.2, 0.36, 1);
+  will-change: transform, opacity;
+}
+.lg-lyric-popover.lg-popover-enter {
+  opacity: 0;
+  transform: translateY(8px) scale(0.88);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+}
+.lg-lyric-popover.lg-popover-leave {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.94);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  transition-duration: 0.18s;
+  transition-timing-function: ease-in;
+}
+
+.lg-compact-toggle-host {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 62px;
+  height: 26px;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.lg-compact-toggle-host > .lg-switch {
+  transform: scale(0.384);
+  transform-origin: right center;
+}
+
+.lg-lyric-popover-row {
+  display: flex;
+  width: 100%;
+  appearance: none;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.10);
+  padding: 8px 10px;
+  font-size: 14px;
+  color: var(--lg-text);
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+.lg-lyric-popover-row:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* Hide native scrollbars in dropdown/popup menus while keeping wheel/touch scroll */
+.lg-menu-inner,
+.lg-sub-list {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.lg-menu-inner::-webkit-scrollbar,
+.lg-sub-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Active Translate button white disc with transparent icon knockout */
+.lg-translate-active-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  pointer-events: none;
+  opacity: 0;
+}
+.lg-translate-btn.active {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
+}
+
+/* 12. iOS 26/27 Liquid Glass Volume / Karaoke Capsule Slider */
+.lg-vol-host {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  overflow: visible;
+  flex-shrink: 0;
+}
+.lg-vol-host.horizontal {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.lg-vol-slider {
+  position: relative;
+  display: inline-flex;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  border: none;
+  outline: none;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.84),
+    0 10px 28px rgba(0, 0, 0, 0.24);
+  transition: box-shadow 0.22s ease, background-color 0.22s ease;
+}
+.lg-vol-slider.dragging {
+  background: rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.88),
+    0 16px 38px rgba(0, 0, 0, 0.32);
+}
+.lg-vol-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.96);
+  pointer-events: none;
+}
+.lg-vol-slider.horizontal .lg-vol-fill {
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+.lg-vol-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 14px 0;
+  pointer-events: none;
+}
+.lg-vol-slider.horizontal .lg-vol-content {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 0 14px;
+}
+.lg-vol-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: color 0.16s ease;
+}
+.lg-vol-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lg-vol-icon.pop {
+  animation: lg-vol-icon-pop 0.26s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+@keyframes lg-vol-icon-pop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+.lg-vol-label {
+  font-family: var(--lg-sf-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  color: #ffffff;
+  transition: color 0.16s ease;
+}

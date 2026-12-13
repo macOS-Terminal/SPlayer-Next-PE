@@ -284,6 +284,17 @@ export abstract class LyricPlayerBase
 		}
 	}) as ResizeObserverCallback);
 	protected wordFadeWidth = 0.5;
+	protected isPointerHovering = false;
+	private readonly onPointerEnter = (): void => {
+		if (this.isPointerHovering) return;
+		this.isPointerHovering = true;
+		this.calcLayout(LayoutReason.ConfigChange);
+	};
+	private readonly onPointerLeave = (): void => {
+		if (!this.isPointerHovering) return;
+		this.isPointerHovering = false;
+		this.calcLayout(LayoutReason.ConfigChange);
+	};
 
 	constructor(element?: HTMLElement) {
 		super();
@@ -322,6 +333,8 @@ export abstract class LyricPlayerBase
 		window.addEventListener("pageshow", this.onPageShow);
 		window.addEventListener("pagehide", this.onPageHide);
 		document.addEventListener("visibilitychange", this.onVisibilityChange);
+		this.element.addEventListener("pointerenter", this.onPointerEnter);
+		this.element.addEventListener("pointerleave", this.onPointerLeave);
 
 		this.scrollEngine = new ScrollInteractionEngine(this.element, {
 			onScrollUpdate: (isContinuous: boolean) => {
@@ -1105,17 +1118,40 @@ export abstract class LyricPlayerBase
 		// 视口外不施加模糊
 		if (!isInViewport) return 0;
 
-		// 用户触摸滑动期间和对焦目标不施加模糊
-		if (this.scrollState.isTouchScrolled || isFocused) return 0;
+		// 用户手动滚动、悬停浏览期间与当前焦点目标不施加模糊
+		if (
+			this.scrollState.isTouchScrolled ||
+			this.scrollState.isAutoAlignSuspended ||
+			this.isPointerHovering ||
+			isFocused
+		) {
+			return 0;
+		}
 
-		const scrollToIndex = snapshot.scrollToIndex;
-		const distance =
-			index < scrollToIndex
-				? Math.abs(scrollToIndex - index) + 1
-				: Math.abs(index - this.visualFrame.latestIndex);
+		let distance: number;
+		if (snapshot.isFocusOnInterlude && snapshot.activeInterlude) {
+			const anchor = snapshot.activeInterlude.anchorLineIndex;
+			distance = index <= anchor ? anchor - index + 1 : index - anchor;
+		} else {
+			const scrollToIndex = snapshot.scrollToIndex;
+			distance =
+				index < scrollToIndex
+					? scrollToIndex - index
+					: Math.max(1, index - this.visualFrame.latestIndex);
+		}
 
-		const level = 1 + distance;
-		return this.visualFrame.isNarrowViewport ? level * 0.8 : level;
+		// 渐进景深模糊：邻近首行保留约 1.75px 可辨轮廓，向后逐行平滑增至 6.5~8.5px 柔和雾化
+		const level =
+			distance <= 1
+				? 1.75
+				: distance === 2
+					? 3.25
+					: distance === 3
+						? 5.0
+						: distance === 4
+							? 6.5
+							: Math.min(8.5, 6.5 + (distance - 4));
+		return this.visualFrame.isNarrowViewport ? level * 0.85 : level;
 	}
 
 	/**
@@ -1291,5 +1327,7 @@ export abstract class LyricPlayerBase
 		window.removeEventListener("pageshow", this.onPageShow);
 		window.removeEventListener("pagehide", this.onPageHide);
 		document.removeEventListener("visibilitychange", this.onVisibilityChange);
+		this.element.removeEventListener("pointerenter", this.onPointerEnter);
+		this.element.removeEventListener("pointerleave", this.onPointerLeave);
 	}
 }

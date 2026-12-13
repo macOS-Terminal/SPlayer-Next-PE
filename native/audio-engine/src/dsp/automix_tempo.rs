@@ -1,10 +1,16 @@
 use signalsmith_stretch::Stretch;
+use std::f64::consts::PI;
 
-/// AutoMix 专用的有限变速流，预热与排空均不计入用户播放速度
+/// AutoMix 专用的有限变速流，支持固定对拍与余弦平滑恢复原速，预热与排空均不计入用户播放速度
 pub(super) struct AutoMixStretch {
     stretch: Stretch,
     channels: usize,
     pub(super) rate: f64,
+    start_rate: f64,
+    target_rate: f64,
+    ramp_frames: usize,
+    ramp_elapsed: usize,
+    finish_on_target: bool,
     priming: Vec<f32>,
     primed: bool,
     preroll: usize,
@@ -23,10 +29,16 @@ impl AutoMixStretch {
     pub fn new(channels: u16, sample_rate: u32, rate: f32) -> Self {
         let stretch = Stretch::preset_default(u32::from(channels), sample_rate);
         let preroll = stretch.output_latency();
+        let initial = f64::from(rate);
         Self {
             stretch,
             channels: usize::from(channels),
-            rate: f64::from(rate),
+            rate: initial,
+            start_rate: initial,
+            target_rate: initial,
+            ramp_frames: 0,
+            ramp_elapsed: 0,
+            finish_on_target: false,
             priming: Vec::new(),
             primed: false,
             preroll,
@@ -36,6 +48,19 @@ impl AutoMixStretch {
             pending_source: 0,
             finishing: false,
         }
+    }
+
+    /// 配置平滑变速斜坡，按余弦 S 曲线渐进拉齐或恢复 1.0x 原速，避免速率阶跃产生节奏顿挫
+    /// @param target_rate - 目标播放倍率
+    /// @param ramp_frames - 过渡跨越的输出采样帧数
+    /// @param finish_on_target - 到达目标后是否退出 AutoMix 并排空进入直通
+    pub fn start_ramp(&mut self, target_rate: f32, ramp_frames: usize, finish_on_target: bool) {
+        self.start_rate = self.rate;
+        self.target_rate = f64::from(target_rate);
+        self.ramp_frames = ramp_frames.max(1);
+        self.ramp_elapsed = 0;
+        self.finish_on_target = finish_on_target;
+        self.finishing = false;
     }
 
     /// 先使用真实前视样本预热，再丢弃算法预卷，输出对应的真实源采样计数
@@ -56,8 +81,21 @@ impl AutoMixStretch {
             self.primed = true;
             &self.priming[latency..]
         };
-        let exact_frames =
-            input.len() as f64 / self.channels as f64 / self.rate + self.frame_fraction;
+        let input_frames = input.len() / self.channels;
+        if self.ramp_frames > 0 && input_frames > 0 {
+            self.ramp_elapsed = (self.ramp_elapsed + input_frames).min(self.ramp_frames);
+            let t = self.ramp_elapsed as f64 / self.ramp_frames as f64;
+            let eased = 0.5 * (1.0 - (PI * t).cos());
+            self.rate = self.start_rate + (self.target_rate - self.start_rate) * eased;
+            if self.ramp_elapsed >= self.ramp_frames {
+                self.rate = self.target_rate;
+                self.ramp_frames = 0;
+                if self.finish_on_target {
+                    self.finishing = true;
+                }
+            }
+        }
+        let exact_frames = input_frames as f64 / self.rate + self.frame_fraction;
         let frames = exact_frames.floor() as usize;
         self.frame_fraction = exact_frames - frames as f64;
         self.scratch.resize(frames * self.channels, 0.0);

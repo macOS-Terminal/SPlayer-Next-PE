@@ -64,8 +64,8 @@ const toggleLyric = (): void => {
       :aria-pressed="lyricVisible"
       @click="toggleLyric"
     >
-      <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(30px,8vw,40px)]" />
-      <IconSpAmLyrics v-else class="size-[clamp(30px,8vw,40px)]" />
+      <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(34px,9vw,40px)]" />
+      <IconSpAmLyrics v-else class="size-[clamp(34px,9vw,40px)]" />
     </SButton>
 
     <SButton
@@ -78,7 +78,7 @@ const toggleLyric = (): void => {
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-[clamp(28px,7.5vw,38px)]" />
+      <IconSpAmAirdrop class="size-[clamp(32px,8.5vw,38px)]" />
     </SButton>
 
     <SButton
@@ -92,8 +92,8 @@ const toggleLyric = (): void => {
       :aria-pressed="status.fullQueueOpen"
       @click="status.fullQueueOpen = !status.fullQueueOpen"
     >
-      <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(28px,7.5vw,38px)]" />
-      <IconSpAmPlaylist v-else class="size-[clamp(28px,7.5vw,38px)]" />
+      <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(32px,8.5vw,38px)]" />
+      <IconSpAmPlaylist v-else class="size-[clamp(32px,8.5vw,38px)]" />
     </SButton>
   </div>
 
@@ -115,7 +115,7 @@ const toggleLyric = (): void => {
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-8" />
+      <IconSpAmAirdrop class="size-9.5" />
     </SButton>
 
     <div class="flex items-center gap-4">
@@ -136,8 +136,8 @@ const toggleLyric = (): void => {
         :aria-pressed="lyricVisible"
         @click="toggleLyric"
       >
-        <IconSpAmLyricsActive v-if="lyricVisible" class="size-8.5" />
-        <IconSpAmLyrics v-else class="size-8.5" />
+        <IconSpAmLyricsActive v-if="lyricVisible" class="size-10" />
+        <IconSpAmLyrics v-else class="size-10" />
       </SButton>
 
       <SButton
@@ -153,8 +153,8 @@ const toggleLyric = (): void => {
         :aria-pressed="status.fullQueueOpen"
         @click="status.fullQueueOpen = !status.fullQueueOpen"
       >
-        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-8" />
-        <IconSpAmPlaylist v-else class="size-8" />
+        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-9.5" />
+        <IconSpAmPlaylist v-else class="size-9.5" />
       </SButton>
     </div>
   </div>

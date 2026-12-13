@@ -381,3 +381,10 @@
     width: calc(100% - 70px);
   }
 }
+
+/* 播放器进出场动画期间临时关闭大面积滤镜，静止后恢复 */
+[data-ui-style="liquidGlass"][data-lg-animating="true"] .player-panel *,
+[data-ui-style="liquidGlass"][data-lg-animating="true"] .lg-menu-portal * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

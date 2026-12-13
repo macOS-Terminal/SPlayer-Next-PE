@@ -439,7 +439,9 @@
     }
   },
   "login": {
-    "qrTipWaiting": "请打开 APP 扫码登录",
+    "platformTitle": "登录 {name} 平台",
+    "qrTipWaiting": "请使用手机客户端扫码登录",
+    "qrScanned": "已扫码",
     "qrTipScanned": "扫描成功，请在 APP 中确认登录",
     "qrTipExpired": "二维码已过期，正在重试",
     "qrTipDone": "登录成功",
@@ -449,7 +451,6 @@
     "autoFetchTitle": "使用前告知",
     "autoFetchTip": "该功能无法保证账号绝对安全，请自行判断是否使用。打开窗口后如出现白屏或无法点击，请关闭并重试",
     "autoFetchConfirm": "我已了解",
-    "manualCookie": "手动输入",
     "cookieHint": "只需 Cookie 中的 MUSIC_U 字段，例如：MUSIC_U=xxxx;",
     "cookiePlaceholder": "粘贴 Cookie，至少需要 MUSIC_U=xxx;",
     "cookieInvalid": "Cookie 无效，必须包含 MUSIC_U",
@@ -780,7 +781,7 @@
       "notFound": "未找到该歌曲，请重试",
       "verifySuccess": "验证成功",
       "verifyFailed": "验证失败，请重试",
-      "needLogin": "请先登录网易云账号",
+      "needLogin": "请先登录 NCM 账号",
       "sameId": "与原歌曲 ID 一致，无需纠正",
       "needVerify": "歌曲未通过验证，请先点击验证",
       "success": "歌曲信息纠正成功",
@@ -890,6 +891,7 @@
       "player": "播放设置",
       "lyric": "歌词设置",
       "externalLyric": "外部歌词",
+      "platformConfig": "平台配置",
       "appearance": "外观设置",
       "hotkeys": "快捷键配置",
       "services": "网络与服务",
@@ -905,6 +907,9 @@
       "joc": "杜比全景声对象渲染",
       "platformLogin": "平台登录",
       "platformConfig": "平台配置",
+      "ncmPlatform": "NCM 平台",
+      "qmPlatform": "QM 平台",
+      "kgPlatform": "KG 平台",
       "network": "网络代理",
       "aboutApp": "关于软件",
       "specialThanks": "特别致谢",
@@ -916,7 +921,6 @@
       "playBehavior": "播放行为",
       "playbackTransition": "播放过渡",
       "audioSource": "播放音源",
-      "scrobble": "听歌打卡",
       "lyricContent": "歌词内容",
       "lyricExtensions": "歌词扩展",
       "lyricExclude": "歌词排除",
@@ -976,7 +980,7 @@
         "dolbyAtmos": "Dolby Atmos 杜比全景声解码支持",
         "lyrics": "类 Apple Music 歌词显示组件库",
         "neteaseApi": "NCM API 备份 + 增强",
-        "amBg": "Apple Music 与经典流体渐变背景参考"
+        "amBg": "Apple Music 经典背景参考（不含 Apple Music 背景）"
       }
     },
     "storeVersion": "Store",
@@ -1326,6 +1330,7 @@
         "toggleTaskbarLyric": "切换任务栏歌词",
         "openPlayer": "打开播放界面",
         "closePlayer": "关闭播放界面",
+        "togglePlayer": "展开 / 收起播放界面",
         "togglePlaylist": "展开 / 收起播放列表",
         "openSearch": "打开搜索",
         "searchInPage": "页面内搜索",
@@ -1847,6 +1852,8 @@
       "liquidGlass": "Liquid Glass"
     },
     "liquidGlassOpacity": {
+      "moreBlur": "更模糊",
+      "moreClear": "更透明",
       "label": "液态玻璃透明度",
       "description": "在透明折射与色调对比之间调节液态玻璃显示效果（默认 50%）",
       "clearLabel": "透明",
@@ -2074,16 +2081,18 @@
         "disconnected": "已断开 Last.fm 连接"
       }
     },
+    "ncmAccount": {
+      "label": "NCM 账号"
+    },
     "qmAccount": {
-      "label": "QQ 音乐账号"
+      "label": "QM 账号"
     },
     "kgAccount": {
-      "label": "酷狗音乐账号"
+      "label": "KG 账号"
     },
     "platformLogin": {
       "title": "登录 {name} 账号",
-      "desc": "登录后可获取对应平台播放地址",
-      "loginWeb": "网页登录",
+      "desc": "登录后可使用对应平台音乐能力",
       "loginQr": "扫码登录",
       "loginQrQQ": "QQ 扫码登录",
       "loginQrWX": "微信扫码登录",
@@ -2092,7 +2101,7 @@
       "logout": "退出登录",
       "logoutTitle": "退出 {name} 登录",
       "logoutConfirm": "确定要退出当前 {name} 账号（{user}）吗？",
-      "cookieTitle": "设置 {name} Cookie",
+      "cookieTitle": "{name} Cookie 登录",
       "cookiePlaceholder": "请输入 Cookie",
       "toast": {
         "loginSuccess": "{name} 登录成功：{user}",
@@ -2295,6 +2304,7 @@
       "quit": "退出应用",
       "hide": "最小化到托盘"
     },
+    "saveFailed": "设置未能保存，请重试",
     "storageManager": {
       "label": "数据管理",
       "description": "备份、恢复、重置设置或清除全部数据"
@@ -2319,9 +2329,8 @@
       "label": "重置设置",
       "description": "将全部设置项还原为默认值，不影响歌单与本地音乐库",
       "button": "重置",
-      "confirmTitle": "重置设置？",
-      "confirmDesc": "全部设置项将还原为默认值，操作不可恢复",
-      "done": "设置已重置"
+      "confirmTitle": "重置设置并重启？",
+      "confirmDesc": "系统设置、界面偏好和主题将恢复为默认值，应用将重启"
     },
     "resetAll": {
       "label": "清除全部数据",
@@ -2708,7 +2717,8 @@
   },
   "folder": {
     "label": "文件夹",
-    "totalFolders": "共 {count} 个"
+    "totalFolders": "共 {count} 个",
+    "resizeTree": "调整文件夹树宽度"
   },
   "stats": {
     "label": "统计",

@@ -7,6 +7,7 @@ import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { useLibraryStore } from "@/stores/library";
 import { usePlaylistStore } from "@/stores/playlist";
 import { usePortraitMode } from "@/composables/usePortraitMode";
+import { useStatusStore } from "@/stores/status";
 import { toast } from "@/composables/useToast";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
@@ -24,6 +25,7 @@ const router = useRouter();
 const { isPortrait } = usePortraitMode();
 const libraryStore = useLibraryStore();
 const playlistStore = usePlaylistStore();
+const statusStore = useStatusStore();
 const { tracks, initialized, folderTree, folderCount } = storeToRefs(libraryStore);
 
 const trackCount = computed(() => tracks.value.filter((tr) => !!tr.path).length);
@@ -144,7 +146,11 @@ onMounted(async () => {
         </div>
       </div>
     </div>
-    <div v-if="folderTree.length > 0" class="flex-1 min-h-0 flex relative overflow-hidden">
+    <!-- 竖屏：抽屉侧边栏 + 单列列表 -->
+    <div
+      v-if="folderTree.length > 0 && isPortrait"
+      class="flex-1 min-h-0 flex relative overflow-hidden"
+    >
       <!-- 竖屏折叠侧边栏遮罩（带渐隐动画） -->
       <Transition
         enter-active-class="transition-opacity duration-200 ease-out"
@@ -153,25 +159,21 @@ onMounted(async () => {
         leave-to-class="opacity-0"
       >
         <div
-          v-if="isPortrait && folderSidebarOpen"
+          v-if="folderSidebarOpen"
           class="absolute inset-0 z-20 bg-black/30"
           @click="folderSidebarOpen = false"
         />
       </Transition>
       <!-- 文件夹树（竖屏支持滑动折叠展开，选中目录后自动收起） -->
       <Transition
-        :enter-active-class="isPortrait ? 'transition-all duration-250 ease-out' : ''"
-        :leave-active-class="isPortrait ? 'transition-all duration-200 ease-in' : ''"
-        :enter-from-class="isPortrait ? '-translate-x-full opacity-0' : ''"
-        :leave-to-class="isPortrait ? '-translate-x-full opacity-0' : ''"
+        enter-active-class="transition-all duration-250 ease-out"
+        leave-active-class="transition-all duration-200 ease-in"
+        enter-from-class="-translate-x-full opacity-0"
+        leave-to-class="-translate-x-full opacity-0"
       >
         <div
-          v-show="!isPortrait || folderSidebarOpen"
-          :class="
-            isPortrait
-              ? 'absolute left-3 top-0 bottom-3 z-30 w-64 bg-surface-panel shadow-xl border border-solid border-primary/15 rounded-xl overflow-hidden'
-              : 'w-64 shrink-0 bg-surface-panel border border-solid border-primary/12 rounded-xl ml-3 mb-3 overflow-hidden'
-          "
+          v-show="folderSidebarOpen"
+          class="absolute left-3 top-0 bottom-3 z-30 w-64 bg-surface-panel shadow-xl border border-solid border-primary/15 rounded-xl overflow-hidden"
         >
           <STree
             v-model="selectedFolder"
@@ -180,7 +182,7 @@ onMounted(async () => {
             :get-key="getKey"
             :get-children="getChildren"
             :indent="16"
-            @update:model-value="if (isPortrait) folderSidebarOpen = false;"
+            @update:model-value="folderSidebarOpen = false"
           >
             <template #node="{ node, isExpanded, hasChildren }">
               <IconLucideChevronRight
@@ -220,15 +222,13 @@ onMounted(async () => {
                 type="primary"
                 variant="secondary"
                 size="small"
-                :round="!isPortrait"
-                :circle="isPortrait"
+                circle
                 :disabled="selectedTracks.length === 0"
                 :aria-label="t('common.playAll')"
                 :title="t('common.playAll')"
                 @click="handlePlayAll"
               >
                 <template #icon><IconLucidePlay /></template>
-                <template v-if="!isPortrait">{{ t("common.playAll") }}</template>
               </SButton>
               <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
                 <template #trigger>
@@ -264,6 +264,108 @@ onMounted(async () => {
           </div>
         </div>
       </div>
+    </div>
+    <!-- 横屏：可拖拽调宽的双栏结构 -->
+    <div v-else-if="folderTree.length > 0" class="flex-1 min-h-0 pl-3 pb-3">
+      <SSplitter
+        v-model="statusStore.folderTreeWidth"
+        :default-size="256"
+        :min-size="192"
+        :max-size="420"
+        :end-min-percent="45"
+        :handle-label="t('folder.resizeTree')"
+      >
+        <template #start>
+          <div
+            class="h-full bg-surface-panel border border-solid border-primary/12 rounded-xl overflow-hidden"
+          >
+            <STree
+              v-model="selectedFolder"
+              v-model:expanded="expanded"
+              :items="folderTree"
+              :get-key="getKey"
+              :get-children="getChildren"
+              :indent="16"
+            >
+              <template #node="{ node, isExpanded, hasChildren }">
+                <IconLucideChevronRight
+                  v-if="hasChildren"
+                  class="size-4 shrink-0 text-on-surface-variant/70 transition-transform duration-200"
+                  :class="isExpanded ? 'rotate-90' : ''"
+                />
+                <span v-else class="size-4 shrink-0" />
+                <component
+                  :is="isExpanded && hasChildren ? IconLucideFolderOpen : IconLucideFolder"
+                  class="size-4 shrink-0"
+                />
+                <span class="flex-1 min-w-0 truncate text-sm">{{ node.name }}</span>
+                <span class="shrink-0 text-xs text-on-surface-variant/50 tabular-nums">
+                  {{ node.tracks.length }}
+                </span>
+              </template>
+            </STree>
+          </div>
+        </template>
+        <template #end>
+          <SongList
+            v-if="selectedFolder && selectedTracks.length > 0"
+            ref="songListRef"
+            :items="selectedTracks"
+            show-album
+            show-duration
+            sort-key="folders"
+            enable-sort
+          >
+            <template #topInfo>
+              <div
+                class="mx-3 mb-2 flex items-center gap-2 pl-3 pr-6 py-3 bg-surface-panel border-2 border-solid border-primary/12 rounded-xl"
+              >
+                <SButton
+                  type="primary"
+                  variant="secondary"
+                  size="small"
+                  round
+                  :disabled="selectedTracks.length === 0"
+                  @click="handlePlayAll"
+                >
+                  <template #icon><IconLucidePlay /></template>
+                  {{ t("common.playAll") }}
+                </SButton>
+                <SDropdownMenu :items="moreMenuItems" align="start" @select="handleMore">
+                  <template #trigger>
+                    <SButton
+                      variant="secondary"
+                      circle
+                      size="small"
+                      :disabled="selectedTracks.length === 0"
+                    >
+                      <template #icon><IconLucideEllipsis /></template>
+                    </SButton>
+                  </template>
+                </SDropdownMenu>
+                <SDivider vertical class="h-6 mx-1" />
+                <IconLucideFolderOpen class="size-4 text-primary shrink-0" />
+                <div class="flex-1 min-w-0">
+                  <div class="text-sm font-medium truncate">{{ selectedFolder.name }}</div>
+                  <div class="text-xs text-on-surface-variant/60 truncate">
+                    {{ selectedFolder.path }}
+                  </div>
+                </div>
+                <span class="shrink-0 flex items-center gap-1 text-xs text-on-surface-variant/60">
+                  <IconLucideMusic class="size-3.5" />
+                  {{ t("common.totalSongs", { count: selectedTracks.length }) }}
+                </span>
+              </div>
+            </template>
+          </SongList>
+          <div v-else class="h-full flex items-center justify-center">
+            <div class="text-center text-on-surface-variant/50">
+              <IconLucideMusic class="size-10 mx-auto mb-2 opacity-30" />
+              <div class="text-sm">{{ t("common.noData") }}</div>
+            </div>
+          </div>
+        </template>
+      </SSplitter>
     </div>
     <!-- 空状态 -->
     <div v-else class="flex-1 flex items-center justify-center">

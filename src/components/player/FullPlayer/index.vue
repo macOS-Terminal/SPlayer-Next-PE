@@ -10,6 +10,7 @@ import {
   setPlayerExpanded,
   switchPlayerLayout,
 } from "@/services/playerTransition";
+import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
 import { fullPlayerContextKey } from "./context";
 import ClassicLayout from "./layouts/standard/ClassicLayout.vue";
 import FullCoverLayout from "./layouts/standard/FullCoverLayout.vue";
@@ -58,6 +59,14 @@ const contentActive = computed(
 
 /** 竖屏比例与 AppleLayout 共用同一判定 */
 const { isPortrait } = usePortraitMode();
+
+watch(
+  playerTransitionActive,
+  (active) => {
+    LiquidGlassUI.setAnimating(active);
+  },
+  { immediate: true },
+);
 
 /** 底部频谱是否显示：竖屏可按设置隐藏，避免压住竖屏底部的控制区 */
 const spectrumVisible = computed(
@@ -178,6 +187,7 @@ const onAfterLeave = (): void => {
 };
 
 onBeforeUnmount(() => {
+  LiquidGlassUI.setAnimating(false);
   if (visualizerFallbackTimer) clearTimeout(visualizerFallbackTimer);
   cancelIdleCallback(visualizerIdle);
 });
@@ -187,6 +197,7 @@ const { immersive, onPlayerMouseEnter, onPlayerMouseLeave, onMainMove, onBarEnte
 
 provide(fullPlayerContextKey, {
   immersive,
+  playerVisible,
   lyricMounted,
   contentActive,
   onLyricReady,

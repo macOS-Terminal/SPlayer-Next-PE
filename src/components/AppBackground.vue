@@ -8,7 +8,9 @@ const visible = computed(() => theme.effectiveStyle === "image" && !!theme.image
 const imageStyle = computed<Record<string, string>>(() => ({
   objectFit: "cover",
   filter: theme.imageBackground.blur > 0 ? `blur(${theme.imageBackground.blur}px)` : "none",
-  transform: `scale(${theme.imageBackground.scale})`,
+  transform: `translate3d(0, 0, 0) scale(${theme.imageBackground.scale})`,
+  willChange: "transform",
+  backfaceVisibility: "hidden",
 }));
 </script>
 

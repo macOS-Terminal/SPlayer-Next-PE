@@ -7,16 +7,16 @@
 	align-items: flex-start;
 	width: 100%;
 	box-sizing: border-box;
-	padding: 0.4em var(--lyric-line-padding-x);
+	padding: 0.56em var(--lyric-line-padding-x);
 	border-radius: 0.25em;
 
-	gap: 0.3em;
+	gap: 0.1em;
 
 	contain: layout style;
+	backface-visibility: hidden;
 	transition:
-		opacity 0.35s ease,
-		filter 0.2s ease-out,
-		background-color 0.25s ease;
+		opacity 0.28s ease,
+		background-color 0.2s ease;
 
 	&:not(.bottomLineWrapper):hover {
 		background-color: var(--amll-lp-hover-bg-color, #fff1);
@@ -159,18 +159,36 @@
 }
 
 .lyricBgLine {
-	opacity: 0.4;
-	font-size: max(calc(1em * var(--amll-lp-bg-line-scale, 0.7)), 10px);
+	font-size: max(calc(1em * var(--amll-lp-bg-line-scale, 0.68)), 10px);
+	font-weight: inherit;
+	--bright-mask-alpha: 0.78;
+	--dark-mask-alpha: 0.38;
 	transition:
 		background-color 0.25s,
 		box-shadow 0.25s;
 
 	.lyricMainLine {
-		padding: 1.2em 1em;
+		padding: 1em;
+	}
+
+	.lyricSubLine {
+		font-size: max(0.72em, 10px);
+		opacity: 0.34;
+		line-height: 1.4em;
+	}
+
+	&.gradientMask > .lyricMainLineBright {
+		opacity: 0.78;
+		--bright-mask-alpha: 1;
+		--dark-mask-alpha: 0.48;
+	}
+
+	&.gradientMask > .lyricSubLine {
+		opacity: 0.55;
 	}
 
 	&.active {
-		opacity: 0.4;
+		opacity: 1;
 	}
 }
 
@@ -363,10 +381,14 @@
 			align-items: flex-end;
 
 			.bgWrapper {
+				align-items: flex-end;
+				text-align: right;
 				transform-origin: right top;
 			}
 
 			.bgWrapperTop {
+				align-items: flex-end;
+				text-align: right;
 				transform-origin: right bottom;
 			}
 		}

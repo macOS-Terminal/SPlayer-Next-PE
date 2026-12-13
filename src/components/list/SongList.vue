@@ -8,6 +8,7 @@ import { useSettingsStore } from "@/stores/settings";
 import ExplicitTag from "./ExplicitTag.vue";
 import { useDownloadStore } from "@/stores/download";
 import { useTrackMenu } from "@/composables/useTrackMenu";
+import { useDragSort } from "@/composables/useDragSort";
 import { useMultiSelect } from "@/composables/useMultiSelect";
 import { useDownload } from "@/composables/useDownload";
 import { useFavorite } from "@/composables/useFavorite";
@@ -56,6 +57,8 @@ const props = withDefaults(
     loadingMore?: boolean;
     /** 高解析度无损标签使用英文 Hi-Res（仅搜索页启用） */
     hiResEnglish?: boolean;
+    /** 是否支持长按拖拽调整曲目顺序 */
+    reorderable?: boolean;
   }>(),
   {
     searchQuery: "",
@@ -73,6 +76,7 @@ const props = withDefaults(
     hasMore: false,
     hiResEnglish: false,
     loadingMore: false,
+    reorderable: false,
   },
 );
 
@@ -287,6 +291,31 @@ const playingIndex = computed(() => {
 /** 虚拟列表引用 */
 const virtualListRef = shallowRef<SVirtualListExposed | null>(null);
 
+/** 当前处于默认顺序、未搜索、未多选且非分碟布局时允许长按拖拽重排 */
+const canReorder = computed(
+  () =>
+    Boolean(props.reorderable) &&
+    !props.searchQuery.trim() &&
+    sortField.value === "none" &&
+    !batch.active.value &&
+    !discLayout.value,
+);
+
+const {
+  isDragging,
+  draggedIndex,
+  dropIndicator,
+  dragLabelData,
+  dragLabelPosition,
+  justDragged,
+  handlePointerDown,
+} = useDragSort({
+  virtualListRef,
+  itemCount: computed(() => sortedItems.value.length),
+  onReorder: (from, to) => emit("reorder", from, to),
+  triggerMode: "longpress",
+});
+
 /** 定位到当前播放歌曲 */
 const scrollToPlaying = (): void => {
   if (playingIndex.value >= 0) virtualListRef.value?.scrollToIndex(playingIndex.value);
@@ -423,7 +452,7 @@ const onListContextMenu = (event: MouseEvent): void => {
  * @param index - 列表索引
  */
 const onTrackDblClick = (item: Track, index: number): void => {
-  if (batch.active.value) return;
+  if (justDragged.value || batch.active.value) return;
   if (route.name === "search" && settings.player.searchPlayBehavior !== "all") {
     void player.playNow(item, props.playbackContext);
     return;
@@ -437,6 +466,7 @@ const onTrackDblClick = (item: Track, index: number): void => {
  * @param index - 列表索引
  */
 const onPlayClick = (item: Track, index: number): void => {
+  if (justDragged.value) return;
   if (batch.active.value) {
     batch.toggle(item.id);
     return;
@@ -456,6 +486,7 @@ const emit = defineEmits<{
   scroll: [event: Event];
   reachBottom: [];
   change: [removedIds: string[]];
+  reorder: [fromIndex: number, toIndex: number];
 }>();
 
 onActivated(batch.exit);
@@ -463,11 +494,20 @@ onActivated(batch.exit);
 defineExpose({
   /** 进入批量管理模式 */
   enterBatch: batch.enter,
+  /** 读取列表当前的滚动位置 */
+  getScrollTop: () => virtualListRef.value?.getScrollTop() ?? 0,
+  /** 恢复重新挂载前的滚动位置 */
+  restoreScrollTop: (top: number, complete: boolean) =>
+    virtualListRef.value?.restoreScrollTop(top, complete),
 });
 </script>
 
 <template>
-  <div class="relative h-full" @contextmenu.capture="onListContextMenu">
+  <div
+    class="relative h-full"
+    :class="{ 'cursor-grabbing select-none': isDragging }"
+    @contextmenu.capture="onListContextMenu"
+  >
     <SContextMenu :items="contextMenuItems" @select="onContextMenu">
       <template #header>
         <div v-if="contextTrack">
@@ -723,12 +763,27 @@ defineExpose({
               {{ t("common.totalSongs", { count: discLayout.headers.get(index)!.count }) }}
             </span>
           </div>
-          <div :class="isPortrait ? 'px-2 pb-1' : isCompactList ? 'px-3' : 'px-3 pb-3'">
+          <div
+            class="relative"
+            :class="isPortrait ? 'px-2 pb-1' : isCompactList ? 'px-3' : 'px-3 pb-3'"
+          >
+            <div
+              v-if="isDragging && dropIndicator.index === index"
+              :class="[
+                'absolute left-5 right-5 h-0.5 rounded-full z-10 pointer-events-none bg-primary',
+                dropIndicator.position === 'top' ? 'top-0' : 'bottom-0',
+              ]"
+            />
             <div
               data-song-item
-              :class="trackRowClass(item)"
-              @click="batch.active.value ? batch.toggle(item.id) : undefined"
+              :class="[
+                trackRowClass(item),
+                isDragging && draggedIndex === index ? 'opacity-30' : 'opacity-100',
+              ]"
+              @click="!justDragged && batch.active.value ? batch.toggle(item.id) : undefined"
               @dblclick="onTrackDblClick(item, index)"
+              @mousedown="canReorder && handlePointerDown($event, index, item.title)"
+              @touchstart.passive="canReorder && handlePointerDown($event, index, item.title)"
               @contextmenu="contextTrack = item"
             >
               <!-- 序号 / 多选 -->
@@ -923,6 +978,8 @@ defineExpose({
                 class="shrink-0 flex items-center justify-center"
                 :class="isPortrait ? 'w-9' : 'w-12'"
                 @click.stop
+                @mousedown.stop
+                @touchstart.stop
               >
                 <SButton
                   type="primary"
@@ -989,7 +1046,7 @@ defineExpose({
       <Transition name="fade">
         <div
           v-if="canScrollTop && !batch.active.value"
-          class="rounded-full bg-surface-panel backdrop-blur-2xl backdrop-saturate-150 shadow-lg border border-solid border-primary/10"
+          class="rounded-full bg-surface-panel/95 backdrop-blur-md shadow-lg border border-solid border-primary/10"
         >
           <SButton
             type="primary"
@@ -1008,7 +1065,7 @@ defineExpose({
       <Transition name="fade">
         <div
           v-if="playingIndex >= 0 && !batch.active.value"
-          class="rounded-full bg-surface-panel backdrop-blur-2xl backdrop-saturate-150 shadow-lg border border-solid border-primary/10"
+          class="rounded-full bg-surface-panel/95 backdrop-blur-md shadow-lg border border-solid border-primary/10"
         >
           <SButton type="primary" variant="bordered" circle :size="40" @click="scrollToPlaying">
             <template #icon>
@@ -1032,5 +1089,18 @@ defineExpose({
     <TagEditorDialog v-model:open="tagEditorOpen" :track="tagEditorTrack" />
     <!-- 云盘歌曲信息纠错 -->
     <CloudMatchDialog v-model:open="cloudMatchOpen" :track="cloudMatchTrack" />
+    <!-- 长按拖拽排序浮动提示标签 -->
+    <Teleport to="body">
+      <div
+        v-if="isDragging && dragLabelData"
+        class="pointer-events-none fixed z-9999 max-w-64 truncate rounded-full bg-surface-bright px-3 py-1.5 text-xs font-medium text-on-surface shadow-lg border border-solid border-outline-variant/25"
+        :style="{
+          left: `${dragLabelPosition.left + 12}px`,
+          top: `${dragLabelPosition.top - 16}px`,
+        }"
+      >
+        {{ dragLabelData.name }}
+      </div>
+    </Teleport>
   </div>
 </template>

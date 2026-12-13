@@ -397,6 +397,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
       label: t("collection.delete", { type: t("collection.playlist") }),
       icon: markRaw(IconLucideTrash2),
       separator: isLocalPlaylist,
+      danger: true,
       show: isLocalPlaylist,
     },
     {

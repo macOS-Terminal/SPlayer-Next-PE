@@ -39,6 +39,8 @@ export interface SSliderProps {
   cover?: boolean;
   /** 过渡发光模式 */
   glow?: boolean;
+  /** 禁用 Liquid Glass 外观，强制使用朴素滑动条 */
+  plain?: boolean;
 }
 
 const props = withDefaults(defineProps<SSliderProps>(), {
@@ -60,6 +62,7 @@ const props = withDefaults(defineProps<SSliderProps>(), {
   centerFill: false,
   cover: false,
   glow: false,
+  plain: false,
 });
 
 const emit = defineEmits<{
@@ -82,6 +85,7 @@ const settings = useSettingsStore();
 const useLiquidGlassSlider = computed(
   () =>
     settings.appearance.uiStyle === "liquidGlass" &&
+    !props.plain &&
     !props.vertical &&
     !props.cover &&
     !props.glow &&
@@ -506,7 +510,7 @@ const onPointerUp = (): void => {
                   height: currentTrackSize,
                   left: '0',
                   width: '100%',
-                  clipPath: 'inset(0 calc(100% - var(--s-slider-progress)) 0 0)',
+                  clipPath: 'inset(0 calc(100% - var(--s-slider-progress)) 0 0 round 9999px)',
                 }
           "
         />
@@ -567,7 +571,7 @@ const onPointerUp = (): void => {
                   width: currentTrackSize,
                   bottom: '0',
                   height: '100%',
-                  clipPath: 'inset(calc(100% - var(--s-slider-progress)) 0 0 0)',
+                  clipPath: 'inset(calc(100% - var(--s-slider-progress)) 0 0 0 round 9999px)',
                 }
           "
         />
@@ -678,9 +682,10 @@ const onPointerUp = (): void => {
   }
 
   .s-slider--glow & {
-    filter: drop-shadow(0 0 3px rgb(var(--s-slider-glow-color) / calc(0.8 * var(--s-slider-glow))))
-      drop-shadow(0 0 8px rgb(var(--s-slider-glow-color) / calc(0.35 * var(--s-slider-glow))));
-    animation: s-slider-breathe 1.4s ease-in-out infinite alternate;
+    filter: drop-shadow(0 0 4px rgb(var(--s-slider-glow-color) / calc(0.9 * var(--s-slider-glow))))
+      drop-shadow(0 0 12px rgb(var(--s-slider-glow-color) / calc(0.55 * var(--s-slider-glow))))
+      brightness(1.12);
+    animation: s-slider-breathe 1.3s ease-in-out infinite alternate;
 
     @media (prefers-reduced-motion: reduce) {
       animation: none;
@@ -690,8 +695,9 @@ const onPointerUp = (): void => {
 
 @keyframes s-slider-breathe {
   to {
-    filter: drop-shadow(0 0 4px rgb(var(--s-slider-glow-color) / calc(0.95 * var(--s-slider-glow))))
-      drop-shadow(0 0 12px rgb(var(--s-slider-glow-color) / calc(0.5 * var(--s-slider-glow))));
+    filter: drop-shadow(0 0 7px rgb(var(--s-slider-glow-color) / calc(1 * var(--s-slider-glow))))
+      drop-shadow(0 0 18px rgb(var(--s-slider-glow-color) / calc(0.75 * var(--s-slider-glow))))
+      brightness(1.26);
   }
 }
 </style>

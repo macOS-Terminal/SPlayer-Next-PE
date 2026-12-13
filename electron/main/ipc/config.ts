@@ -11,6 +11,7 @@ import {
 } from "@main/services/media";
 import { reloadConfig as reloadLastfmConfig } from "@main/services/lastfm";
 import {
+  setFadeDuration,
   setNormalizationEnabled,
   setEqualizerEnabled,
   setEqualizerBands,
@@ -41,6 +42,7 @@ import { setTaskbarThumbnailEnabled } from "@main/services/thumbnail";
 import { getUpdateState, syncUpdateChannel } from "@main/services/updater";
 import { UPDATE_CHANNELS } from "@shared/types/settings";
 import { syncProxyEnv } from "@main/utils/proxy";
+import type { EqualizerSettings } from "@shared/types/settings";
 import { refreshPowerBlocker } from "@main/utils/powerBlocker";
 import { requestAllDataReset } from "@main/services/dataReset";
 
@@ -48,11 +50,13 @@ import { requestAllDataReset } from "@main/services/dataReset";
  * 应用配置写入后的副作用
  * @param keyPath - 配置路径
  * @param value - 新值
+ * @param previousEqualizer - 整组均衡器保存前的配置
  */
 const applyConfigChange = async (
   keyPath: string,
   value: unknown,
   notifyWindows = true,
+  previousEqualizer?: EqualizerSettings,
 ): Promise<void> => {
   switch (keyPath) {
     case "localLyric":
@@ -80,6 +84,12 @@ const applyConfigChange = async (
     case "lastfm.loveSync":
       reloadLastfmConfig();
       break;
+    case "player.fadeEnabled":
+    case "player.fadeDuration": {
+      const { fadeEnabled, fadeDuration } = store.get("player");
+      setFadeDuration(fadeEnabled ? fadeDuration : 0);
+      break;
+    }
     case "player.loudnessNormalization":
       setNormalizationEnabled(value as boolean);
       break;
@@ -89,6 +99,15 @@ const applyConfigChange = async (
     case "player.joc.gainDb":
       syncJocSettings();
       break;
+    case "player.equalizer": {
+      const { enabled, bands, preamp } = store.get("player.equalizer");
+      if (bands.some((gain, index) => gain !== previousEqualizer?.bands[index])) {
+        setEqualizerBands(bands);
+      }
+      if (preamp !== previousEqualizer?.preamp) setPreampGain(preamp);
+      if (enabled !== previousEqualizer?.enabled) setEqualizerEnabled(enabled);
+      break;
+    }
     case "player.equalizer.enabled":
       setEqualizerEnabled(value as boolean);
       break;
@@ -206,22 +225,25 @@ const applyAllConfigChanges = async (): Promise<void> => {
 /** 注册配置相关 IPC */
 export const registerConfigIpc = (): void => {
   ipcMain.handle("config:get", (_event, keyPath: string) => store.get(keyPath as ConfigPath));
-  ipcMain.handle("config:set", (_event, keyPath: string, value: unknown) => {
+  ipcMain.handle("config:set", async (_event, keyPath: string, value: unknown) => {
     if (keyPath === "update.channel" && getUpdateState().phase === "installing") {
       throw new Error("安装启动中，无法切换更新通道");
     }
     if (keyPath === "update.channel" && !UPDATE_CHANNELS.some((channel) => channel === value)) {
       throw new Error(`无效的更新通道: ${String(value)}`);
     }
-    store.set(keyPath, value);
-    return applyConfigChange(keyPath, value);
+    const previousEqualizer =
+      keyPath === "player.equalizer" ? store.get("player.equalizer") : undefined;
+    store.setAndFlush(keyPath, value);
+    await applyConfigChange(keyPath, value, true, previousEqualizer);
   });
   ipcMain.handle("config:getAll", () => store.store);
-  ipcMain.handle("config:reset", () => {
+  ipcMain.handle("config:reset", async () => {
     if (getUpdateState().phase === "installing") throw new Error("安装启动中，无法重置配置");
     store.clear();
     pruneLocalLyricRepos();
-    return applyAllConfigChanges();
+    await applyAllConfigChanges();
+    return store.store;
   });
   ipcMain.handle("config:clearAllData", () => {
     if (getUpdateState().phase === "installing") throw new Error("安装启动中，无法清除数据");
@@ -229,11 +251,12 @@ export const registerConfigIpc = (): void => {
   });
 
   /** 替换整盘配置 */
-  ipcMain.handle("config:replaceAll", (_event, payload: unknown) => {
+  ipcMain.handle("config:replaceAll", async (_event, payload: unknown) => {
     if (getUpdateState().phase === "installing") throw new Error("安装启动中，无法替换配置");
     store.replaceAll(payload);
     pruneLocalLyricRepos();
-    return applyAllConfigChanges();
+    await applyAllConfigChanges();
+    return store.store;
   });
 
   /** 备份 */

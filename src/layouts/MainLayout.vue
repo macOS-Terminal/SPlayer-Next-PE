@@ -7,6 +7,7 @@ import { useExternalFileHandler } from "@/composables/useExternalFileHandler";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
+import { useRouteScrollMemory } from "@/composables/useRouteScrollMemory";
 import { coverTransitionActive, installCoverTransitions } from "@/services/coverTransition";
 import {
   fullPlayerReady,
@@ -152,6 +153,7 @@ const cachedViews = [
   "Folders",
   "SearchPage",
   "Playlists",
+  "Artist",
   "Stats",
   "StreamingIndex",
 ];
@@ -160,78 +162,77 @@ const mainContainerRef = shallowRef<HTMLElement | null>(null);
 const sidebarElRef = ref<HTMLElement | null>(null);
 const playerBarFooterRef = ref<HTMLElement | null>(null);
 let dockGlassObserver: ResizeObserver | null = null;
-let sidebarGlassObserver: ResizeObserver | null = null;
+let dockGlassTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** 根据实际容器宽高注册精确 SVG 折射滤镜，避免固定尺寸滤镜只覆盖局部区域 */
-const syncSurfaceGlass = (
-  el: HTMLElement | null,
-  enabled: boolean,
-  prefix: string,
-  maxRadius: number,
-): void => {
-  if (!el) return;
-  if (enabled) {
-    applyExactGlass(el, prefix, { maxRadius, fixed: true });
-  } else {
-    clearExactGlass(el);
-  }
+/** 清理悬浮播放栏玻璃折射防抖定时器 */
+const clearDockGlassTimer = (): void => {
+  if (!dockGlassTimer) return;
+  clearTimeout(dockGlassTimer);
+  dockGlassTimer = null;
 };
 
-watch(
-  [sidebarElRef, () => isLiquidGlass.value && !isPortrait.value],
-  ([el, enabled], [prevEl]) => {
-    sidebarGlassObserver?.disconnect();
-    sidebarGlassObserver = null;
-    if (prevEl && prevEl !== el) clearExactGlass(prevEl);
-    if (!el) return;
-    syncSurfaceGlass(el, enabled, "sidebar", 20);
-    if (enabled && typeof ResizeObserver !== "undefined") {
-      sidebarGlassObserver = new ResizeObserver(() => syncSurfaceGlass(el, true, "sidebar", 20));
-      sidebarGlassObserver.observe(el);
-    }
-  },
-  { immediate: true, flush: "post" },
-);
+/**
+ * 为悬浮胶囊播放栏同步精确 SVG 折射滤镜，普通满宽模式直接卸载滤镜
+ * @param el - 播放栏容器元素
+ * @param enabled - 是否启用悬浮胶囊液态玻璃折射
+ */
+const syncDockGlass = (el: HTMLElement | null, enabled: boolean): void => {
+  if (!el) return;
+  if (enabled) applyExactGlass(el, "dockBar", { maxRadius: 32, fixed: true });
+  else clearExactGlass(el);
+};
 
 watch(
   [
     playerBarFooterRef,
     () =>
-      isLiquidGlass.value && !isPortrait.value && showPlayerBar.value && !isPlayerExpanded.value,
+      isLiquidGlass.value &&
+      !isPortrait.value &&
+      appearance.layoutMode === "floating" &&
+      showPlayerBar.value &&
+      !isPlayerExpanded.value,
   ],
-  ([el, enabled], [prevEl]) => {
+  ([el, enabled], [prevEl], onCleanup) => {
+    clearDockGlassTimer();
     dockGlassObserver?.disconnect();
     dockGlassObserver = null;
     if (prevEl && prevEl !== el) clearExactGlass(prevEl);
+    onCleanup(() => {
+      clearDockGlassTimer();
+      dockGlassObserver?.disconnect();
+      dockGlassObserver = null;
+    });
     if (!el) return;
-    syncSurfaceGlass(el, enabled, "dockBar", 32);
+    syncDockGlass(el, enabled);
     if (enabled && typeof ResizeObserver !== "undefined") {
-      dockGlassObserver = new ResizeObserver(() => syncSurfaceGlass(el, true, "dockBar", 32));
+      dockGlassObserver = new ResizeObserver(() => {
+        clearDockGlassTimer();
+        dockGlassTimer = setTimeout(() => {
+          dockGlassTimer = null;
+          syncDockGlass(el, true);
+        }, 120);
+      });
       dockGlassObserver.observe(el);
     }
   },
   { immediate: true, flush: "post" },
 );
-const mainScrollMap = new Map<string, number>();
+const { getSavedScrollTop, saveScrollTop } = useRouteScrollMemory("layout");
 
 // 路由离开前记录滚动位置
 watch(
   () => route.fullPath,
   (_newPath, oldPath) => {
     if (oldPath && mainContainerRef.value) {
-      mainScrollMap.set(oldPath, mainContainerRef.value.scrollTop);
-      if (mainScrollMap.size > 10) {
-        mainScrollMap.delete(mainScrollMap.keys().next().value!);
-      }
+      saveScrollTop(oldPath, mainContainerRef.value.scrollTop);
     }
   },
 );
 
-/** 路由切换完成后恢复主内容区滚动位置 */
-const handleAfterEnter = (): void => {
+/** 在页面入场前恢复主内容区滚动位置 */
+const restoreMainScroll = (): void => {
   if (!mainContainerRef.value) return;
-  const saved = mainScrollMap.get(route.fullPath) ?? 0;
-  mainContainerRef.value.scrollTop = saved;
+  mainContainerRef.value.scrollTop = getSavedScrollTop(route.fullPath);
 };
 
 let disposeCoverTransitions: (() => void) | undefined;
@@ -241,18 +242,16 @@ watch(
     if (!enabled) cancelPlayerTransition();
     disposeCoverTransitions?.();
     disposeCoverTransitions = enabled
-      ? installCoverTransitions(router, () => mainContainerRef.value, handleAfterEnter)
+      ? installCoverTransitions(router, () => mainContainerRef.value, restoreMainScroll)
       : undefined;
   },
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  clearDockGlassTimer();
   dockGlassObserver?.disconnect();
   dockGlassObserver = null;
-  sidebarGlassObserver?.disconnect();
-  sidebarGlassObserver = null;
   clearExactGlass(playerBarFooterRef.value);
-  clearExactGlass(sidebarElRef.value);
   window.api.window.setPlayerExpanded(false);
   disposeCoverTransitions?.();
   cancelPlayerTransition();
@@ -364,13 +363,17 @@ const playerBarInnerClass = computed(() => {
       </header>
 
       <!-- 主内容区 -->
-      <main ref="mainContainerRef" class="flex-1 overflow-y-auto overflow-x-hidden">
+      <main
+        ref="mainContainerRef"
+        class="flex-1 overflow-y-auto overflow-x-hidden"
+        :class="{ '[scrollbar-gutter:stable]': route.name === 'home' || route.name === 'stats' }"
+      >
         <RouterView v-slot="{ Component }">
           <Transition
             :name="routeTransitionName"
             :css="!coverTransitionActive"
             :mode="coverTransitionActive ? undefined : 'out-in'"
-            @after-enter="handleAfterEnter"
+            @enter="restoreMainScroll"
           >
             <KeepAlive :max="10" :include="cachedViews">
               <component :is="Component" :key="routeKey" />

@@ -36,6 +36,40 @@ export declare class View {
   className(cls: string): this;
   style(obj: Partial<CSSStyleDeclaration>): this;
   onTap(fn: (e: MouseEvent) => void): this;
+
+  GlassKaraokeButton(opts?: {
+    active?: boolean;
+    vocalLevel?: number;
+    size?: number;
+    expandedHeight?: number;
+    fixed?: boolean;
+    icon?: string;
+    ariaLabel?: string;
+    activeBinding?: StateBinding<boolean>;
+    vocalBinding?: StateBinding<number>;
+    onToggle?: (active: boolean, vocalLevel: number) => void;
+    onVocalChange?: (vocalLevel: number) => void;
+  }): View & {
+    setActive(active: boolean): View;
+    getActive(): boolean;
+    setVocalLevel(level: number): View;
+    getVocalLevel(): number;
+    destroy(): void;
+  };
+  GlassTranslateButton(opts?: {
+    active?: boolean;
+    size?: number;
+    fixed?: boolean;
+    icon?: string;
+    ariaLabel?: string;
+    binding?: StateBinding<boolean>;
+    onChange?: (active: boolean) => void;
+  }): View & {
+    setActive(active: boolean): View;
+    getActive(): boolean;
+    destroy(): void;
+  };
+
   mount(target: string | Element): this;
   destroy?: () => void;
 }
@@ -83,6 +117,76 @@ export interface AlertOptions {
   dismissOnBackdrop?: boolean;
 }
 
+export interface ExactGlassOptions {
+  maxRadius?: number;
+  bezel?: number;
+  thick?: number;
+  ior?: number;
+  blur?: number;
+  sat?: number;
+  specOp?: number;
+  refr?: number;
+  rimBoost?: number;
+  rimMode?: 'adaptive' | 'fixed' | 'vertical';
+  rimAngle?: number;
+  rimBrightness?: number;
+  rimStyle?: 'default' | 'vertical';
+  tier?: 'regular' | 'dock' | 'fixed';
+  fixed?: boolean;
+}
+
+export interface ContextMenuAtOptions {
+  items: MenuItem[];
+  headerHtml?: string;
+  width?: number;
+  maxWidth?: number;
+  preferUp?: boolean;
+  align?: 'left' | 'center' | 'right';
+  onSelect?: (item: MenuItem) => void;
+}
+
+export interface VolumeSliderOptions {
+  value?: number;
+  binding?: State<number>;
+  orientation?: 'vertical' | 'horizontal';
+  thickness?: number;
+  length?: number;
+  radius?: number;
+  icon?: 'volume' | 'brightness' | 'karaoke' | string;
+  iconSize?: number;
+  showIcon?: boolean;
+  hideIcon?: boolean;
+  slimThickness?: number;
+  expanded?: boolean;
+  visible?: boolean;
+  rimStyle?: 'vertical' | 'default';
+  blur?: number;
+  specOp?: number;
+  refr?: number;
+  fixed?: boolean;
+  tapToSeek?: boolean;
+  ariaLabel?: string;
+  onChange?: (value: number) => void;
+}
+
+export interface VolumeSliderView extends View {
+  setValue(v: number): VolumeSliderView;
+  getValue(): number;
+  setThickness(px: number): VolumeSliderView;
+  setLength(px: number): VolumeSliderView;
+  setOrientation(dir: 'vertical' | 'horizontal'): VolumeSliderView;
+  setShowIcon(flag: boolean): VolumeSliderView;
+  setHideIcon(flag: boolean): VolumeSliderView;
+  setExpanded(flag: boolean): VolumeSliderView;
+  getExpanded(): boolean;
+  toggleExpanded(): VolumeSliderView;
+  setVisible(flag: boolean): VolumeSliderView;
+  getVisible(): boolean;
+  show(): VolumeSliderView;
+  hide(): VolumeSliderView;
+  setIcon(icon: 'volume' | 'brightness' | 'karaoke' | string): VolumeSliderView;
+}
+
 export declare const LiquidGlassUI: {
   version: string;
   supportsSvgBackdrop: boolean;
@@ -95,7 +199,7 @@ export declare const LiquidGlassUI: {
   }): typeof LiquidGlassUI;
   loadWasm(pkgJsUrl: string): Promise<boolean>;
   setTheme(theme: 'dark' | 'light'): void;
-  setTint(v: number): void;
+  setTint(v: number, opts?: { silent?: boolean }): void;
   setAccentColor(color: AccentPreset): void;
   getAccentColor(): string;
   onTintChange(fn: (tint: number, eased: number) => void): () => void;
@@ -226,6 +330,13 @@ export declare const LiquidGlassUI: {
     destroy?: () => void;
     el: HTMLElement;
   };
+  GlassVolumeSlider(opts?: VolumeSliderOptions): VolumeSliderView;
+  GlassCapsuleSlider(opts?: VolumeSliderOptions): VolumeSliderView;
+  setAnimating(flag: boolean): void;
+  bindGlass(el: HTMLElement | null, filterId?: string, opts?: { fixed?: boolean; initiallyHidden?: boolean }): () => void;
+  applyExactGlass(el: HTMLElement | null, prefix?: string, opts?: ExactGlassOptions): void;
+  clearExactGlass(el: HTMLElement | null): void;
+  openContextMenuAt(x: number, y: number, opts: ContextMenuAtOptions): () => void;
   mount(target: string | Element, rootView: View): View;
 };
 

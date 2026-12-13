@@ -9,6 +9,7 @@
 
 import { BrowserWindow, session, type Session } from "electron";
 import { getMainWindow } from "./main";
+import { getKgAppid } from "@main/apis/kugou/core/config";
 import { coreLog } from "@main/utils/logger";
 import { t } from "@main/utils/i18n";
 
@@ -25,6 +26,7 @@ interface LoginPlatformConfig {
   url: string;
   partition: string;
   logTag: string;
+  allowPopupHosts?: string[];
   collectCookies: (ses: Session) => Promise<Record<string, string> | null>;
 }
 
@@ -82,8 +84,45 @@ const openLoginWindow = async (
     },
   });
 
+  const childWindows = new Set<BrowserWindow>();
   activeWin.webContents.setUserAgent(FAKE_UA);
-  activeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  activeWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (!config.allowPopupHosts?.length) return { action: "deny" };
+    try {
+      const host = new URL(url).hostname;
+      if (
+        config.allowPopupHosts.some(
+          (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+        )
+      ) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            parent: activeWin ?? undefined,
+            width: 560,
+            height: 640,
+            autoHideMenuBar: true,
+            backgroundColor: "#ffffff",
+            webPreferences: {
+              session: ses,
+              sandbox: false,
+              spellcheck: false,
+              nodeIntegration: false,
+              contextIsolation: true,
+            },
+          },
+        };
+      }
+    } catch {
+      /* 非法 URL 一律拦截 */
+    }
+    return { action: "deny" };
+  });
+  activeWin.webContents.on("did-create-window", (child) => {
+    child.webContents.setUserAgent(FAKE_UA);
+    childWindows.add(child);
+    child.once("closed", () => childWindows.delete(child));
+  });
 
   return await new Promise<Record<string, string> | null>((resolve) => {
     let settled = false;
@@ -91,6 +130,10 @@ const openLoginWindow = async (
       if (settled) return;
       settled = true;
       stopPolling();
+      for (const child of childWindows) {
+        if (!child.isDestroyed()) child.destroy();
+      }
+      childWindows.clear();
       if (activeWin && !activeWin.isDestroyed()) activeWin.destroy();
       activeWin = null;
       resolve(result);
@@ -148,4 +191,158 @@ const NETEASE_CONFIG: LoginPlatformConfig = {
  */
 export const openNeteaseLoginWindow = async (): Promise<Record<string, string> | null> => {
   return await openLoginWindow(NETEASE_CONFIG);
+};
+
+/** 安全的 URL / %uXXXX 解码，用于解析 KG 复合 Cookie 内昵称与头像 */
+const safeDecodeKugouValue = (raw: string): string => {
+  const unicodeDecoded = raw.replace(/%u([0-9a-fA-F]{4})/g, (_, hex) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+  try {
+    return decodeURIComponent(unicodeDecoded);
+  } catch {
+    return unicodeDecoded;
+  }
+};
+
+/**
+ * 从 KG 原始 Cookie 键值对中提取标准化凭据（兼容直传 token/userid 与网页复合 KuGoo Cookie）
+ * @param rawCookies - 原始 Cookie 字典
+ * @returns 提取到的有效 KG 凭据；不满足条件返回 null
+ */
+export const parseKugouCookieRecord = (
+  rawCookies: Record<string, string>,
+): Record<string, string> | null => {
+  const directUid = String(rawCookies.userid || "").trim();
+  const directToken = String(rawCookies.token || "").trim();
+  if (/^\d+$/.test(directUid) && Number(directUid) > 0 && directToken.length >= 16) {
+    return {
+      ...rawCookies,
+      userid: directUid,
+      token: directToken,
+    };
+  }
+
+  const compound = rawCookies.KuGoo || rawCookies.kugoo;
+  if (!compound) return null;
+  const parts = new URLSearchParams(compound);
+  const userid = (parts.get("KugooID") || parts.get("userid") || "").trim();
+  const token = (parts.get("t") || parts.get("token") || "").trim();
+  if (!/^\d+$/.test(userid) || Number(userid) <= 0 || token.length < 16) {
+    return null;
+  }
+
+  const out: Record<string, string> = { userid, token };
+  const t1 = parts.get("t1")?.trim();
+  const authAppid = parts.get("a_id")?.trim();
+  const nickname = parts.get("NickName")?.trim();
+  const avatar = parts.get("Pic")?.trim();
+  if (t1) out.t1 = t1;
+  if (authAppid) out.authAppid = authAppid;
+  if (nickname) out.nickname = safeDecodeKugouValue(nickname);
+  if (avatar) {
+    out.avatar = safeDecodeKugouValue(avatar).replace(/^http:\/\//, "https://");
+  }
+  return out;
+};
+
+/** QM 网页登录关键 cookie 键名 */
+const QQMUSIC_COOKIE_KEYS = [
+  "uin",
+  "p_uin",
+  "wxuin",
+  "qm_str_musicid",
+  "qm_keyst",
+  "qqmusic_key",
+  "pskey",
+  "p_skey",
+  "skey",
+  "wxopenid",
+  "wxrefresh_token",
+  "wxunionid",
+  "euin",
+  "tmeLoginType",
+  "login_type",
+  "musicid",
+  "musickey",
+];
+
+/** QM 网页登录配置 */
+const QQMUSIC_CONFIG: LoginPlatformConfig = {
+  titleKey: "loginQQMusic",
+  url: "https://y.qq.com/n/ryqq/profile",
+  partition: "persist:qqmusic-login",
+  logTag: "[login-qm]",
+  allowPopupHosts: [
+    "y.qq.com",
+    "music.qq.com",
+    "graph.qq.com",
+    "ptlogin2.qq.com",
+    "ssl.ptlogin2.qq.com",
+    "xui.ptlogin2.qq.com",
+    "open.weixin.qq.com",
+    "wx.qq.com",
+  ],
+  collectCookies: async (ses) => {
+    const all = await ses.cookies.get({ domain: "qq.com" });
+    const raw: Record<string, string> = {};
+    for (const key of QQMUSIC_COOKIE_KEYS) {
+      const hit = all.find((c) => c.name === key && c.value);
+      if (hit?.value) raw[key] = hit.value;
+    }
+    const key = raw.qm_keyst || raw.qqmusic_key || raw.musickey;
+    const rawUin =
+      raw.qm_str_musicid || raw.uin || raw.wxuin || raw.p_uin || raw.musicid || "";
+    const cleanUin = rawUin.replace(/^o0*/, "");
+    if (!key || !cleanUin || cleanUin === "0") return null;
+
+    if (!raw.qm_keyst) raw.qm_keyst = key;
+    if (!raw.uin && !raw.wxuin) raw.uin = cleanUin;
+    if (!raw.tmeLoginType && (raw.wxuin || raw.wxopenid || /^W_X/i.test(key))) {
+      raw.tmeLoginType = "1";
+    }
+    return raw;
+  },
+};
+
+/**
+ * 打开 QM 网页登录窗口
+ * @returns 登录成功返回 cookies 对象；用户关闭窗口返回 null
+ */
+export const openQQMusicLoginWindow = async (): Promise<Record<string, string> | null> => {
+  return await openLoginWindow(QQMUSIC_CONFIG);
+};
+
+/**
+ * 打开 KG 网页登录窗口
+ * @returns 登录成功返回凭据对象；用户关闭窗口返回 null
+ */
+export const openKugouLoginWindow = async (): Promise<Record<string, string> | null> => {
+  const url = `https://login-user.kugou.com/login/?appid=${getKgAppid()}&ref=https://www.kugou.com/reg/web/&redirect_uri=https://staticssl.kugou.com/common/html/login/regok.html`;
+  return await openLoginWindow({
+    titleKey: "loginKugou",
+    url,
+    partition: "persist:kugou-login",
+    logTag: "[login-kg]",
+    allowPopupHosts: [
+      "login-user.kugou.com",
+      "openplat-user.kugou.com",
+      "www.kugou.com",
+      "staticssl.kugou.com",
+      "graph.qq.com",
+      "xui.ptlogin2.qq.com",
+      "ssl.ptlogin2.qq.com",
+      "ptlogin2.qq.com",
+      "open.weixin.qq.com",
+      "wx.qq.com",
+    ],
+    collectCookies: async (ses) => {
+      const all = await ses.cookies.get({ domain: "kugou.com" });
+      const raw: Record<string, string> = {};
+      for (const c of all) {
+        if (c.value) raw[c.name] = c.value;
+      }
+      return parseKugouCookieRecord(raw);
+    },
+  });
 };

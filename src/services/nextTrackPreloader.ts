@@ -38,6 +38,55 @@ let transitionPreparedId: string | null = null;
 let stopContextWatch: (() => void) | null = null;
 let stopAutoMixComponents: (() => void) | null = null;
 
+const UNSUITED_AUTOMIX_GENRE_RE =
+  /\b(rock|metal|punk|grunge|jazz|bebop|swing|classical|symphony|concerto|sonata|opera|chamber|orchestra|live|acoustic|unplugged)\b|摇滚|重金属|朋克|爵士|古典|交响|协奏|奏鸣|室内乐|现场|不插电|纯音乐/i;
+
+/**
+ * 评估 AutoMix 场景是否应高克制回退：整张专辑顺序连播保原味无缝，或摇滚/爵士/古典等曲风改用短平滑淡化
+ * @param currentTrack - 当前曲目
+ * @param nextTrack - 下一曲候选
+ * @returns 高克制回退的过渡模式与偏好，允许常规 AutoMix 时返回 `"automix"`
+ */
+const resolveRestrainedTransition = (
+  currentTrack: Track | undefined,
+  nextTrack: Track,
+): { mode: "automix" | "crossfade" | "gapless"; preference?: "conservative" } => {
+  const status = useStatusStore();
+  const media = useMediaStore();
+  if (status.shuffleMode !== "on" && currentTrack) {
+    const sameAlbumId =
+      Boolean(currentTrack.album?.id && nextTrack.album?.id) &&
+      currentTrack.album?.id === nextTrack.album?.id;
+    const sameAlbumName =
+      Boolean(currentTrack.album?.name?.trim() && nextTrack.album?.name?.trim()) &&
+      currentTrack.album?.name?.trim().toLowerCase() ===
+        nextTrack.album?.name?.trim().toLowerCase();
+    const isAlbumOrigin = media.playbackContext?.originType === "album";
+    const isSequentialTrack =
+      currentTrack.track != null &&
+      nextTrack.track != null &&
+      (nextTrack.track === currentTrack.track + 1 ||
+        ((currentTrack.disc ?? 1) + 1 === (nextTrack.disc ?? 1) && nextTrack.track === 1));
+    if (sameAlbumId || (sameAlbumName && (isAlbumOrigin || isSequentialTrack))) {
+      return { mode: "gapless" };
+    }
+  }
+  const probeText = [
+    currentTrack?.genre,
+    nextTrack.genre,
+    currentTrack?.title,
+    nextTrack.title,
+    currentTrack?.album?.name,
+    nextTrack.album?.name,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (UNSUITED_AUTOMIX_GENRE_RE.test(probeText)) {
+    return { mode: "crossfade", preference: "conservative" };
+  }
+  return { mode: "automix" };
+};
+
 /**
  * 拼装上下文指纹，用于去重与作废
  * @param track - 下一曲候选及其本地文件或 CUE 信息
@@ -63,7 +112,7 @@ const buildContextKey = (track: Track): string => {
     settings.player.transitionMode,
     settings.player.transitionPreference,
     ...(settings.player.transitionMode === "automix"
-      ? [isAutoMixReady(), status.speed, status.pitch, status.currentTrack?.id]
+      ? [isAutoMixReady(), status.speed, status.pitch, status.currentTrack?.id, status.shuffleMode]
       : []),
     settings.player.allowTrialPlay,
     streaming.activeServerId ?? "",
@@ -299,16 +348,31 @@ export const scheduleNextTrackPreload = (): void => {
       let preparedId: string | undefined;
       let autoMixStartMs: number | undefined;
       if (source.provider === "local" || source.provider === "download" || source.fromCache) {
+        const effectiveAutoMix =
+          settings.player.transitionMode === "automix"
+            ? resolveRestrainedTransition(status.currentTrack, candidateTrack)
+            : null;
+        const effectivePreference =
+          effectiveAutoMix?.preference ??
+          (settings.player.transitionMode !== "none"
+            ? settings.player.transitionPreference
+            : undefined);
+        const effectiveOptions =
+          settings.player.transitionMode === "automix"
+            ? effectiveAutoMix!.mode === "gapless"
+              ? { mode: "gapless" as const }
+              : effectiveAutoMix!.mode === "crossfade"
+                ? { mode: "crossfade" as const, endMs: candidateTrack.cueEndMs }
+                : { mode: "automix" as const, endMs: candidateTrack.cueEndMs }
+            : settings.player.transitionMode === "none"
+              ? { mode: "gapless" as const }
+              : undefined;
         const result = await window.api.player.prepareNext(
           id,
           source.source,
           candidateTrack.cueStartMs,
-          settings.player.transitionMode !== "none"
-            ? settings.player.transitionPreference
-            : undefined,
-          settings.player.transitionMode === "automix"
-            ? { mode: "automix", endMs: candidateTrack.cueEndMs }
-            : undefined,
+          effectiveAutoMix?.mode === "gapless" ? undefined : effectivePreference,
+          effectiveOptions,
         );
         if (token !== currentToken) return;
         if (result.ready) preparedId = id;

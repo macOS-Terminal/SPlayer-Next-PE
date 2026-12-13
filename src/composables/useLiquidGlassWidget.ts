@@ -489,13 +489,11 @@ export const openGlassContextMenuAt = (
     observer.observe(mounted.platterEl, { attributes: true, attributeFilter: ["class"] });
   }
 
+  mounted.view.setOpen(true);
+  applyContextMenuMarquee(mounted.platterEl);
   rafOpen = requestAnimationFrame(() => {
     rafOpen = 0;
-    if (cleaned) return;
-    mounted.view.setOpen(true);
-    requestAnimationFrame(() => {
-      if (!cleaned) applyContextMenuMarquee(mounted.platterEl);
-    });
+    if (!cleaned) applyContextMenuMarquee(mounted.platterEl);
   });
 
   return cleanupNow;

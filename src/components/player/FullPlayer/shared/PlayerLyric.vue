@@ -38,15 +38,21 @@ const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoadi
  */
 const lyricTimeMs = (): number => getCurrentTime() + status.lyricOffsetMs;
 
+let lastSentLyricMs = -1;
 const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
   if (!status.trackLoading && !media.lyricLoading) {
-    lyricRef.value?.setCurrentTime(currentMs + status.lyricOffsetMs, player.isSeeking());
+    const seeking = player.isSeeking();
+    const targetMs = currentMs + status.lyricOffsetMs;
+    if (!seeking && Math.abs(targetMs - lastSentLyricMs) < 8) return;
+    lastSentLyricMs = targetMs;
+    lyricRef.value?.setCurrentTime(targetMs, seeking);
   }
 });
 
 /** 仅在歌词实际可见时推送时间并运行渲染器 */
 const syncActivity = (): void => {
   if (lyricMounted.value && contentActive.value && props.visible) {
+    lastSentLyricMs = -1;
     lyricRef.value?.setCurrentTime(lyricTimeMs());
     lyricRef.value?.resume();
     startTick();
@@ -190,14 +196,31 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
 <style scoped>
 .lyric-area {
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
-  mask: linear-gradient(
+  -webkit-mask-image: linear-gradient(
     180deg,
-    hsla(0, 0%, 100%, 0) 0,
-    hsla(0, 0%, 100%, 0.6) 5%,
-    #fff 10%,
-    #fff 75%,
-    hsla(0, 0%, 100%, 0.6) 85%,
-    hsla(0, 0%, 100%, 0)
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.38) 3%,
+    rgba(0, 0, 0, 0.86) 7%,
+    #000 11%,
+    #000 65%,
+    rgba(0, 0, 0, 0.84) 73%,
+    rgba(0, 0, 0, 0.52) 82%,
+    rgba(0, 0, 0, 0.2) 90%,
+    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.38) 3%,
+    rgba(0, 0, 0, 0.86) 7%,
+    #000 11%,
+    #000 65%,
+    rgba(0, 0, 0, 0.84) 73%,
+    rgba(0, 0, 0, 0.52) 82%,
+    rgba(0, 0, 0, 0.2) 90%,
+    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 100%
   );
 }
 
@@ -215,5 +238,10 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
   opacity: 1 !important;
   color: #ffffff !important;
   --ba: 1 !important;
+}
+
+.lyric-area[data-lyric-blend="apple-music"] :deep(.lp-line.active .lp-sub) {
+  color: rgba(255, 255, 255, 0.55) !important;
+  opacity: 1 !important;
 }
 </style>

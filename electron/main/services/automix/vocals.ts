@@ -23,21 +23,32 @@ export const measureVocalActivity = (
   const sorted = [...levels].sort((left, right) => left - right);
   const reference = Math.max(0.01, sorted[Math.floor(sorted.length * 0.9)] ?? 0);
   const threshold = Math.max(0.003, reference * 0.06);
-  const weights = levels.map((level, index) => {
+  const n = levels.length;
+  const weights = new Array<number>(n);
+  for (let index = 0; index < n; index++) {
+    const level = levels[index];
     const at = Math.floor((startMs + index * 100 - profile.startMs) / 100);
     const mix = profile.levels[at] ?? 0;
-    return level < threshold || mix < 0.003
-      ? 0
-      : Math.min(1, (level / reference) ** 2) * Math.min(1, level / (mix * 0.45));
-  });
-  for (let index = 0; index < weights.length; index++) {
+    weights[index] =
+      level < threshold || mix < 0.003
+        ? 0
+        : Math.min(1, (level / reference) ** 2) * Math.min(1, level / (mix * 0.45));
+  }
+  for (let index = 0; index < n; index++) {
     if (weights[index] < 0.08) continue;
     const start = index;
-    while (
-      index + 1 < weights.length &&
-      weights.slice(index + 1, index + 4).some((weight) => weight >= 0.08)
-    )
+    while (index + 1 < n) {
+      const lookEnd = Math.min(n, index + 4);
+      let hasActive = false;
+      for (let k = index + 1; k < lookEnd; k++) {
+        if (weights[k] >= 0.08) {
+          hasActive = true;
+          break;
+        }
+      }
+      if (!hasActive) break;
       index++;
+    }
     if (index - start < 2) {
       weights.fill(0, start, index + 1);
     }
@@ -52,14 +63,22 @@ export const measureVocalActivity = (
  * @param endMs - 音源绝对终点
  * @returns 按人声强度加权的毫秒数
  */
-export const vocalExposure = (activity: VocalActivity, startMs: number, endMs: number): number =>
-  activity.weights.reduce((sum, weight, index) => {
+export const vocalExposure = (activity: VocalActivity, startMs: number, endMs: number): number => {
+  if (endMs <= startMs || activity.weights.length === 0) return 0;
+  const first = Math.max(0, Math.floor((startMs - activity.startMs) / 100));
+  const last = Math.min(activity.weights.length, Math.ceil((endMs - activity.startMs) / 100));
+  let sum = 0;
+  for (let index = first; index < last; index++) {
     const at = activity.startMs + index * 100;
-    return sum + weight * Math.max(0, Math.min(endMs, at + 100) - Math.max(startMs, at));
-  }, 0);
+    const overlap = Math.min(endMs, at + 100) - Math.max(startMs, at);
+    if (overlap > 0) sum += activity.weights[index] * overlap;
+  }
+  return sum;
+};
 
 /**
  * 依据收句和实际起音安排对拍路径的两路人声
+ * 使用前缀和将候选窗口的人声损失判定优化至 O(1)
  * @param plan - 已选中的背景衔接
  * @param outgoing - 当前曲音频人声活动
  * @param incoming - 下一曲音频人声活动
@@ -73,29 +92,64 @@ export const arrangeVocalHandoff = (
   beatMs = 500,
 ): AutoMixArrangement => {
   const fadeMs = Math.min(plan.durationMs, Math.max(400, Math.min(900, beatMs * 1.5)));
-  const voices = [outgoing, incoming].map((activity, side) =>
-    activity.weights
-      .map((weight, index) => ({
-        time:
-          (activity.startMs + index * 100 + 50 - (side ? plan.inStartMs : plan.outStartMs)) /
-          (side ? 1 : plan.outgoingRate),
-        weight,
-      }))
-      .filter(({ time }) => time >= 0 && time < plan.durationMs),
-  );
+  const voices = [outgoing, incoming].map((activity, side) => {
+    const cells: Array<{ time: number; weight: number }> = [];
+    const cue = side ? plan.inStartMs : plan.outStartMs;
+    const rate = side ? 1 : plan.outgoingRate;
+    for (let index = 0; index < activity.weights.length; index++) {
+      const weight = activity.weights[index];
+      if (weight <= 0) continue;
+      const time = (activity.startMs + index * 100 + 50 - cue) / rate;
+      if (time >= 0 && time < plan.durationMs) {
+        cells.push({ time, weight });
+      }
+    }
+    return cells;
+  });
+
+  // 预计算 incoming 人声权重前缀和，使每步 center 循环中的人声曝光查询为 O(1)
+  const inWeights = incoming.weights;
+  const inPrefix = new Float64Array(inWeights.length + 1);
+  for (let i = 0; i < inWeights.length; i++) {
+    inPrefix[i + 1] = inPrefix[i] + inWeights[i] * 100;
+  }
+  const fastIncomingExposure = (rangeStartMs: number, rangeEndMs: number): number => {
+    if (rangeEndMs <= rangeStartMs || inWeights.length === 0) return 0;
+    const relStart = rangeStartMs - incoming.startMs;
+    const relEnd = rangeEndMs - incoming.startMs;
+    const first = Math.max(0, Math.floor(relStart / 100));
+    const last = Math.min(inWeights.length, Math.ceil(relEnd / 100));
+    if (first >= last) return 0;
+    let total = inPrefix[last] - inPrefix[first];
+    const firstAt = incoming.startMs + first * 100;
+    if (rangeStartMs > firstAt) {
+      total -= inWeights[first] * Math.min(100, rangeStartMs - firstAt);
+    }
+    const lastIdx = last - 1;
+    const lastEnd = incoming.startMs + lastIdx * 100 + 100;
+    if (rangeEndMs < lastEnd) {
+      total -= inWeights[lastIdx] * Math.min(100, lastEnd - rangeEndMs);
+    }
+    return Math.max(0, total);
+  };
+
   let best = { score: Infinity, startMs: 0, endMs: fadeMs };
+  const halfPi = Math.PI * 0.5;
   for (let center = 0; center <= plan.durationMs + 50; center += 100) {
     const startMs = Math.max(0, Math.min(plan.durationMs - fadeMs, center - fadeMs / 2));
     const endMs = startMs + fadeMs;
     // 允许少量前句取舍，避免通过压低下一首整段主唱来制造交接空间
-    if (vocalExposure(incoming, plan.inStartMs, plan.inStartMs + endMs) > 1500) continue;
+    if (fastIncomingExposure(plan.inStartMs, plan.inStartMs + endMs) > 1500) continue;
     let score = Math.abs(center - plan.durationMs * 0.5) * 0.002;
-    for (const [side, cells] of voices.entries()) {
-      for (const { time, weight } of cells) {
+    for (let side = 0; side < 2; side++) {
+      const cells = voices[side];
+      for (let i = 0; i < cells.length; i++) {
+        const { time, weight } = cells[i];
         const phase = Math.max(0, Math.min(1, (time - startMs) / fadeMs));
-        const gain = side ? Math.sin((phase * Math.PI) / 2) : Math.cos((phase * Math.PI) / 2);
+        const gain = side ? Math.sin(phase * halfPi) : Math.cos(phase * halfPi);
+        const midSin = Math.sin(phase * Math.PI);
         // 呼吸间隙优先，避免在人声最强的字音中间完成淡化
-        score += weight * (1 - gain * gain + Math.sin(phase * Math.PI) ** 2) * 100;
+        score += weight * (1 - gain * gain + midSin * midSin) * 100;
       }
     }
     if (score < best.score) best = { score, startMs, endMs };
@@ -177,14 +231,20 @@ export const measureAutoMixVocalLoss = (
     const cue = side ? plan.inStartMs : plan.outStartMs;
     const rate = side ? 1 : plan.outgoingRate;
     const span = plan.envelopes[STEM.vocals + (side ? INCOMING : 0)];
-    return activity.weights.reduce((sum, weight, index) => {
+    const invSpan = 1 / (span.endMs - span.startMs);
+    const halfPi = Math.PI * 0.5;
+    let sum = 0;
+    for (let index = 0; index < activity.weights.length; index++) {
+      const weight = activity.weights[index];
+      if (weight <= 0) continue;
       const sourceAt = activity.startMs + index * 100 + 50;
       const time = (sourceAt - cue) / rate;
-      if (!side && time < 0) return sum;
-      if (side && time >= plan.durationMs) return sum;
+      if (!side && time < 0) continue;
+      if (side && time >= plan.durationMs) continue;
       // 下一曲入口之前已检测到的唱句也计入损失，不能通过后移入口逃避检查
-      const phase = Math.max(0, Math.min(1, (time - span.startMs) / (span.endMs - span.startMs)));
-      const gain = side ? Math.sin((phase * Math.PI) / 2) : Math.cos((phase * Math.PI) / 2);
-      return sum + weight * (1 - gain * gain) * 100;
-    }, 0);
+      const phase = Math.max(0, Math.min(1, (time - span.startMs) * invSpan));
+      const gain = side ? Math.sin(phase * halfPi) : Math.cos(phase * halfPi);
+      sum += weight * (1 - gain * gain) * 100;
+    }
+    return sum;
   });

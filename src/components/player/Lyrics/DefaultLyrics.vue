@@ -360,3 +360,42 @@ watch(
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+:deep(.lp-root) {
+  --lp-bg-font-size: 0.68em;
+  --lp-bg-active-opacity: 0.78;
+  --lp-line-padding: 0.56em 1em;
+}
+
+:deep(.lp-line-bg) {
+  font-weight: inherit;
+  --ba: 0.78;
+  --da: 0.38;
+  margin-top: -0.24em;
+}
+
+:deep(.lp-line-bg.above) {
+  margin-top: 0;
+  margin-bottom: -0.24em;
+}
+
+:deep(.lp-line-bg .lp-sub) {
+  font-size: max(0.72em, 10px);
+  opacity: 0.34;
+}
+
+:deep(.lp-line.active .lp-sub),
+:deep(.lp-line.active .lp-line-bg .lp-sub) {
+  opacity: 0.55;
+}
+
+:deep(.lp-line.duet .lp-line-bg) {
+  text-align: right;
+}
+
+:deep(.lp-root:hover .lp-line) {
+  filter: none !important;
+  transition: filter 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+</style>

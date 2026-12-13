@@ -55,6 +55,28 @@ export const useLibraryStore = defineStore("library", () => {
     return next.has(trackId);
   };
 
+  /**
+   * 调整我喜欢的本地音乐显示顺序并持久化
+   * @param fromIndex - 源索引
+   * @param toIndex - 目标索引
+   */
+  const reorderLiked = (fromIndex: number, toIndex: number): void => {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    const validIds = new Set(tracks.value.map((t) => t.id));
+    const visibleIds: string[] = [];
+    const orphanIds: string[] = [];
+    for (const id of likedOrderedIds.value) {
+      if (validIds.has(id)) visibleIds.push(id);
+      else orphanIds.push(id);
+    }
+    if (fromIndex >= visibleIds.length || toIndex >= visibleIds.length) return;
+    const nextVisible = [...visibleIds];
+    const [moved] = nextVisible.splice(fromIndex, 1);
+    nextVisible.splice(toIndex, 0, moved);
+    likedOrderedIds.value = [...nextVisible, ...orphanIds];
+    persistLiked();
+  };
+
   /** 标准化歌手名 */
   const normalizeArtistName = (name: string): string => name.trim().toLowerCase();
 
@@ -335,6 +357,7 @@ export const useLibraryStore = defineStore("library", () => {
     likedIdSet,
     isLiked,
     toggleLike,
+    reorderLiked,
     load,
     startScan,
     cancelScan,

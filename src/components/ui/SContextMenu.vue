@@ -31,16 +31,30 @@ const headerSourceRef = shallowRef<HTMLElement | null>(null);
 const iconSourceRef = shallowRef<HTMLElement | null>(null);
 let closeGlassMenu: (() => void) | null = null;
 
-/** 显示的项 */
+/** 将危险项统一下置至菜单底部并在首个危险项上方添加分割线 */
+const partitionDangerLast = (list: DropdownMenuItem[]): DropdownMenuItem[] => {
+  const normal = list.filter((it) => !it.danger);
+  const danger = list
+    .filter((it) => it.danger)
+    .map((it, idx) => (idx === 0 && normal.length > 0 ? { ...it, separator: true } : it));
+  return [...normal, ...danger];
+};
+
+/** 显示并重排后的菜单项（危险操作固定沉底并带分隔线） */
 const visibleItems = computed(() =>
-  props.items
-    .map((item) => {
-      if (item.children) {
-        return { ...item, children: item.children.filter((child) => child.show !== false) };
-      }
-      return item;
-    })
-    .filter((item) => item.show !== false && (item.children?.length ?? 1) > 0),
+  partitionDangerLast(
+    props.items
+      .map((item) => {
+        if (item.children) {
+          return {
+            ...item,
+            children: partitionDangerLast(item.children.filter((child) => child.show !== false)),
+          };
+        }
+        return item;
+      })
+      .filter((item) => item.show !== false && (item.children?.length ?? 1) > 0),
+  ),
 );
 
 /** 收集用于渲染 SVG 图标的条目 */
@@ -100,6 +114,7 @@ const handleGlassContextMenu = async (event: MouseEvent): Promise<void> => {
         ? extractSvg(`item:${item.key}`)
         : undefined,
     disabled: item.disabled,
+    danger: Boolean(item.danger),
     dividerBefore: Boolean(item.separator && index > 0),
     children: item.children?.map((child, childIndex) => ({
       label: child.label,
@@ -110,6 +125,7 @@ const handleGlassContextMenu = async (event: MouseEvent): Promise<void> => {
           ? extractSvg(`child:${item.key}:${child.key}`)
           : undefined,
       disabled: child.disabled,
+      danger: Boolean(child.danger),
       dividerBefore: Boolean(child.separator && childIndex > 0),
     })),
   }));
@@ -133,9 +149,17 @@ onBeforeUnmount(() => {
 const contentClass =
   "lg-menu-content min-w-32 max-w-52 rounded-lg bg-surface-bright shadow-lg p-1 text-sm data-[state=open]:animate-popover-in data-[state=closed]:animate-popover-out";
 
-/** 菜单项样式 */
+/** 菜单项基础样式 */
 const menuItemClass =
-  "flex items-center gap-2 px-2 py-1.5 rounded-md text-on-surface outline-none select-none cursor-pointer data-[highlighted]:bg-on-surface/12 data-[disabled]:opacity-40 data-[disabled]:pointer-events-none";
+  "flex items-center gap-2 px-2 py-1.5 rounded-md outline-none select-none cursor-pointer data-[disabled]:opacity-40 data-[disabled]:pointer-events-none";
+
+/** 根据危险标记返回普通或红字高亮样式 */
+const getMenuItemClass = (danger?: boolean): string =>
+  `${menuItemClass} ${
+    danger
+      ? "text-error data-[highlighted]:bg-error/12"
+      : "text-on-surface data-[highlighted]:bg-on-surface/12"
+  }`;
 </script>
 
 <template>
@@ -172,7 +196,7 @@ const menuItemClass =
           <ContextMenuSub v-if="item.children">
             <ContextMenuSubTrigger
               :disabled="item.disabled"
-              :class="menuItemClass"
+              :class="getMenuItemClass(item.danger)"
               :style="{ '--lg-item-i': index }"
             >
               <img
@@ -201,9 +225,8 @@ const menuItemClass =
                 <template v-for="(child, childIndex) in item.children" :key="child.key">
                   <SDivider v-if="child.separator && childIndex > 0" class="mx-1.5 my-0.5" />
                   <ContextMenuItem
-                    v-else
                     :disabled="child.disabled"
-                    :class="menuItemClass"
+                    :class="getMenuItemClass(child.danger)"
                     :style="{ '--lg-item-i': childIndex }"
                     @select="handleSelect(child)"
                   >
@@ -229,7 +252,7 @@ const menuItemClass =
           <ContextMenuItem
             v-else
             :disabled="item.disabled"
-            :class="menuItemClass"
+            :class="getMenuItemClass(item.danger)"
             :style="{ '--lg-item-i': index }"
             @select="handleSelect(item)"
           >

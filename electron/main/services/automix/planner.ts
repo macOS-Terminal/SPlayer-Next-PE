@@ -19,6 +19,8 @@ const MAX_MIX_MS = 18_000;
 const CONSONANT_AFFINITY = 0.7;
 /** 无音级信息时的中性相似度 */
 const NEUTRAL_AFFINITY = 0.75;
+/** 节拍网格最低稳定度阈值（兼顾流畅与拒绝散拍） */
+const MIN_GRID_STABILITY = 0.72;
 
 /** 打分中的一个候选交接窗口与两曲整体电平 */
 interface CandidateWindow {
@@ -31,6 +33,67 @@ interface CandidateWindow {
   outgoingLevel: number;
   incomingLevel: number;
 }
+
+/**
+ * 裁剪首尾冗长冷场与低能量前奏/尾奏，定位能量真正活跃的音乐主体区间
+ * @param profile - 曲目首尾音乐档案
+ * @param fallbackStart - 默认有效起点
+ * @param fallbackEnd - 默认有效终点
+ * @returns 能量驱动的活跃入口与主体收尾时间（毫秒）
+ */
+const findActiveEnergyBounds = (
+  profile: AutoMixProfile,
+  fallbackStart: number,
+  fallbackEnd: number,
+): { energyEntryMs: number; energyBodyEndMs: number } => {
+  const levels = profile.levels;
+  if (!levels.length) {
+    return { energyEntryMs: fallbackStart, energyBodyEndMs: fallbackEnd };
+  }
+  const sorted = [...levels].sort((a, b) => a - b);
+  const ref = Math.max(0.01, sorted[Math.floor(sorted.length * 0.8)] ?? 0);
+  const entryThreshold = ref * 0.22;
+  const outroThreshold = ref * 0.18;
+  let energyEntryMs = fallbackStart;
+  for (let i = 0; i + 2 < levels.length; i++) {
+    if (levels[i] >= entryThreshold && levels[i + 1] >= entryThreshold * 0.8) {
+      energyEntryMs = Math.max(fallbackStart, profile.startMs + i * 100);
+      break;
+    }
+  }
+  let energyBodyEndMs = fallbackEnd;
+  for (let i = levels.length - 1; i >= 2; i--) {
+    if (levels[i] >= outroThreshold && levels[i - 1] >= outroThreshold) {
+      energyBodyEndMs = Math.min(fallbackEnd, profile.startMs + (i + 1) * 100);
+      break;
+    }
+  }
+  return {
+    energyEntryMs: Math.min(energyEntryMs, fallbackEnd),
+    energyBodyEndMs: Math.max(energyEntryMs, energyBodyEndMs),
+  };
+};
+
+/**
+ * 计算两段音级分布的调性兼容度（含五度圈纯五/纯四度关系加权）
+ * @param chromaA - 当前曲归一化十二音级能量
+ * @param chromaB - 下一曲归一化十二音级能量
+ * @returns 0~1 之间的调性契合度
+ */
+const computeHarmonicAffinity = (chromaA: number[], chromaB: number[]): number => {
+  const hasTone = Math.hypot(...chromaA) > 0 && Math.hypot(...chromaB) > 0;
+  if (!hasTone) return NEUTRAL_AFFINITY;
+  let direct = 0;
+  let fifthUp = 0;
+  let fourthUp = 0;
+  for (let p = 0; p < 12; p++) {
+    const a = chromaA[p] ?? 0;
+    direct += a * (chromaB[p] ?? 0);
+    fifthUp += a * (chromaB[(p + 7) % 12] ?? 0);
+    fourthUp += a * (chromaB[(p + 5) % 12] ?? 0);
+  }
+  return Math.max(direct, Math.max(fifthUp, fourthUp) * 0.86);
+};
 
 /**
  * 综合长度、收尾位置、能量、乐段边界与调性给候选打分，越低越好
@@ -47,23 +110,19 @@ const scoreCandidate = (
   const { start, finish, cue, length, bar, bodyEnd } = window;
   const outgoingWindow = measureMixWindow(outgoing, start, finish);
   const incomingWindow = measureMixWindow(incoming, cue, cue + length);
-  const hasTone =
-    Math.hypot(...outgoingWindow.chroma) > 0 && Math.hypot(...incomingWindow.chroma) > 0;
-  const affinity = hasTone
-    ? outgoingWindow.chroma.reduce(
-        (sum, value, pitch) => sum + value * incomingWindow.chroma[pitch],
-        0,
-      )
-    : NEUTRAL_AFFINITY;
+  const affinity = computeHarmonicAffinity(outgoingWindow.chroma, incomingWindow.chroma);
   // 调性相容时偏好整句长融合，冲突时偏好短交接
   const preferred = affinity >= CONSONANT_AFFINITY ? 16_000 : 8000;
   const energyCost =
     Math.max(0, Math.log(window.outgoingLevel / outgoingWindow.level)) +
     Math.max(0, Math.log(window.incomingLevel / incomingWindow.level));
   const middle = (start + finish) / 2;
-  const boundaryCost = outgoing.boundaries.length
-    ? Math.min(...outgoing.boundaries.map((time) => Math.abs(time - middle))) / bar
-    : 0;
+  let minBoundaryDist = Infinity;
+  for (let i = 0; i < outgoing.boundaries.length; i++) {
+    const dist = Math.abs(outgoing.boundaries[i] - middle);
+    if (dist < minBoundaryDist) minBoundaryDist = dist;
+  }
+  const boundaryCost = outgoing.boundaries.length ? minBoundaryDist / bar : 0;
   const score =
     Math.abs(length - preferred) / preferred +
     (Math.abs(finish - bodyEnd) / bar) * 0.2 +
@@ -86,15 +145,23 @@ export const planAutoMix = (
   incoming: AutoMixProfile,
   currentEndMs: number,
 ): AutoMixCandidate | null => {
-  const endMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 200, outgoing.endMs);
-  const entry = Math.max(incoming.startMs, incoming.firstAudibleMs - 100);
-  const bodyEnd = Math.min(endMs, outgoing.bodyEndMs + 300);
+  const rawEndMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 200, outgoing.endMs);
+  const rawEntry = Math.max(incoming.startMs, incoming.firstAudibleMs - 100);
+  const rawBodyEnd = Math.min(rawEndMs, outgoing.bodyEndMs + 300);
+  const outEnergy = findActiveEnergyBounds(outgoing, outgoing.startMs, rawBodyEnd);
+  const inEnergy = findActiveEnergyBounds(incoming, rawEntry, incoming.endMs);
+  const endMs = rawEndMs;
+  const entry = inEnergy.energyEntryMs > rawEntry + 1200 ? inEnergy.energyEntryMs : rawEntry;
+  const bodyEnd =
+    outEnergy.energyBodyEndMs < rawBodyEnd - 1500
+      ? Math.max(outEnergy.energyBodyEndMs + 300, rawEndMs - 16_000)
+      : rawBodyEnd;
   let selected: AutoMixCandidate | null = null;
   if (
     outgoing.periodMs &&
     incoming.periodMs &&
-    outgoing.stability >= 0.85 &&
-    incoming.stability >= 0.85 &&
+    outgoing.stability >= MIN_GRID_STABILITY &&
+    incoming.stability >= MIN_GRID_STABILITY &&
     outgoing.gridStartMs != null &&
     outgoing.gridEndMs != null &&
     incoming.gridStartMs != null &&
@@ -200,16 +267,24 @@ export const planAutoMixBridge = (
   if (
     !outgoing.periodMs ||
     !incoming.periodMs ||
-    outgoing.stability < 0.85 ||
-    incoming.stability < 0.85
+    outgoing.stability < MIN_GRID_STABILITY ||
+    incoming.stability < MIN_GRID_STABILITY
   )
     return null;
   const ratio = outgoing.periodMs / incoming.periodMs;
   // 相差超过四分之一时，即使鼓不重叠，伴奏里的节奏型也会在重叠段互相打架
   if (Math.min(...[0.5, 1, 2].map((fold) => Math.abs(ratio * fold - 1))) > 0.25 + 1e-9) return null;
-  const endMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 200, outgoing.endMs);
-  const entry = Math.max(incoming.startMs, incoming.firstAudibleMs - 100);
-  const bodyEnd = Math.min(endMs, outgoing.bodyEndMs + 300);
+  const rawEndMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 200, outgoing.endMs);
+  const rawEntry = Math.max(incoming.startMs, incoming.firstAudibleMs - 100);
+  const rawBodyEnd = Math.min(rawEndMs, outgoing.bodyEndMs + 300);
+  const outEnergy = findActiveEnergyBounds(outgoing, outgoing.startMs, rawBodyEnd);
+  const inEnergy = findActiveEnergyBounds(incoming, rawEntry, incoming.endMs);
+  const endMs = rawEndMs;
+  const entry = inEnergy.energyEntryMs > rawEntry + 1200 ? inEnergy.energyEntryMs : rawEntry;
+  const bodyEnd =
+    outEnergy.energyBodyEndMs < rawBodyEnd - 1500
+      ? Math.max(outEnergy.energyBodyEndMs + 300, rawEndMs - 16_000)
+      : rawBodyEnd;
   const bar = incoming.periodMs * 4;
   const room = Math.min(
     incoming.periodMs * BRIDGE_BEATS,
@@ -224,6 +299,9 @@ export const planAutoMixBridge = (
     outgoing.startMs + 200,
     Math.min(endMs, bodyEnd + durationMs / 2) - durationMs,
   );
+  const outWindow = measureMixWindow(outgoing, outStartMs, outStartMs + durationMs);
+  const inWindow = measureMixWindow(incoming, entry, entry + durationMs);
+  if (computeHarmonicAffinity(outWindow.chroma, inWindow.chroma) < 0.25) return null;
   return {
     outStartMs,
     inStartMs: entry,

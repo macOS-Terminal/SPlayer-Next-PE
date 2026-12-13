@@ -16,7 +16,7 @@ const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
 const { showLyric } = storeToRefs(status);
-const { immersive } = useFullPlayer();
+const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
 const { isPortrait } = usePortraitMode();
 
 /** 触控手势容器：封面舞台支持左右切歌与下拉收起 */
@@ -184,6 +184,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     ref="collapseHandleRef"
     class="app-no-drag absolute left-1/2 -translate-x-1/2 z-30"
     :class="isPortrait ? 'top-1.5' : 'top-4'"
+    @mouseenter="onBarEnter"
+    @mouseleave="onBarLeave"
   >
     <SButton
       type="cover"
@@ -314,6 +316,21 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
+      <!-- 全屏沉浸封面底部控件微暗保护：仅覆盖底部文字与播控区，避免浅色渐变封面吃字且不影响上方透亮感 -->
+      <div
+        v-if="portraitCover"
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-[56%]"
+        style="
+          background: linear-gradient(
+            to top,
+            rgba(0, 0, 0, 0.32) 0%,
+            rgba(0, 0, 0, 0.12) 28%,
+            transparent 52%
+          );
+        "
+        aria-hidden="true"
+      />
+
       <div
         class="pointer-events-none relative z-10 flex h-full flex-col justify-end px-[6.5vw] pt-10 pb-[var(--portrait-footer-h)]"
       >
@@ -327,9 +344,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
     <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，开关歌词与队列时按钮位置严格不变 -->
     <div
-      class="pointer-events-auto absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start px-[6.5vw] pt-2 pb-[clamp(20px,3vh,32px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start px-[6.5vw] pt-2 pb-[clamp(20px,3vh,32px)]"
     >
-      <AppleBarIcons mode="portrait" />
+      <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
   </div>
 
@@ -361,6 +378,23 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           />
         </div>
       </div>
+
+      <!-- 左侧全屏沉浸封面底部控件局部微暗保护（右缘同步宽羽化消隐，不影响右侧动态背景通透度） -->
+      <div
+        v-if="landscapeImmersive"
+        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(56%,82vh)] h-[58%]"
+        style="
+          background: linear-gradient(
+            to top,
+            rgba(0, 0, 0, 0.32) 0%,
+            rgba(0, 0, 0, 0.12) 28%,
+            transparent 52%
+          );
+          mask-image: linear-gradient(to right, #000 0%, #000 62%, transparent 100%);
+          -webkit-mask-image: linear-gradient(to right, #000 0%, #000 62%, transparent 100%);
+        "
+        aria-hidden="true"
+      />
 
       <!-- 左侧播控栏：随沉浸状态在常规堆叠位与底缘锚定位之间平滑滑动 -->
       <div
@@ -411,9 +445,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 底栏：左下隔空投送（扣除 SVG 左侧透明边距以严格对齐上方封面最左边缘），右下歌词 / 播放列表 -->
       <div
-        class="absolute bottom-5 left-[calc(var(--apple-left-inset)-6px)] right-6 z-10 h-16 flex items-center"
+        class="pointer-events-none absolute bottom-5 left-[calc(var(--apple-left-inset)-6px)] right-6 z-10 h-16 flex items-center"
       >
-        <AppleBarIcons mode="landscape" />
+        <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
     </div>
   </template>
@@ -483,9 +517,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   mask-image: linear-gradient(
     to bottom,
     rgb(0 0 0 / 1) 0%,
-    rgb(0 0 0 / 1) 48%,
-    rgb(0 0 0 / calc(1 - 0.32 * var(--immersive-feather))) 70%,
-    rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 86%,
+    rgb(0 0 0 / 1) 44%,
+    rgb(0 0 0 / calc(1 - 0.24 * var(--immersive-feather))) 66%,
+    rgb(0 0 0 / calc(1 - 0.72 * var(--immersive-feather))) 84%,
     rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
   );
 }
@@ -534,8 +568,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: 0;
-  width: min(52%, 76vh);
-  height: 72%;
+  width: min(56%, 82vh);
+  height: 74%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   transform: translateX(0) scale(1);
@@ -556,17 +590,18 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to right,
       rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 66%,
-      rgb(0 0 0 / calc(1 - 0.32 * var(--immersive-feather))) 80%,
-      rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 92%,
+      rgb(0 0 0 / 1) 42%,
+      rgb(0 0 0 / calc(1 - 0.12 * var(--immersive-feather))) 58%,
+      rgb(0 0 0 / calc(1 - 0.44 * var(--immersive-feather))) 74%,
+      rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 88%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     ),
     linear-gradient(
       to bottom,
       rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 54%,
-      rgb(0 0 0 / calc(1 - 0.3 * var(--immersive-feather))) 72%,
-      rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 88%,
+      rgb(0 0 0 / 1) 48%,
+      rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 68%,
+      rgb(0 0 0 / calc(1 - 0.66 * var(--immersive-feather))) 85%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     );
   -webkit-mask-composite: source-in;
@@ -596,5 +631,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 [data-reduced-motion="true"] {
   transition: none !important;
+}
+
+:deep(.s-button) {
+  border-radius: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
 }
 </style>

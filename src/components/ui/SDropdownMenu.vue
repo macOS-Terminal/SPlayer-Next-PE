@@ -18,6 +18,8 @@ export interface DropdownMenuItem {
   imageRounded?: "full" | "md";
   /** 是否禁用 */
   disabled?: boolean;
+  /** 危险操作，在底部红字显示 */
+  danger?: boolean;
   /** 是否显示 */
   show?: boolean;
   /** 分割线：在此项上方显示分割线 */
@@ -40,12 +42,18 @@ const props = withDefaults(
     sideOffset?: number;
     /** 封面主题模式 */
     cover?: boolean;
+    /** 启用 Liquid Glass 视觉效果 */
+    glass?: boolean;
+    /** 触发器自定义类名 */
+    triggerClass?: string;
   }>(),
   {
     side: "bottom",
     align: "end",
     sideOffset: 4,
     cover: false,
+    glass: true,
+    triggerClass: "",
   },
 );
 
@@ -54,19 +62,33 @@ const emit = defineEmits<{
 }>();
 
 const settings = useSettingsStore();
-const isLiquidGlass = computed(() => settings.appearance.uiStyle === "liquidGlass");
+const isLiquidGlass = computed(() => props.glass && settings.appearance.uiStyle === "liquidGlass");
 const { zIndex, onOpenChange } = usePopupZIndex();
 
-/** 显示的项 */
+/** 将危险项统一下置至菜单底部并在首个危险项上方添加分割线 */
+const partitionDangerLast = (list: DropdownMenuItem[]): DropdownMenuItem[] => {
+  const normal = list.filter((it) => !it.danger);
+  const danger = list
+    .filter((it) => it.danger)
+    .map((it, idx) => (idx === 0 && normal.length > 0 ? { ...it, separator: true } : it));
+  return [...normal, ...danger];
+};
+
+/** 显示并重排后的菜单项（危险操作固定沉底并带分隔线） */
 const visibleItems = computed(() =>
-  props.items
-    .map((item) => {
-      if (item.children) {
-        return { ...item, children: item.children.filter((child) => child.show !== false) };
-      }
-      return item;
-    })
-    .filter((item) => item.show !== false && (item.children?.length ?? 1) > 0),
+  partitionDangerLast(
+    props.items
+      .map((item) => {
+        if (item.children) {
+          return {
+            ...item,
+            children: partitionDangerLast(item.children.filter((child) => child.show !== false)),
+          };
+        }
+        return item;
+      })
+      .filter((item) => item.show !== false && (item.children?.length ?? 1) > 0),
+  ),
 );
 
 const handleSelect = (item: DropdownMenuItem): void => {
@@ -152,6 +174,7 @@ const mountGlassMenu = (): void => {
         ? buildImageIconHtml(item.image, item.imageRounded)
         : getRenderedIconSvg(iconKey),
       disabled: Boolean(item.disabled),
+      danger: Boolean(item.danger),
       dividerBefore: Boolean(item.separator),
     };
     if (item.children?.length) {
@@ -228,12 +251,12 @@ watch(
       visibleItems.value
         .map(
           (i) =>
-            `${i.key}:${i.label}:${Boolean(i.icon)}:${i.image ?? ""}:${Boolean(i.disabled)}:[${(
+            `${i.key}:${i.label}:${Boolean(i.icon)}:${i.image ?? ""}:${Boolean(i.disabled)}:${Boolean(i.danger)}:[${(
               i.children ?? []
             )
               .map(
                 (c) =>
-                  `${c.key}:${c.label}:${Boolean(c.icon)}:${c.image ?? ""}:${Boolean(c.disabled)}`,
+                  `${c.key}:${c.label}:${Boolean(c.icon)}:${c.image ?? ""}:${Boolean(c.disabled)}:${Boolean(c.danger)}`,
               )
               .join(",")}]`,
         )
@@ -263,15 +286,21 @@ const contentClass = computed(() =>
   ].join(" "),
 );
 
-/** 菜单项样式 */
+/** 菜单项基础样式 */
 const menuItemClass = computed(() =>
   [
     "flex items-center gap-2 px-2 py-1.5 rounded-md outline-none select-none cursor-pointer data-[disabled]:opacity-40 data-[disabled]:pointer-events-none",
     props.cover
-      ? "text-cover data-[highlighted]:bg-cover/15"
+      ? "text-white data-[highlighted]:bg-white/15"
       : "text-on-surface data-[highlighted]:bg-on-surface/12",
   ].join(" "),
 );
+
+/** 根据危险标记返回普通或红字高亮样式 */
+const getMenuItemClass = (danger?: boolean): string =>
+  danger
+    ? "flex items-center gap-2 px-2 py-1.5 rounded-md outline-none select-none cursor-pointer data-[disabled]:opacity-40 data-[disabled]:pointer-events-none text-error data-[highlighted]:bg-error/12"
+    : menuItemClass.value;
 </script>
 
 <template>
@@ -308,7 +337,7 @@ const menuItemClass = computed(() =>
           <DropdownMenuSub v-if="item.children">
             <DropdownMenuSubTrigger
               :disabled="item.disabled"
-              :class="menuItemClass"
+              :class="getMenuItemClass(item.danger)"
               :style="{ '--lg-item-i': index }"
             >
               <img
@@ -341,9 +370,8 @@ const menuItemClass = computed(() =>
                     :cover="cover"
                   />
                   <DropdownMenuItem
-                    v-else
                     :disabled="child.disabled"
-                    :class="menuItemClass"
+                    :class="getMenuItemClass(child.danger)"
                     :style="{ '--lg-item-i': childIndex }"
                     @select="handleSelect(child)"
                   >
@@ -369,7 +397,7 @@ const menuItemClass = computed(() =>
           <DropdownMenuItem
             v-else
             :disabled="item.disabled"
-            :class="menuItemClass"
+            :class="getMenuItemClass(item.danger)"
             :style="{ '--lg-item-i': index }"
             @select="handleSelect(item)"
           >

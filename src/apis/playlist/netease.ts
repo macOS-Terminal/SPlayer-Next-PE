@@ -144,3 +144,12 @@ export const subscribePlaylist = async (id: string, subscribe: boolean): Promise
 export const reorderPlaylists = async (ids: string[]): Promise<void> => {
   ensureOk(await neteaseApi.playlist_order_update({ ids: JSON.stringify(ids) }));
 };
+
+/**
+ * 调整歌单内曲目顺序并同步云端
+ * @param playlistId - 歌单 ID
+ * @param ids - 排序后的全量曲目 ID 数组
+ */
+export const updatePlaylistSongOrder = async (playlistId: string, ids: string[]): Promise<void> => {
+  ensureOk(await neteaseApi.song_order_update({ pid: playlistId, ids: JSON.stringify(ids) }));
+};

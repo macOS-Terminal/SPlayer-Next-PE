@@ -55,3 +55,9 @@ export const setKugouCookie = async (cookie: string): Promise<boolean> => {
   const result = await window.api.apis.setCookie("kugou", cookie);
   return result.ok;
 };
+
+/**
+ * 打开 KG 网页登录窗口自动获取凭据
+ * @returns 登录窗口执行结果
+ */
+export const openKugouLoginWeb = () => window.api.apis.openLoginWeb("kugou");

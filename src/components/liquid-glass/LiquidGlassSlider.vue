@@ -2,6 +2,8 @@
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
+import lgClearIconUrl from "@/assets/liquid-glass/lg-icon-clear.png";
+import lgTintedIconUrl from "@/assets/liquid-glass/lg-icon-tinted.png";
 
 const props = withDefaults(
   defineProps<{
@@ -76,7 +78,7 @@ onMounted(() => {
 watch(opacityValue, (val) => {
   if (updatingFromLib || !sliderView) return;
   sliderView.setValue(val);
-  LiquidGlassUI.setTint(val);
+  LiquidGlassUI.setTint(val, { silent: true });
 });
 
 watch(
@@ -98,7 +100,7 @@ onBeforeUnmount(() => {
 const setPreset = (target: number): void => {
   opacityValue.value = target;
   sliderView?.setValue(target);
-  LiquidGlassUI.setTint(target);
+  LiquidGlassUI.setTint(target, { silent: true });
 };
 </script>
 
@@ -131,7 +133,20 @@ const setPreset = (target: number): void => {
         :aria-label="t('settings.liquidGlassOpacity.clearLabel')"
         @click="setPreset(0)"
       >
-        <IconSpLgClear class="size-5.5" />
+        <span
+          aria-hidden="true"
+          class="block size-5.5 bg-current"
+          :style="{
+            maskImage: `url(${lgClearIconUrl})`,
+            WebkitMaskImage: `url(${lgClearIconUrl})`,
+            maskSize: 'contain',
+            WebkitMaskSize: 'contain',
+            maskRepeat: 'no-repeat',
+            WebkitMaskRepeat: 'no-repeat',
+            maskPosition: 'center',
+            WebkitMaskPosition: 'center',
+          }"
+        />
       </button>
 
       <div
@@ -147,7 +162,20 @@ const setPreset = (target: number): void => {
         :aria-label="t('settings.liquidGlassOpacity.tintedLabel')"
         @click="setPreset(1)"
       >
-        <IconSpLgTinted class="size-5.5" />
+        <span
+          aria-hidden="true"
+          class="block size-5.5 bg-current"
+          :style="{
+            maskImage: `url(${lgTintedIconUrl})`,
+            WebkitMaskImage: `url(${lgTintedIconUrl})`,
+            maskSize: 'contain',
+            WebkitMaskSize: 'contain',
+            maskRepeat: 'no-repeat',
+            WebkitMaskRepeat: 'no-repeat',
+            maskPosition: 'center',
+            WebkitMaskPosition: 'center',
+          }"
+        />
       </button>
     </div>
 

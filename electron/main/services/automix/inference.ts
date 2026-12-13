@@ -18,9 +18,9 @@ app.once("before-quit", () => shutdown.abort());
  */
 const computeWorkerThreads = (): number => {
   const cores = os.availableParallelism?.() ?? os.cpus().length;
-  if (cores <= 4) return Math.max(1, Math.floor(cores / 2));
-  if (cores >= 8) return Math.min(4, Math.max(2, Math.floor(cores / 2)));
-  return Math.min(3, Math.max(2, Math.floor(cores / 2)));
+  if (cores <= 4) return 1;
+  if (cores <= 8) return 2;
+  return Math.min(3, Math.floor(cores / 3));
 };
 
 /**

@@ -21,53 +21,52 @@ const pageVisible = useDocumentVisibility();
 const renderFailed = ref(false);
 let renderer: AppleMusicBackground | undefined;
 let fftAcquired = false;
-let pulse = 0;
 let previousFft: ReturnType<typeof getFftFrame> | undefined;
+let latestBass = 0;
 
 /**
- * 在背景渲染的单次 RAF 周期内按需采样 FFT 低频能量，零额外定时器开销
- * @returns 当前低频呼吸缩放倍率
+ * 在背景渲染的单次 RAF 周期内按需采样 FFT 低频能量（20Hz–180Hz 归一化能量 0~1），零额外定时器与响应式写入
+ * @returns 当前低频鼓点能量（0~1）
  */
-const sampleBeatScale = (): number => {
+const sampleRawBass = (): number => {
   const fft = getFftFrame();
   if (fft && fft !== previousFft) {
     previousFft = fft;
-    const next = getBassPulse(fft);
-    pulse += (next - pulse) * (next > pulse ? 0.45 : 0.14);
+    latestBass = getBassPulse(fft);
   }
-  return 1 + 0.36 * pulse * pulse;
+  return latestBass;
 };
 
-/** 同步可见性与 FFT 所有权，冻结/隐藏不保留额外高频循环 */
+/** 同步可见性与 FFT 所有权，仅在开启节拍响应且播放可见时持有 FFT 采集 */
 function syncState(): void {
   const visible = props.visible && pageVisible.value === "visible";
   const needsFft =
     Boolean(renderer) &&
     !renderFailed.value &&
+    props.enableBeat &&
     visible &&
     props.playing &&
-    props.audioPlaying &&
-    props.enableBeat;
+    props.audioPlaying;
   if (needsFft) {
     if (!fftAcquired) {
       acquireFft();
       fftAcquired = true;
     }
-    renderer?.setBeatProvider(sampleBeatScale);
+    renderer?.setBeatProvider(sampleRawBass);
   } else {
     renderer?.setBeatProvider(null);
     if (fftAcquired) {
       releaseFft();
       fftAcquired = false;
     }
-    pulse = 0;
+    latestBass = 0;
     previousFft = undefined;
   }
   renderer?.update({
     visible,
     playing: props.playing,
     hasLyrics: props.hasLyric,
-    fps: props.fps,
+    fps: Math.max(60, props.fps),
     flowSpeed: props.flowSpeed,
     renderScale: props.renderScale,
     // 全屏播放器使用白色歌词与暗色材质，不跟随设置页面的明暗主题

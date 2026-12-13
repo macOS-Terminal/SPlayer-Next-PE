@@ -99,6 +99,42 @@ impl StretchProcessor {
         }
     }
 
+    /// 实时同步当前速率到已存在的 AutoMix 变速器而不重建内部 STFT 状态，供平滑斜坡期调用
+    /// @param rate - 当前自动倍率
+    pub(crate) fn set_automix_live_rate(&mut self, rate: f32) {
+        if (rate - 1.0).abs() < FLOAT_EQ_EPS {
+            self.set_automix_rate(1.0);
+        } else if let Some(automix) = &mut self.automix {
+            automix.rate = f64::from(rate);
+            automix.finishing = false;
+        } else {
+            self.automix = Some(AutoMixStretch::new(self.channels, self.sample_rate, rate));
+        }
+    }
+
+    /// 以平滑余弦斜坡过渡到指定 AutoMix 倍率，用于进入对拍前平滑拉齐与退场时渐进恢复 1.0x 原速
+    /// @param start_rate - 斜坡起始倍率
+    /// @param target_rate - 斜坡目标倍率
+    /// @param ramp_secs - 过渡秒数
+    /// @param finish_on_target - 到达 1.0x 后是否释放变速器回到零开销直通
+    pub(crate) fn set_automix_ramp(
+        &mut self,
+        start_rate: f32,
+        target_rate: f32,
+        ramp_secs: f32,
+        finish_on_target: bool,
+    ) {
+        if (start_rate - 1.0).abs() < FLOAT_EQ_EPS && (target_rate - 1.0).abs() < FLOAT_EQ_EPS {
+            self.set_automix_rate(1.0);
+            return;
+        }
+        let ramp_frames = (f64::from(self.sample_rate) * f64::from(ramp_secs.max(0.05))) as usize;
+        let stretch = self
+            .automix
+            .get_or_insert_with(|| AutoMixStretch::new(self.channels, self.sample_rate, start_rate));
+        stretch.start_ramp(target_rate, ramp_frames, finish_on_target);
+    }
+
     /// 在正常 EOF 时排出自动变速器持有的尾音
     /// @param output - 尾音写入的复用缓冲
     /// @returns 尾音覆盖的源交错采样数

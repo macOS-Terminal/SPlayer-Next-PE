@@ -32,17 +32,20 @@ export const arrangeAutoMix = (
     : target;
   const bassAt = Math.min(duration * 0.8, drumAt + bar);
   const width = Math.min(400, beat / 2);
+  const bassOutStart = Math.max(0, bassAt - Math.max(width, beat * 0.9));
+  const bassInEnd = Math.min(duration, bassAt + Math.max(width, beat * 0.9));
   const envelopes: AutoMixEnvelope[] = [
     { startMs: drumAt - width / 2, endMs: drumAt + width / 2 },
-    { startMs: bassAt - width / 2, endMs: bassAt + width / 2 },
+    // 先柔和退出旧曲低频，再在交接后半拍平缓推入新曲低频，防止双轨低音混浊打架
+    { startMs: bassOutStart, endMs: bassAt + width * 0.35 },
     { startMs: drumAt, endMs: Math.min(duration, drumAt + bar / 2) },
-    { startMs: Math.max(0, drumAt - bar), endMs: duration },
+    { startMs: Math.max(0, drumAt - bar * 1.4), endMs: duration },
     // 下一曲的鼓提前两小节对拍叠入，交换点不再是一瞬间的硬切
     { startMs: Math.max(0, drumAt - bar * 2), endMs: drumAt + width / 2 },
-    { startMs: bassAt - width / 2, endMs: bassAt + width / 2 },
+    { startMs: Math.max(0, bassAt - width * 0.25), endMs: bassInEnd },
     {
       startMs: Math.min(duration - 200, drumAt + bar / 2),
-      endMs: Math.min(duration, drumAt + bar / 2 + 300),
+      endMs: Math.min(duration, drumAt + bar / 2 + 450),
     },
     { startMs: 0, endMs: Math.min(duration, drumAt + bar) },
   ];

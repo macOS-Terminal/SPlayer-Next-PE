@@ -214,16 +214,16 @@ onBeforeUnmount(teardownGlassPopselect);
               cover ? 'data-[highlighted]:bg-white/10' : 'data-[highlighted]:bg-on-surface/8',
               opt.value === modelValue
                 ? cover
-                  ? 'text-cover'
+                  ? 'text-white font-semibold'
                   : 'text-primary'
                 : cover
-                  ? 'text-cover/80'
+                  ? 'text-white/80'
                   : 'text-on-surface',
             ]"
           >
             <SelectItemText class="flex-1 truncate">{{ opt.label }}</SelectItemText>
             <SelectItemIndicator class="absolute right-2">
-              <IconLucideCheck class="size-3.5" :class="cover ? 'text-cover' : 'text-primary'" />
+              <IconLucideCheck class="size-3.5" :class="cover ? 'text-white' : 'text-primary'" />
             </SelectItemIndicator>
           </SelectItem>
         </SelectViewport>

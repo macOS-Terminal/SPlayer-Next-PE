@@ -136,4 +136,6 @@ jobs:
             dist/*.rpm
             dist/*.tar.gz
             dist/*.pkg.tar.zst
+            dist/*.pacman
+          compression-level: 0
           if-no-files-found: ignore

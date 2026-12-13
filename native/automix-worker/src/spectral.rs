@@ -78,23 +78,41 @@ impl Spectral {
             let chan_wave = &waveform[channel * frames..(channel + 1) * frames];
             let re_base = (channel * 2) * half * CELLS;
             let im_base = (channel * 2 + 1) * half * CELLS;
+            let re_slice = &mut spectrum[re_base..re_base + half * CELLS];
+            let im_slice = &mut spectrum[im_base..im_base + half * CELLS];
             for cell in 0..CELLS {
                 let cell_start = (cell * HOP) as isize - pad;
-                for (index, value) in buffer.iter_mut().enumerate() {
-                    let at = cell_start + index as isize;
-                    let at = if at < 0 {
-                        -at
-                    } else if at >= frames as isize {
-                        reflect_base - at
-                    } else {
-                        at
-                    } as usize;
-                    *value = Complex::new(chan_wave[at] * self.window[index], 0.0);
+                if cell_start >= 0 && (cell_start as usize + SIZE) <= frames {
+                    // 内部帧零分支直接切片加窗，便于 LLVM 自动 SIMD 向量化
+                    let start = cell_start as usize;
+                    let wave_seg = &chan_wave[start..start + SIZE];
+                    for ((dst, &sample), &win) in buffer
+                        .iter_mut()
+                        .zip(wave_seg.iter())
+                        .zip(self.window.iter())
+                    {
+                        *dst = Complex::new(sample * win, 0.0);
+                    }
+                } else {
+                    for (index, (dst, &win)) in
+                        buffer.iter_mut().zip(self.window.iter()).enumerate()
+                    {
+                        let at = cell_start + index as isize;
+                        let at = if at < 0 {
+                            -at
+                        } else if at >= frames as isize {
+                            reflect_base - at
+                        } else {
+                            at
+                        } as usize;
+                        *dst = Complex::new(chan_wave[at] * win, 0.0);
+                    }
                 }
                 self.forward.process_with_scratch(buffer, scratch);
                 for (bin, value) in buffer.iter().take(half).enumerate() {
-                    spectrum[re_base + bin * CELLS + cell] = value.re * inv_64;
-                    spectrum[im_base + bin * CELLS + cell] = value.im * inv_64;
+                    let pos = bin * CELLS + cell;
+                    re_slice[pos] = value.re * inv_64;
+                    im_slice[pos] = value.im * inv_64;
                 }
             }
         }
@@ -132,31 +150,43 @@ impl Spectral {
             for channel in 0..2 {
                 let output =
                     &mut result[(lane * 2 + channel) * frames..(lane * 2 + channel + 1) * frames];
-                let temp_slice = &temporal[(source * 2 + channel) * frames..];
+                let temp_slice = &temporal[(source * 2 + channel) * frames..(source * 2 + channel + 1) * frames];
                 let freq_re_base = (source * 4 + channel * 2) * half * CELLS;
                 let freq_im_base = (source * 4 + channel * 2 + 1) * half * CELLS;
+                let freq_re = &frequency[freq_re_base..freq_re_base + half * CELLS];
+                let freq_im = &frequency[freq_im_base..freq_im_base + half * CELLS];
                 for cell in 0..CELLS {
+                    buffer[0] = Complex::new(freq_re[cell], freq_im[cell]);
                     buffer[half] = Complex::default();
-                    for bin in 0..half {
-                        let re = frequency[freq_re_base + bin * CELLS + cell];
-                        let im = frequency[freq_im_base + bin * CELLS + cell];
-                        let c = Complex::new(re, im);
+                    for bin in 1..half {
+                        let pos = bin * CELLS + cell;
+                        let c = Complex::new(freq_re[pos], freq_im[pos]);
                         buffer[bin] = c;
-                        if bin != 0 {
-                            buffer[SIZE - bin] = c.conj();
-                        }
+                        buffer[SIZE - bin] = c.conj();
                     }
                     self.inverse.process_with_scratch(buffer, scratch);
                     let cell_pos = (cell + 2) * HOP;
                     let valid_start = BEGIN.saturating_sub(cell_pos);
                     let valid_end = (BEGIN + frames).saturating_sub(cell_pos).min(SIZE);
-                    for index in valid_start..valid_end {
-                        output[cell_pos + index - BEGIN] +=
-                            buffer[index].re * self.synth_window[index];
+                    if valid_start < valid_end {
+                        let out_start = cell_pos + valid_start - BEGIN;
+                        let len = valid_end - valid_start;
+                        let out_seg = &mut output[out_start..out_start + len];
+                        let buf_seg = &buffer[valid_start..valid_end];
+                        let win_seg = &self.synth_window[valid_start..valid_end];
+                        for ((dst, src), &win) in
+                            out_seg.iter_mut().zip(buf_seg.iter()).zip(win_seg.iter())
+                        {
+                            *dst += src.re * win;
+                        }
                     }
                 }
-                for (index, value) in output.iter_mut().enumerate() {
-                    *value = *value * self.inv_normalizer[index] + temp_slice[index];
+                for ((dst, &inv_norm), &temp) in output
+                    .iter_mut()
+                    .zip(self.inv_normalizer.iter())
+                    .zip(temp_slice.iter())
+                {
+                    *dst = *dst * inv_norm + temp;
                 }
             }
         }

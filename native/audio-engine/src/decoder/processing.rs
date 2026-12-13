@@ -46,34 +46,44 @@ fn process_audio_chunk(
 
     let mut eq = equalizer.lock();
     let mut tempo = tempo.lock();
-    if let Some(samples) = &mut chunk.stem_samples {
-        // 输出格式在会话创建后保持不变
-        state.stems.as_mut().expect("声部处理器尚未初始化").process(
-            samples,
-            &chunk.player_samples,
-            &eq,
-            &tempo,
-        );
-    }
+    let stem_stretched = if let Some(samples) = &mut chunk.stem_samples {
+        // 声部路径已完成四路独立变速与均衡，直接复用结果避免再跑第 5 次变速计算
+        state
+            .stems
+            .as_mut()
+            .expect("声部处理器尚未初始化")
+            .process(samples, &chunk.player_samples, &eq, &tempo)
+    } else {
+        None
+    };
     let eq_enabled = eq.enabled();
-    if eq_enabled {
-        eq.process_interleaved(&mut chunk.player_samples);
-    }
-    drop(eq);
-
-    // 人声分离放在均衡器之后、变速之前：掩码按当前音色估计，变速不会破坏相位关系
-    if let Some(vocal) = &state.vocal {
-        vocal.process(&mut chunk.player_samples);
-    }
-
     let stretched = !tempo.is_bypass();
-    if stretched {
-        state.scratch.clear();
-        chunk.source_sample_count = tempo.process(&chunk.player_samples, &mut state.scratch);
-        std::mem::swap(&mut chunk.player_samples, &mut state.scratch);
-    }
-    if let Some(stems) = &mut state.stems {
-        std::mem::swap(&mut chunk.player_samples, &mut stems.mix);
+    if let Some(consumed) = stem_stretched {
+        drop(eq);
+        drop(tempo);
+        chunk.source_sample_count = consumed;
+        if let Some(stems) = &mut state.stems {
+            std::mem::swap(&mut chunk.player_samples, &mut stems.mix);
+        }
+    } else {
+        if eq_enabled {
+            eq.process_interleaved(&mut chunk.player_samples);
+        }
+        drop(eq);
+
+        // 人声分离放在均衡器之后、变速之前：掩码按当前音色估计，变速不会破坏相位关系
+        if let Some(vocal) = &state.vocal {
+            vocal.process(&mut chunk.player_samples);
+        }
+
+        if stretched {
+            state.scratch.clear();
+            chunk.source_sample_count = tempo.process(&chunk.player_samples, &mut state.scratch);
+            std::mem::swap(&mut chunk.player_samples, &mut state.scratch);
+        }
+        if let Some(stems) = &mut state.stems {
+            std::mem::swap(&mut chunk.player_samples, &mut stems.mix);
+        }
     }
     // 无均衡、变速或响度处理时保留满幅母带，声部重组不额外启用限幅
     if stretched || eq_enabled || normalization_enabled {
@@ -143,13 +153,26 @@ fn run_dsp_loop(
     }
     if !shared.is_stopping() {
         state.scratch.clear();
-        let source_sample_count = tempo.lock().flush_automix(&mut state.scratch);
-        if !state.scratch.is_empty() {
-            let mut stem_samples = state.stems.as_mut().map(|stems| {
-                let samples = stems.flush();
+        let (mut stem_samples, source_sample_count) =
+            if let Some(stems) = state.stems.as_mut().filter(|stems| stems.has_active_tempo()) {
+                // 声部路径跳过主路变速时直接排空四路声部，避免主路空缓冲截断尾音
+                let (samples, count) = stems.flush();
                 std::mem::swap(&mut state.scratch, &mut stems.mix);
-                samples
-            });
+                (Some(samples), count)
+            } else {
+                let count = tempo.lock().flush_automix(&mut state.scratch);
+                let samples = if !state.scratch.is_empty() {
+                    state.stems.as_mut().map(|stems| {
+                        let (samples, _) = stems.flush();
+                        std::mem::swap(&mut state.scratch, &mut stems.mix);
+                        samples
+                    })
+                } else {
+                    None
+                };
+                (samples, count)
+            };
+        if !state.scratch.is_empty() {
             state.limiter.process(
                 &mut state.scratch,
                 shared.channels(),

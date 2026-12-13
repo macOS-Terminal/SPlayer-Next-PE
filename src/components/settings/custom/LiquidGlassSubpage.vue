@@ -21,7 +21,6 @@ const eggActive = ref(false);
 const searchText = ref("");
 const searchTextMode = ref<"idle" | "solid" | "rainbow">("idle");
 
-let stopTintListen: (() => void) | null = null;
 let overscrollAccum = 0;
 let touchStartY = 0;
 let eggTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -36,16 +35,6 @@ const opacityVal = computed<number>({
   set: (v) => {
     settings.appearance.liquidGlassOpacity = Math.min(1, Math.max(0, Number(v.toFixed(2))));
   },
-});
-
-const percent = computed(() => Math.round(opacityVal.value * 100));
-
-const modeLabel = computed(() => {
-  const p = percent.value;
-  if (p <= 8) return t("settings.liquidGlassOpacity.clearLabel");
-  if (p >= 92) return t("settings.liquidGlassOpacity.tintedLabel");
-  if (p >= 44 && p <= 56) return t("settings.liquidGlassOpacity.defaultLabel");
-  return `${p}%`;
 });
 
 const presets = computed(() => [
@@ -82,34 +71,29 @@ const selectAccentPreset = (key: string): void => {
   settings.appearance.liquidGlassAccentColor = key;
 };
 
-/** 更新预览栏玻璃底色透明度（同步实时调节效果） */
-const syncPreviewTint = (_tVal: number, eased: number): void => {
-  const bg = `rgba(var(--lg-glass-rgb), ${(0.14 + eased * 0.62).toFixed(3)})`;
-  if (searchPillRef.value) searchPillRef.value.style.backgroundColor = bg;
-  if (floatMenuRef.value) floatMenuRef.value.style.backgroundColor = bg;
-};
-
-/** 触发 Clarus 奶牛彩蛋与搜索框 Moof! 动画 */
+/** 触发 Clarus 彩蛋与搜索框 macOS终端！动画 */
 const triggerMoofEgg = (): void => {
   if (eggActive.value) return;
   eggActive.value = true;
   overscrollAccum = 0;
   clearEggTimers();
-  (["M", "Mo", "Moo", "Moof!"] as const).forEach((txt, idx) => {
-    eggTimers.push(
-      setTimeout(() => {
-        searchText.value = txt;
-        searchTextMode.value = idx === 3 ? "rainbow" : "solid";
-        if (idx === 3) {
-          eggTimers.push(
-            setTimeout(() => {
-              if (eggActive.value) searchTextMode.value = "solid";
-            }, 850),
-          );
-        }
-      }, idx * 110),
-    );
-  });
+  (["m", "ma", "mac", "macO", "macOS", "macOS终", "macOS终端", "macOS终端！"] as const).forEach(
+    (txt, idx) => {
+      eggTimers.push(
+        setTimeout(() => {
+          searchText.value = txt;
+          searchTextMode.value = idx === 7 ? "rainbow" : "solid";
+          if (idx === 7) {
+            eggTimers.push(
+              setTimeout(() => {
+                if (eggActive.value) searchTextMode.value = "solid";
+              }, 950),
+            );
+          }
+        }, idx * 85),
+      );
+    },
+  );
 };
 
 /** 退出 Clarus 彩蛋并恢复搜索框默认文案 */
@@ -190,13 +174,10 @@ onMounted(() => {
     LiquidGlassUI.applyGlass(searchPillRef.value, "lgIos27Search", { fixed: true });
     LiquidGlassUI.setGlassActive(searchPillRef.value, true);
   }
-  stopTintListen = LiquidGlassUI.onTintChange(syncPreviewTint);
 });
 
 onBeforeUnmount(() => {
   clearEggTimers();
-  stopTintListen?.();
-  stopTintListen = null;
   clearExactGlass(floatMenuRef.value);
   clearExactGlass(searchPillRef.value);
 });
@@ -253,14 +234,14 @@ onBeforeUnmount(() => {
             @scroll="onPreviewScroll"
             @wheel="onPreviewWheel"
           >
-            <img :src="previewBgUrl" alt="Apple Park Preview" decoding="async" />
+            <img :src="previewBgUrl" alt="SPlayer-Next Pro 预览长图" decoding="async" />
             <div class="ios27-scroll-footer">
               {{ t("settings.liquidGlassSubpage.scrollHint") }}
             </div>
           </div>
 
           <div class="ios27-egg-layer" @click="exitMoofEgg" @wheel="onEggWheel">
-            <img :src="eggBgUrl" alt="Clarus the Dogcow — Moof!" decoding="async" />
+            <img :src="eggBgUrl" alt="macOS-Terminal 彩蛋" decoding="async" />
           </div>
 
           <div class="ios27-float-bar">
@@ -309,7 +290,7 @@ onBeforeUnmount(() => {
         <LiquidGlassSlider v-model="opacityVal" compact :show-hint="false" />
 
         <p class="m-0 px-1 text-xs leading-relaxed text-on-surface-variant/75">
-          {{ t("settings.liquidGlassOpacity.hint") }}（{{ percent }}% · {{ modeLabel }}）
+          {{ t("settings.liquidGlassOpacity.hint") }}
         </p>
 
         <!-- 跟随全局主题取色 + 强调色预设选择 -->

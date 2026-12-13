@@ -2,6 +2,7 @@
 import type { Track } from "@shared/types/player";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useQueuePanel } from "@/composables/useQueuePanel";
+import { useDragSort } from "@/composables/useDragSort";
 import { useHeartMode } from "@/composables/useHeartMode";
 import { useSettingsStore } from "@/stores/settings";
 import { usePlaylistStore } from "@/stores/playlist";
@@ -49,6 +50,22 @@ const {
   clearAll,
   scrollToCurrent,
 } = useQueuePanel({ listRef });
+
+const {
+  isDragging,
+  draggedIndex,
+  dropIndicator,
+  dragLabelData,
+  dragLabelPosition,
+  justDragged,
+  handlePointerDown,
+} = useDragSort({
+  virtualListRef: listRef,
+  itemCount: queueLength,
+  onReorder: (from, to) => player.moveInQueue(from, to),
+  paddingTop: 18,
+  triggerMode: "longpress",
+});
 
 const { shuffleMode, repeatMode, heartMode, playIndex } = storeToRefs(statusStore);
 const { enterHeartMode } = useHeartMode();
@@ -203,6 +220,7 @@ const repeatLabel = computed(() =>
     <div
       v-if="queueLength > 0"
       class="flex-1 min-h-0"
+      :class="{ 'cursor-grabbing select-none': isDragging }"
       :style="{
         maskImage:
           'linear-gradient(180deg, transparent 0px, #000 20px, #000 calc(100% - 28px), transparent 100%)',
@@ -223,13 +241,24 @@ const repeatLabel = computed(() =>
         <template #default="{ item, index }: { item: Track; index: number }">
           <div class="relative py-0.5" :class="props.compact ? 'px-1.5' : 'pl-1 pr-18'">
             <div
-              class="group relative flex items-center gap-3 px-2.5 h-15 rounded-xl cursor-pointer transition-[background-color,transform] duration-150 active:scale-[0.99]"
-              :class="
+              v-if="isDragging && dropIndicator.index === index"
+              :class="[
+                'absolute h-0.5 rounded-full z-10 pointer-events-none bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.6)]',
+                props.compact ? 'left-3 right-3' : 'left-2 right-19',
+                dropIndicator.position === 'top' ? 'top-0' : 'bottom-0',
+              ]"
+            />
+            <div
+              class="group relative flex items-center gap-3 px-2.5 h-15 rounded-xl cursor-pointer transition-[background-color,transform,opacity] duration-150 active:scale-[0.99]"
+              :class="[
                 index === playIndex
                   ? 'bg-cover/16 text-cover shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                  : 'hover:bg-cover/8 active:bg-cover/12'
-              "
-              @click="playAt(index)"
+                  : 'hover:bg-cover/8 active:bg-cover/12',
+                isDragging && draggedIndex === index ? 'opacity-30' : 'opacity-100',
+              ]"
+              @click="!justDragged && playAt(index)"
+              @mousedown="handlePointerDown($event, index, item.title)"
+              @touchstart.passive="handlePointerDown($event, index, item.title)"
             >
               <div class="relative size-11 rounded-[9px] overflow-hidden shrink-0 shadow-sm">
                 <SImg :src="item.cover" class="size-full object-cover" />
@@ -270,6 +299,8 @@ const repeatLabel = computed(() =>
                 circle
                 size="tiny"
                 class="opacity-0 group-hover:opacity-100 lt-sm:opacity-70 transition-opacity"
+                @mousedown.stop
+                @touchstart.stop
                 @click.stop="removeAt(index)"
               >
                 <template #icon><IconLucideX /></template>
@@ -299,5 +330,19 @@ const repeatLabel = computed(() =>
         </SButton>
       </template>
     </SDialog>
+
+    <!-- 拖拽排序浮动提示标签 -->
+    <Teleport to="body">
+      <div
+        v-if="isDragging && dragLabelData"
+        class="pointer-events-none fixed z-9999 max-w-60 truncate rounded-full bg-black/75 px-3 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur-md border border-solid border-white/15"
+        :style="{
+          left: `${dragLabelPosition.left + 12}px`,
+          top: `${dragLabelPosition.top - 16}px`,
+        }"
+      >
+        {{ dragLabelData.name }}
+      </div>
+    </Teleport>
   </div>
 </template>

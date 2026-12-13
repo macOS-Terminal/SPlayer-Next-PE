@@ -366,6 +366,13 @@ const resolveMatchedLocalLyric = async (
     return null;
   };
 
+  /**
+   * 在对应平台查 ID，纯数字歌曲 ID 同时兼容文件名匹配
+   * @param platform - ID 所属平台
+   * @param id - 歌曲主 ID
+   * @param extraId - QM 的备用歌曲 ID
+   * @returns 匹配到的歌词原文
+   */
   const readById = (
     platform: "netease" | "qqmusic" | "applemusic",
     id: string,

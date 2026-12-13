@@ -36,9 +36,12 @@ export const useDragSort = (options: DragSortOptions) => {
   const dropIndicator = reactive({ index: -1, position: "none" as string });
   const dragLabelData = ref<{ name: string } | null>(null);
   const dragLabelPosition = reactive({ top: 0, left: 0 });
+  /** 拖拽结束后的短时间标记，防止松手时误触列表点击/双击事件 */
+  const justDragged = ref(false);
   let listRect: DOMRect | null = null;
   let autoScrollRafId: number | null = null;
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  let justDraggedTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingIndex = -1;
   let pendingLabelText = "";
   let pointerStartX = 0;
@@ -84,10 +87,19 @@ export const useDragSort = (options: DragSortOptions) => {
 
   /** 处理拖拽释放，触发排序回调 */
   const handleDragEnd = () => {
+    const wasDragging = isDragging.value;
     if (draggedIndex.value !== targetIndex.value && targetIndex.value !== -1) {
       onReorder(draggedIndex.value, targetIndex.value);
     }
     cleanupDragState();
+    if (wasDragging) {
+      justDragged.value = true;
+      if (justDraggedTimer !== null) clearTimeout(justDraggedTimer);
+      justDraggedTimer = setTimeout(() => {
+        justDragged.value = false;
+        justDraggedTimer = null;
+      }, 120);
+    }
   };
 
   /** 重置所有拖拽状态并移除事件监听 */
@@ -215,6 +227,7 @@ export const useDragSort = (options: DragSortOptions) => {
 
   /** 统一入口：handle 模式立即激活，longpress 模式延迟激活 */
   const handlePointerDown = (event: MouseEvent | TouchEvent, index: number, labelText: string) => {
+    if (!("touches" in event) && event.button !== 0) return;
     if (triggerMode === "handle") {
       activateDrag(event, index, labelText);
       return;
@@ -241,6 +254,10 @@ export const useDragSort = (options: DragSortOptions) => {
   };
 
   onUnmounted(() => {
+    if (justDraggedTimer !== null) {
+      clearTimeout(justDraggedTimer);
+      justDraggedTimer = null;
+    }
     cleanupDragState();
   });
 
@@ -250,6 +267,7 @@ export const useDragSort = (options: DragSortOptions) => {
     dropIndicator,
     dragLabelData,
     dragLabelPosition,
+    justDragged,
     handlePointerDown,
     cleanupDragState,
   };

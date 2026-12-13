@@ -69,7 +69,11 @@ const syncAnimation = (): void => {
   if (distance <= 1) return;
   const key = `${distance}|${props.speed}|${props.duration}|${props.curve}|${props.pause}|${props.startAt ?? props.delay}|${props.gap}`;
   if (animation && animationKey === key) return;
-  const delay = props.startAt ? Math.max(0, props.startAt - Date.now()) : props.delay;
+  const now = Date.now();
+  const pending = props.startAt ? Math.max(0, props.startAt - now) : props.delay;
+  const elapsed = props.startAt ? Math.max(0, now - props.startAt) : 0;
+  // 负延迟让后挂载的跑马灯直接跳到共享起始点应有的相位
+  const delay = pending - elapsed;
   const scrollMs = props.duration > 0 ? props.duration : (distance / props.speed) * 1000;
   const total = scrollMs + props.pause;
   const pauseRatio = props.pause / total;

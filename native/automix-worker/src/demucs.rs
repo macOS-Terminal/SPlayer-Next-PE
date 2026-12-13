@@ -93,7 +93,8 @@ pub fn run(
             }
         }
         if throttle_cpu && offset + FRAMES * 3 / 4 < count {
-            std::thread::yield_now();
+            // 主动休眠短暂时间片，避免后台模型推理抢占实时音频与前端渲染调度
+            std::thread::sleep(std::time::Duration::from_millis(12));
         }
     }
     for (frame, channels) in result.as_chunks_mut::<6>().0.iter_mut().enumerate() {

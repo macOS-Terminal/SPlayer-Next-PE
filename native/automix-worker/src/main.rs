@@ -51,12 +51,11 @@ struct Window {
 fn read_samples(path: &std::path::Path) -> Result<Vec<f32>> {
     let bytes = fs::read(path)?;
     ensure!(bytes.len().is_multiple_of(4), "窗口长度不完整");
-    let samples: Vec<f32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|bytes| f32::from_le_bytes(*bytes))
-        .collect();
+    let chunks = bytes.as_chunks::<4>().0;
+    let mut samples = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        samples.push(f32::from_le_bytes(*chunk));
+    }
     ensure!(
         samples.iter().all(|value| value.is_finite()),
         "窗口包含无效采样"
@@ -229,14 +228,14 @@ fn run() -> Result<Value> {
     let mut gpu = cfg!(windows) && !request.cpu_only;
     let (mut session, backend) = loop {
         let candidate = (|| -> Result<Session> {
-            // 仅在多核桌面设备且 CPU 执行 Demucs 时启用双流，低配设备单流运行以免抢占音频线程
-            let parallel = !gpu && request.kind == Kind::Demucs && cores > 6 && intra_threads >= 2;
+            let parallel = false;
             let mut builder = Session::builder()?
                 .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)?
                 .with_intra_threads(intra_threads)?
-                .with_inter_threads(if parallel { 2 } else { 1 })?
+                .with_inter_threads(1)?
                 .with_parallel_execution(parallel)?
-                .with_memory_pattern(false)?
+                // CPU 推理开启内存复用模式减少中间张量反复分配；DirectML 维持关闭避免显存碎片
+                .with_memory_pattern(!gpu)?
                 .with_config_entry("session.intra_op.allow_spinning", "0")?
                 .with_config_entry("session.inter_op.allow_spinning", "0")?
                 .with_log_level(LogLevel::Error)?;

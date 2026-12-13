@@ -90,3 +90,9 @@ export const setQQMusicCookie = async (cookieString: string): Promise<boolean> =
   const res = await window.api.apis.setCookie("qqmusic", cookieString);
   return res.ok;
 };
+
+/**
+ * 打开 QM 网页登录窗口自动获取 Cookie
+ * @returns 登录窗口执行结果
+ */
+export const openQQMusicLoginWeb = () => window.api.apis.openLoginWeb("qqmusic");

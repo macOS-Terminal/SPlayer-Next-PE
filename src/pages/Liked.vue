@@ -8,6 +8,7 @@ import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
 import { useStatusStore } from "@/stores/status";
 import { usePortraitMode } from "@/composables/usePortraitMode";
+import { toast } from "@/composables/useToast";
 import SongList from "@/components/list/SongList.vue";
 import * as player from "@/core/player";
 import IconLucideListChecks from "~icons/lucide/list-checks";
@@ -110,6 +111,24 @@ const handleMoreMenu = (key: string): void => {
     songListRef.value?.enterBatch();
   }
 };
+
+/**
+ * 响应长按拖拽排序，本地写入缓存，在线同步至 NCM 云端并在失败时提示
+ * @param fromIndex - 源索引
+ * @param toIndex - 目标索引
+ */
+const handleReorder = async (fromIndex: number, toIndex: number): Promise<void> => {
+  if (tab.value === "local") {
+    library.reorderLiked(fromIndex, toIndex);
+    return;
+  }
+  try {
+    await user.reorderLikedPlaylist(fromIndex, toIndex);
+  } catch (err) {
+    console.warn("[liked] reorderLikedPlaylist failed:", err);
+    toast.error(t("liked.toast.failed"));
+  }
+};
 </script>
 
 <template>
@@ -193,6 +212,8 @@ const handleMoreMenu = (key: string): void => {
           source="local"
           sort-key="liked.local"
           enable-sort
+          reorderable
+          @reorder="handleReorder"
         />
       </div>
       <div
@@ -231,6 +252,8 @@ const handleMoreMenu = (key: string): void => {
           collection-type="playlist"
           sort-key="liked.online"
           enable-sort
+          reorderable
+          @reorder="handleReorder"
         />
       </div>
       <div

@@ -219,6 +219,23 @@ const config: Configuration = {
     fpm: LINUX_CONFLICTS_FPM_ARGS,
     desktop: { entry: LINUX_DESKTOP_ENTRY },
   },
+  deb: {
+    depends: [
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0",
+      "libpipewire-0.3-0t64 | libpipewire-0.3-0",
+    ],
+  },
+  rpm: {
+    fpm: ["--depends", "libpipewire-0.3.so.0()(64bit)"],
+  },
   pacman: {
     artifactName: PACMAN_ARTIFACT_NAME,
     packageName: LINUX_PACKAGE_NAME,
@@ -237,6 +254,7 @@ const config: Configuration = {
       "xdg-utils",
       "at-spi2-core",
       "libsecret",
+      "libpipewire",
     ],
   },
   npmRebuild: false,

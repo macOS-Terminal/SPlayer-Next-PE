@@ -206,8 +206,17 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			this.element.toggleAttribute("data-amll-active", this.isActive);
 		}
 
+		// 量化并封顶渐进景深模糊半径（0 ~ 7.5px，1.5px 分级步进），保留景深渐变观感的同时大幅减少模糊纹理重绘
+		const clampedBlur = Math.min(7.5, this.blur);
+		const blurVal = clampedBlur <= 0.2 ? 0 : Math.round(clampedBlur / 1.5) * 1.5;
+		if (blurVal !== this.lastBlurNum) {
+			this.lastBlurNum = blurVal;
+			style.filter = blurVal === 0 ? "" : `blur(${blurVal}px)`;
+		}
+
+		// 含模糊滤镜的可见行保持独立合成层，避免停稳后反复降级与重光栅化导致掉帧
 		const nextWillChange =
-			this.isActive || !this.posY.arrived() ? "transform" : "auto";
+			this.isActive || !this.posY.arrived() || blurVal > 0 ? "transform" : "auto";
 		if (this.lastWillChange !== nextWillChange) {
 			this.lastWillChange = nextWillChange;
 			style.willChange = nextWillChange;
@@ -216,19 +225,6 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 		if (Math.abs(this.opacity - this.lastOpacityNum) >= 0.05) {
 			this.lastOpacityNum = this.opacity;
 			style.opacity = String(this.opacity);
-		}
-
-		// 量化并封顶模糊半径，避免每帧整数化之外触发频繁离屏重绘
-		const clampedBlur = Math.min(4, this.blur);
-		const blurVal =
-			clampedBlur <= 0.1
-				? 0
-				: clampedBlur <= 1
-					? Math.round(clampedBlur * 2) * 0.5
-					: Math.round(clampedBlur);
-		if (blurVal !== this.lastBlurNum) {
-			this.lastBlurNum = blurVal;
-			style.filter = blurVal === 0 ? "" : `blur(${blurVal}px)`;
 		}
 
 		if (this.bgWrapper) {
@@ -243,7 +239,7 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			if (Math.abs(slideY - this.lastBgSlideYNum) >= 0.001) {
 				this.lastBgSlideYNum = slideY;
 				const activeProgress = clamp01(1 - Math.abs(slideY) / 80);
-				const scaleStr = (0.8 + activeProgress * 0.2).toFixed(3);
+				const scaleStr = (0.92 + activeProgress * 0.08).toFixed(3);
 				const alwaysPostposition =
 					this.lyricPlayer.getAlwaysPostpositionBackground();
 				const shouldBgFirst = !alwaysPostposition && this.isBgFirst;

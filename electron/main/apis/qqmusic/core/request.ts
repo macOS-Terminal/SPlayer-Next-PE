@@ -56,11 +56,18 @@ export const clearQQMusicCookies = (): void => {
   coreLog.info("[qm-cookie] 已从数据库中清空 QM Session");
 };
 
-/** 提取当前登录 uin（纯数字形式） */
+/** 提取当前登录 uin（纯数字形式，兼容微信/QQ 两种登录态） */
 export const getQQMusicUin = (): string => {
   const cookies = getQQMusicCookies();
-  const raw = cookies.qm_str_musicid || cookies.uin || cookies.wxuin || cookies.p_uin || "";
-  return raw ? raw.replace(/^o/, "") : "0";
+  const isWx =
+    cookies.tmeLoginType === "1" ||
+    Boolean(cookies.wxopenid) ||
+    /^W_X/i.test(cookies.musickey || cookies.qm_keyst || cookies.qqmusic_key || "");
+  const raw = isWx
+    ? cookies.wxuin || cookies.qm_str_musicid || cookies.uin || cookies.p_uin || ""
+    : cookies.qm_str_musicid || cookies.uin || cookies.p_uin || cookies.wxuin || "";
+  const cleaned = raw.replace(/^o0*/, "");
+  return cleaned || "0";
 };
 
 /** 重试次数与退避 */

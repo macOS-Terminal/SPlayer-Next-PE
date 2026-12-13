@@ -227,3 +227,16 @@ const showComments = (): void => {
   </div>
   <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
 </template>
+
+<style scoped>
+:deep(.s-button) {
+  border-radius: 50%;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:deep(.s-button:hover) {
+  background: transparent;
+}
+</style>

@@ -2,11 +2,18 @@ import type { Platform, PlatformProfile } from "@shared/types/platform";
 import {
   fetchQQMusicLoginStatus,
   logoutQQMusic,
+  openQQMusicLoginWeb,
   qqmusicQrLoginAdapter,
   qqmusicWxQrLoginAdapter,
   setQQMusicCookie,
 } from "./qqmusic";
-import { fetchKugouLoginStatus, kugouQrLoginAdapter, logoutKugou, setKugouCookie } from "./kugou";
+import {
+  fetchKugouLoginStatus,
+  kugouQrLoginAdapter,
+  logoutKugou,
+  openKugouLoginWeb,
+  setKugouCookie,
+} from "./kugou";
 
 export type QrLoginState = "expired" | "waiting" | "scanned" | "success";
 
@@ -26,23 +33,22 @@ export interface QrLoginOption {
 }
 
 export interface PlatformAccountAdapter {
-  displayName: string;
   userIdLabel: string;
   fetchProfile: () => Promise<PlatformProfile | null>;
   logout: () => Promise<void>;
-  openWebLogin?: () => Promise<boolean>;
   setCookie?: (cookie: string) => Promise<boolean>;
+  openLoginWeb?: () => Promise<{ ok: true } | { ok: false; error: string }>;
   qrLogin?: QrLoginAdapter;
   qrLoginOptions?: QrLoginOption[];
 }
 
 const adapters: Partial<Record<Platform, PlatformAccountAdapter>> = {
   qqmusic: {
-    displayName: "QM",
     userIdLabel: "UIN",
     fetchProfile: fetchQQMusicLoginStatus,
     logout: logoutQQMusic,
     setCookie: setQQMusicCookie,
+    openLoginWeb: openQQMusicLoginWeb,
     qrLogin: qqmusicQrLoginAdapter,
     qrLoginOptions: [
       {
@@ -58,11 +64,11 @@ const adapters: Partial<Record<Platform, PlatformAccountAdapter>> = {
     ],
   },
   kugou: {
-    displayName: "KG",
     userIdLabel: "ID",
     fetchProfile: fetchKugouLoginStatus,
     logout: logoutKugou,
     setCookie: setKugouCookie,
+    openLoginWeb: openKugouLoginWeb,
     qrLogin: kugouQrLoginAdapter,
   },
 };

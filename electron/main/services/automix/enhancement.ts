@@ -105,13 +105,13 @@ export const enhanceAutoMixPlan = (
     if (cached) return cached.plan;
     const ranges = profiles.map((profile, index) => {
       const start = index ? candidate.inStartMs : candidate.outStartMs;
-      // 下一曲从原始入口起分离，入口后移跳过的唱句也要计入损失
+      // 下一曲从原始入口起分离，收紧前后缓冲至 650ms 以显著降低 Demucs 推理耗时
       const entry = index ? Math.min(start, profile.firstAudibleMs - 100) : start;
       return {
-        startMs: Math.max(profile.startMs, entry - 1500),
+        startMs: Math.max(profile.startMs, entry - 650),
         endMs: Math.min(
           profile.endMs,
-          start + candidate.durationMs * (index ? 1 : candidate.outgoingRate) + 1500,
+          start + candidate.durationMs * (index ? 1 : candidate.outgoingRate) + 650,
         ),
       };
     });
@@ -144,9 +144,17 @@ export const enhanceAutoMixPlan = (
       plan.outStartMs + span * plan.outgoingRate,
     ).level;
     const incoming = measureMixWindow(profiles[1], plan.inStartMs, plan.inStartMs + span).level;
+    // 参考 -16 LUFS（约 0.1585 线性 RMS）对齐感知响度，防止切歌瞬间音量突跳
+    const TARGET_LUFS_LINEAR = 0.1585;
+    const outBody = measureMixWindow(profiles[0], profiles[0].startMs, profiles[0].bodyEndMs).level;
+    const inBody = measureMixWindow(profiles[1], profiles[1].firstAudibleMs, profiles[1].endMs).level;
+    const bodyRatio = inBody / Math.max(0.01, outBody);
+    const lufsDampedRatio =
+      (incoming / Math.max(0.01, outgoing)) * 0.65 +
+      bodyRatio * (TARGET_LUFS_LINEAR / Math.max(0.05, Math.min(0.45, inBody))) * 0.35;
     const result: AutoMixPlan = {
       ...plan,
-      levelRatio: Math.max(0.5, Math.min(2, incoming / outgoing)),
+      levelRatio: Math.max(0.5, Math.min(2, lufsDampedRatio)),
       stems: { outgoing: stem(0), incoming: stem(1) },
     };
     await Promise.all(windows.map((window) => rm(window.input, { force: true })));

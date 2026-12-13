@@ -106,7 +106,7 @@ Special thanks to the upstream and open-source projects that make SPlayer-Next: 
 
 - [SPlayer-Dev/SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) — **Upstream source project** (base architecture, core player & ecosystem)
 - [kid141252010/SPlayer-Next](https://github.com/kid141252010/SPlayer-Next) — **Dolby Atmos decoding support** (JOC spatial object rendering & `am-ttml-fetch` reference)
-- [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) & [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) — Apple Music & Classic WebGL2 background reference
+- [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) & [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) — Apple Music Classic background reference (excludes Apple Music background)
 - [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) — Apple Music-style lyrics display component library
 - [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) — NetEase Cloud Music API (backup + enhanced)
 

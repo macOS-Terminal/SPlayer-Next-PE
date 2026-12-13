@@ -9,11 +9,13 @@ import {
   REPO_URL,
   REPO_NAME,
   COPYRIGHT_HOLDER,
+  HOMEPAGE_URL,
   IS_APPX,
   COMMIT_HASH,
   COMMIT_DATE,
 } from "@/utils/config";
 import IconLucideGithub from "~icons/lucide/github";
+import IconLucideGlobe from "~icons/lucide/globe";
 import IconLucideArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconLucideChevronDown from "~icons/lucide/chevron-down";
 
@@ -112,10 +114,53 @@ const dependencies: Dependency[] = [
 ];
 
 /** 社区与资讯入口 */
-const community = computed(() => [{ name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub }]);
+const community = computed(() => [
+  { name: t("settings.about.officialSite"), url: HOMEPAGE_URL, icon: IconLucideGlobe },
+  { name: REPO_NAME, url: REPO_URL, icon: IconLucideGithub },
+]);
 
 const developers = ref<Contributor[]>([]);
 const showAllDevelopers = ref(false);
+
+/**
+ * 判断贡献者是否为项目维护者账号 macOS-Terminal
+ * @param login - GitHub 用户名
+ * @returns 是否匹配维护者账号
+ */
+const isMaintainerLogin = (login: string): boolean => login.toLowerCase() === "macos-terminal";
+
+/**
+ * 格式化开发人员展示名称
+ * @param dev - 贡献者信息
+ * @returns 展示给用户的名称
+ */
+const formatDeveloperName = (dev: Contributor): string =>
+  isMaintainerLogin(dev.login) ? "macOS终端" : dev.login;
+
+/**
+ * 格式化开发人员职责标签
+ * @param dev - 贡献者信息
+ * @returns Author / Maintainer / Contributor 标签
+ */
+const formatDeveloperRole = (dev: Contributor): string => {
+  if (dev.login === COPYRIGHT_HOLDER) return "Author";
+  if (isMaintainerLogin(dev.login)) return "Maintainer";
+  return "Contributor";
+};
+
+/**
+ * 将维护者 macOS-Terminal 固定排序到第二位，其余贡献者保持原有顺序
+ * @param list - 原始贡献者列表
+ * @returns 重排后的贡献者列表
+ */
+const arrangeDevelopers = (list: Contributor[]): Contributor[] => {
+  const index = list.findIndex((item) => isMaintainerLogin(item.login));
+  if (index === -1 || index === 1) return list;
+  const next = [...list];
+  const [maintainer] = next.splice(index, 1);
+  next.splice(Math.min(1, next.length), 0, maintainer);
+  return next;
+};
 
 /** 默认仅展示前 6 位，其余折叠 */
 const visibleDevelopers = computed(() =>
@@ -125,7 +170,7 @@ const hasMoreDevelopers = computed(() => developers.value.length > 6);
 
 onMounted(async () => {
   try {
-    developers.value = await getContributors();
+    developers.value = arrangeDevelopers(await getContributors());
   } catch (error) {
     console.error("获取贡献者失败:", error);
   }
@@ -252,9 +297,11 @@ onMounted(async () => {
             class="size-9 rounded-full shrink-0"
           />
           <div class="min-w-0">
-            <div class="text-sm font-medium text-on-surface truncate">{{ dev.login }}</div>
+            <div class="text-sm font-medium text-on-surface truncate">
+              {{ formatDeveloperName(dev) }}
+            </div>
             <div class="text-xs text-on-surface-variant/60 truncate">
-              {{ dev.login === COPYRIGHT_HOLDER ? "Author" : "Contributor" }}
+              {{ formatDeveloperRole(dev) }}
             </div>
           </div>
         </SCard>

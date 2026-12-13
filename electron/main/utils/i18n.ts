@@ -18,6 +18,8 @@ interface MainMessages {
   openTaskbarLyric: string;
   closeTaskbarLyric: string;
   loginNetease: string;
+  loginQQMusic: string;
+  loginKugou: string;
   quit: string;
 }
 
@@ -40,6 +42,8 @@ const messages: Record<LocaleCode, MainMessages> = {
     openTaskbarLyric: "开启任务栏歌词",
     closeTaskbarLyric: "关闭任务栏歌词",
     loginNetease: "登录 NCM",
+    loginQQMusic: "登录 QM",
+    loginKugou: "登录 KG",
     quit: "退出",
   },
   "en-US": {
@@ -60,6 +64,8 @@ const messages: Record<LocaleCode, MainMessages> = {
     openTaskbarLyric: "Open Taskbar Lyric",
     closeTaskbarLyric: "Close Taskbar Lyric",
     loginNetease: "Log in to NCM",
+    loginQQMusic: "Log in to QM",
+    loginKugou: "Log in to KG",
     quit: "Quit",
   },
 };

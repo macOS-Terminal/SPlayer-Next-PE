@@ -66,7 +66,8 @@ const refreshCanvasColor = (canvas: HTMLCanvasElement, now: number): void => {
 const resizeCanvas = (): void => {
   const canvas = canvasRef.value;
   if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
+  // 限制频谱画布 DPR 上限为 1.5，避免高分屏 4~9 倍像素填充浪费 GPU
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
   const cssWidth = Math.min(document.body.clientWidth, props.maxWidth);
   canvas.style.width = `${cssWidth}px`;
   canvas.style.height = `${props.height}px`;
@@ -146,7 +147,8 @@ const draw = (): void => {
     return;
   }
 
-  if (!cachedColor || now - lastColorCheck >= 500) {
+  // 降低样式重算频率（每 2.5s 检查一次主题前景色变化），避免 RAF 热路径高频触发样式回流
+  if (!cachedColor || now - lastColorCheck >= 2500) {
     refreshCanvasColor(canvas, now);
   }
   ctx.clearRect(0, 0, cssWidth, cssHeight);
@@ -167,7 +169,13 @@ const draw = (): void => {
     const barHeight = v * cssHeight;
     if (barHeight <= 0.5) continue;
     hasBars = true;
-    ctx.roundRect(i * slotWidth, cssHeight - barHeight, barWidth, barHeight, props.radius);
+    const x = i * slotWidth;
+    const y = cssHeight - barHeight;
+    if (props.radius <= 0 || barHeight < 4) {
+      ctx.rect(x, y, barWidth, barHeight);
+    } else {
+      ctx.roundRect(x, y, barWidth, barHeight, props.radius);
+    }
   }
   if (hasBars) ctx.fill();
 

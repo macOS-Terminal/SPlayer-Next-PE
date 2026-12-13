@@ -177,7 +177,7 @@ const setOpen = (val: boolean): void => {
             variant="ghost"
             size="small"
             circle
-            class="absolute top-3 right-3"
+            class="app-no-drag absolute top-3 right-3 z-20"
           >
             <template #icon>
               <IconLucideX />

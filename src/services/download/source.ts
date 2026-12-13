@@ -63,7 +63,7 @@ export const resolveDownloadSource = async (
   }
   if (track.source === "kugou") {
     const resolved = await resolveKugouUrl(track, level);
-    if (resolved.available) return { url: resolved.url };
+    if (resolved.available && !resolved.isTrial) return { url: resolved.url };
   }
 
   // 若未开启插件优先，官方失败后兜底走插件

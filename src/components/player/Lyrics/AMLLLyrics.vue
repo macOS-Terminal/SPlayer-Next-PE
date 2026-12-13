@@ -502,6 +502,8 @@ defineExpose({
     @wheel.passive="wakeRaf(1000)"
     @pointerdown.passive="wakeRaf(1000)"
     @touchstart.passive="wakeRaf(1000)"
+    @pointerenter.passive="wakeRaf(500)"
+    @pointerleave.passive="wakeRaf(500)"
   />
   <Teleport v-if="bottomLineEl" :to="bottomLineEl">
     <slot name="bottom">
@@ -597,14 +599,67 @@ defineExpose({
 
 .amll-lyrics-container.is-apple-music-blend
   :deep([class*="gradientMask"] > [class*="lyricSubLine"]) {
-  opacity: 1 !important;
+  opacity: 0.55 !important;
   color: #ffffff !important;
   mix-blend-mode: normal !important;
 }
 
-/* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置 */
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"]) {
+  font-weight: inherit;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"][class*="gradientMask"]),
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"][class*="active"]) {
+  --bright-mask-alpha: 1 !important;
+  --dark-mask-alpha: 0.48 !important;
+  opacity: 1 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"][class*="gradientMask"] > [class*="lyricMainLineBright"]),
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"][class*="active"]:not([class*="gradientMask"])) {
+  opacity: 0.78 !important;
+  color: #ffffff !important;
+  --bright-mask-alpha: 1 !important;
+  --dark-mask-alpha: 0.48 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"]:not([class*="gradientMask"]) > [class*="lyricMainLineDim"]) {
+  opacity: 0.38 !important;
+}
+
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"][class*="gradientMask"] > [class*="lyricMainLineDim"]) {
+  opacity: 0 !important;
+}
+
+/* AMLL core 将副行字号硬编码为 max(.5em, 10px)，此处改用应用侧配置（背景人声翻译按 0.72em 缩放跟随） */
 :deep([class*="lyricSubLine"]) {
   font-size: var(--lp-sub-font-size, max(0.5em, 10px));
+}
+
+:deep([class*="lyricBgLine"][class*="gradientMask"] > [class*="lyricMainLineBright"]) {
+  opacity: 0.78;
+  --dark-mask-alpha: 0.48;
+}
+
+:deep([class*="gradientMask"] > [class*="lyricSubLine"]) {
+  opacity: 0.55;
+}
+
+:deep([class*="lyricBgLine"] [class*="lyricSubLine"]) {
+  font-size: max(0.72em, 10px) !important;
+  opacity: 0.34 !important;
+}
+
+:deep([class*="lyricBgLine"][class*="gradientMask"] > [class*="lyricSubLine"]),
+.amll-lyrics-container.is-apple-music-blend
+  :deep([class*="lyricBgLine"][class*="gradientMask"] > [class*="lyricSubLine"]) {
+  opacity: 0.55 !important;
+  color: #ffffff !important;
 }
 
 :deep(:lang(zh)) {

@@ -34,6 +34,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
     key: "clear",
     label: t("history.clear"),
     icon: markRaw(IconLucideTrash2),
+    danger: true,
   },
 ]);
 

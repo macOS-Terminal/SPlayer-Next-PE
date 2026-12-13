@@ -106,7 +106,7 @@ pnpm build:native     # 仅构建 Rust 原生模块（加 `--dev` 为 debug 构�
 
 - [SPlayer-Dev/SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next) —— **源项目**（基础架构、核心播放器与完整生态）
 - [kid141252010/SPlayer-Next](https://github.com/kid141252010/SPlayer-Next) —— **Dolby Atmos 解码支持**（空间音频对象渲染与 AM TTML 参考）
-- [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) 与 [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) —— Apple Music 与经典版流体背景移植参考
+- [zhr166/SPlayer-Next](https://github.com/zhr166/SPlayer-Next) 与 [WXRIW/Lyricify-Backgrounds](https://github.com/WXRIW/Lyricify-Backgrounds) —— Apple Music 经典背景参考（不含 Apple Music 背景）
 - [applemusic-like-lyrics](https://github.com/Steve-xmh/applemusic-like-lyrics) —— 类 Apple Music 歌词显示组件库
 - [NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) —— 网易云音乐 API 备份 + 增强
 

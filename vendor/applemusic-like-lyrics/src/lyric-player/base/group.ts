@@ -127,7 +127,7 @@ export abstract class LyricLineGroupBase<
 
 		let bgScale = 100;
 		if (!this.isActive && isPlaying) {
-			bgScale = 75;
+			bgScale = SCALE_ASPECT;
 		}
 		this.bgLine?.setTransform(
 			bgScale,

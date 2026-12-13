@@ -52,6 +52,7 @@ const hasTrack = computed(() => Boolean(displayTrack.value));
 /** 曲名与歌手跑马灯的统一启动时间戳，切歌后等字体与布局稳定再同时开始 */
 const marqueeStartAt = ref(0);
 const APPLE_MARQUEE_PAUSE_MS = 5500;
+const MARQUEE_START_DELAY_MS = 1000;
 
 watch(
   () => displayTrack.value?.id,
@@ -59,7 +60,7 @@ watch(
     marqueeStartAt.value = 0;
     await nextTick();
     await document.fonts?.ready.catch(() => {});
-    marqueeStartAt.value = Date.now();
+    marqueeStartAt.value = Date.now() + MARQUEE_START_DELAY_MS;
   },
   { immediate: true },
 );

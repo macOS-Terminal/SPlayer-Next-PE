@@ -326,6 +326,7 @@ export const useTrackMenu = (
         label: t("collection.removeFrom", { type: t("collection.playlist") }),
         icon: markRaw(IconListMinus),
         separator: true,
+        danger: true,
         show: isPlaylist && canRemove,
       },
       {
@@ -333,6 +334,7 @@ export const useTrackMenu = (
         label: t("songList.context.deleteFile"),
         icon: markRaw(IconTrash2),
         separator: !(isPlaylist && canRemove),
+        danger: true,
         show: isLocal && !isCue,
       },
       {
@@ -347,6 +349,7 @@ export const useTrackMenu = (
         label: t("cloud.removeAction"),
         icon: markRaw(IconCloudOff),
         separator: !options.onCloudMatch,
+        danger: true,
         show: showCloudRemove,
       },
       {

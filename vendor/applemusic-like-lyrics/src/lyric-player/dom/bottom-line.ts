@@ -97,7 +97,7 @@ export class BottomLineEl implements BottomLine {
 					this.element.classList.remove(styles.tmpDisableTransition);
 				});
 		} else {
-			this.blur = Math.min(5, blur);
+			this.blur = Math.min(8.5, blur);
 			this.lineTransforms.posY.setTargetPosition(top, delay);
 			this.isUiDirty = true;
 		}
@@ -142,7 +142,7 @@ export class BottomLineEl implements BottomLine {
 			style.transform = transformStr;
 		}
 
-		const blurVal = Math.min(5, this.blur);
+		const blurVal = Math.min(8.5, this.blur);
 		const filterStr = blurVal > 0.01 ? `blur(${blurVal.toFixed(2)}px)` : "none";
 		if (this.lastFilterStyle !== filterStr) {
 			this.lastFilterStyle = filterStr;

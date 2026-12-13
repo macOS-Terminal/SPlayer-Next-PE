@@ -90,7 +90,6 @@ const openAlbum = (item: CoverItem): void => {
 </script>
 
 <template>
-  <!-- iPhone iOS 26/27 Liquid Glass 竖屏 Apple Music 主页 -->
   <div v-if="isIosGlassHome" class="h-full overflow-y-auto px-4 pt-3 pb-42">
     <!-- 顶部大标题 + 右侧圆形个人头像 -->
     <header class="flex items-center justify-between mb-4">
@@ -303,7 +302,7 @@ const openAlbum = (item: CoverItem): void => {
     </section>
   </div>
 
-  <div v-else class="h-full overflow-y-auto [scrollbar-gutter:stable]">
+  <div v-else class="min-h-full">
     <div
       class="mx-auto flex max-w-[1400px] flex-col gap-5 sm:gap-6 px-4 sm:px-6 pt-4 sm:pt-6"
       :class="isFloatingBar ? 'pb-28' : 'pb-10'"

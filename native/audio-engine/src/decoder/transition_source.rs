@@ -8,17 +8,35 @@ use crossbeam_queue::ArrayQueue;
 use super::buffer::Shared;
 use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
-use crate::dsp::transition_mix::{level_curve, stem_gains, KickSplit};
+use crate::dsp::transition_mix::{
+    level_curve, stem_gains, BandCrossover, KickSplit, TransitionTailFx,
+};
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
 const TRANSITION_DECISION_DEADLINE: u8 = 2;
 const TRANSITION_DECISION_SOURCE_END: u8 = 3;
 pub const TRANSITION_DECISION_BEAT: u8 = 4;
+
+/// 把回调测得的交接点来源转成事件名
+/// @param decision - 输出回调写入的决策码
+/// @returns 稳定的事件名，未知码按最迟边界处理
+pub fn transition_reason(decision: u8) -> &'static str {
+    match decision {
+        TRANSITION_DECISION_QUIET => "quiet",
+        TRANSITION_DECISION_BEAT => "planned",
+        TRANSITION_DECISION_SOURCE_END => "eof",
+        _ => "deadline",
+    }
+}
+
 /// 前导静音每个输出帧最多扫描的下一曲帧数，长静音可在过渡起点前跳完
 const INTRO_SCAN_FRAMES: u64 = 8;
 
-/// 混音后的柔性峰值保护，避免两首相关音频在等功率曲线中硬削波
+/// 混音后的柔性峰值保护，避免两首相关音频在等功率曲线中硬削波并隔离非有限采样
 fn soft_ceiling(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
     let level = sample.abs();
     if level <= 0.95 {
         return sample;
@@ -43,6 +61,11 @@ struct TransitionCommand {
     level_ratio: f32,
     envelopes: Option<[MixEnvelope; 8]>,
     kick: KickSplit,
+    crossover_a: BandCrossover,
+    crossover_b: BandCrossover,
+    tail_fx: TransitionTailFx,
+    real_audio: bool,
+    gapless: bool,
 }
 
 pub struct TransitionSignals {
@@ -79,6 +102,8 @@ pub struct TransitionPlan {
     pub auto_start_sample: Option<u64>,
     pub level_ratio: Option<f32>,
     pub envelopes: Option<[MixEnvelope; 8]>,
+    /// 接续点为源音频终点
+    pub gapless: bool,
 }
 
 struct ActiveTransition {
@@ -94,7 +119,10 @@ struct ActiveTransition {
     intro_done: bool,
     head_index: usize,
     gains: [[f32; 5]; 2],
+    smoothed_gains: [[f32; 5]; 2],
     levels: [f32; 2],
+    last_a: [f32; 8],
+    eof_hold: f32,
     cancelling: u64,
     cancel_gains: [[f32; 5]; 2],
     cancel_levels: [f32; 2],
@@ -145,9 +173,15 @@ impl TransitionControl {
         let cancelled = Arc::new(AtomicBool::new(false));
         self.cancel_requested.store(false, Ordering::Release);
         self.set_speed_ratio(1.0);
+        let sample_rate = shared.sample_rate();
+        let ch = shared.channels() as usize;
         let command = TransitionCommand {
-            intro_frame: vec![0.0; shared.channels() as usize],
-            kick: KickSplit::new(shared.sample_rate(), shared.channels() as usize),
+            intro_frame: vec![0.0; ch],
+            kick: KickSplit::new(sample_rate, ch),
+            crossover_a: BandCrossover::new(sample_rate, ch),
+            crossover_b: BandCrossover::new(sample_rate, ch),
+            tail_fx: TransitionTailFx::new(sample_rate, ch),
+            real_audio: sample_rate >= 8_000,
             next: Box::new(DecoderSampleReader::new(shared)),
             earliest_sample: plan.earliest_sample,
             latest_sample: plan.latest_sample,
@@ -161,6 +195,7 @@ impl TransitionControl {
             cancelled: Arc::clone(&cancelled),
             level_ratio: plan.level_ratio.unwrap_or(1.0),
             envelopes: plan.envelopes,
+            gapless: plan.gapless,
         };
         self.commands
             .push(command)
@@ -285,7 +320,8 @@ impl TransitionSource {
         if self.transition.is_none() {
             if let Some(command) = self.control.commands.pop() {
                 let automix = command.auto_start_sample.is_some();
-                let head_index = if automix {
+                let passthrough = automix || command.gapless;
+                let head_index = if passthrough {
                     command.intro_frame.len()
                 } else {
                     0
@@ -303,10 +339,13 @@ impl TransitionSource {
                     energy_samples: 0,
                     quiet_windows: 0,
                     intro_scanned: 0,
-                    intro_done: automix,
+                    intro_done: passthrough,
                     head_index,
                     gains: [[1.0; 5], [0.0; 5]],
+                    smoothed_gains: [[1.0; 5], [0.0; 5]],
                     levels: [1.0; 2],
+                    last_a: [0.0; 8],
+                    eof_hold: 1.0,
                     cancelling: 0,
                     cancel_gains: [[1.0; 5], [0.0; 5]],
                     cancel_levels: [1.0; 2],
@@ -353,24 +392,47 @@ impl TransitionSource {
                     break;
                 }
                 transition.intro_scanned += self.channels;
-                transition.intro_done = audible || transition.intro_scanned >= intro_limit;
+                transition.intro_done =
+                    audible || a.is_none() || transition.intro_scanned >= intro_limit;
                 if transition.intro_done {
                     break;
                 }
             }
         }
-        if transition.command.auto_start_sample.is_none()
+        if !transition.command.gapless
+            && transition.command.auto_start_sample.is_none()
             && transition.timeline_elapsed < transition.command.earliest_sample as f64
         {
             return a;
         }
 
-        let sample = a.unwrap_or(0.0);
+        let channel_idx = ((transition.elapsed - 1) % self.channels) as usize;
+        let slot_idx = channel_idx % 8;
+        let raw_sample = match a {
+            Some(v) => {
+                transition.last_a[slot_idx] = v;
+                transition.eof_hold = 1.0;
+                v
+            }
+            None => {
+                // 原曲提前到达文件尾时用指数微衰减兜底，配合空间尾音防止样本硬切“戛然而止”
+                if transition.command.real_audio && !transition.command.gapless && transition.eof_hold > 0.0001 {
+                    if channel_idx == 0 {
+                        transition.eof_hold *= 0.9985;
+                    }
+                    transition.last_a[slot_idx] * transition.eof_hold
+                } else {
+                    0.0
+                }
+            }
+        };
+        let sample = raw_sample;
+        let gapless = transition.command.gapless;
         if self.active.is_underrun() {
             transition.energy_sum = 0.0;
             transition.energy_samples = 0;
             transition.quiet_windows = 0;
-        } else if a.is_some() && transition.faded == 0 {
+        } else if a.is_some() && transition.faded == 0 && !gapless {
             transition.energy_sum += sample * sample;
             transition.energy_samples += 1;
             if transition.energy_samples >= self.energy_window_samples {
@@ -386,15 +448,16 @@ impl TransitionSource {
             }
         }
         let quiet_found = transition.quiet_windows >= transition.command.quiet_windows_required;
-        let start = transition.faded > 0
-            || (frame_start
-                && (if let Some(target) = transition.command.auto_start_sample {
-                    source_position >= target || a.is_none()
-                } else {
-                    quiet_found
-                        || transition.timeline_elapsed >= transition.command.latest_sample as f64
-                        || a.is_none()
-                }));
+        let due = if gapless {
+            a.is_none()
+        } else if let Some(target) = transition.command.auto_start_sample {
+            source_position >= target || a.is_none()
+        } else {
+            quiet_found
+                || transition.timeline_elapsed >= transition.command.latest_sample as f64
+                || a.is_none()
+        };
+        let start = transition.faded > 0 || (due && (gapless || frame_start));
         if !start || !transition.intro_done {
             return a;
         }
@@ -411,7 +474,7 @@ impl TransitionSource {
         if !from_intro && transition.command.next.is_underrun() {
             return Some(sample * transition.gains[0][3]);
         }
-        if a.is_none() && transition.faded == 0 {
+        if a.is_none() && transition.faded == 0 && (gapless || !transition.command.real_audio) {
             if transition.command.next.is_underrun() {
                 return Some(0.0);
             }
@@ -423,7 +486,9 @@ impl TransitionSource {
             return Some(b);
         }
         if transition.faded == 0 {
-            let reason = if transition.command.auto_start_sample.is_some() {
+            let reason = if a.is_none() {
+                TRANSITION_DECISION_SOURCE_END
+            } else if transition.command.auto_start_sample.is_some() {
                 TRANSITION_DECISION_BEAT
             } else if transition.timeline_elapsed < transition.command.latest_sample as f64
                 && quiet_found
@@ -435,6 +500,7 @@ impl TransitionSource {
             transition.command.decision.store(reason, Ordering::Release);
             transition.command.started.store(true, Ordering::Release);
         }
+        let mut progress_now = 0.0_f32;
         if cancel_requested {
             if transition.cancelling == 0 {
                 transition.cancel_gains = transition.gains;
@@ -451,31 +517,73 @@ impl TransitionSource {
                     + (1.0 - transition.cancel_gains[0][index]) * progress;
                 transition.gains[1][index] = transition.cancel_gains[1][index] * (1.0 - progress);
             }
-        } else if transition.faded % self.channels == 0 {
-            let progress =
+            transition.smoothed_gains = transition.gains;
+        } else {
+            progress_now =
                 (transition.fade_progress / transition.command.fade_samples as f64).min(1.0) as f32;
-            (transition.gains[1][3], transition.gains[0][3]) = (progress * FRAC_PI_2).sin_cos();
-            if let Some(spans) = transition.command.envelopes {
-                transition.gains = stem_gains(&spans, progress);
+            if transition.faded % self.channels == 0 {
+                // 实际音频采用 S 型等功率曲线，确保旧歌真正归零且新歌由 0 柔缓渗入
+                let p = if transition.command.real_audio {
+                    progress_now * progress_now * (3.0 - 2.0 * progress_now)
+                } else {
+                    progress_now
+                };
+                (transition.gains[1][3], transition.gains[0][3]) = (p * FRAC_PI_2).sin_cos();
+                if let Some(spans) = transition.command.envelopes {
+                    transition.gains = stem_gains(&spans, progress_now);
+                }
+                if transition.command.real_audio {
+                    // 帧级增益平滑限摆，阻止短桥接包络造成的听感突变并防止非有限值污染状态
+                    for side in 0..2 {
+                        for idx in 0..5 {
+                            let target = transition.gains[side][idx];
+                            if target.is_finite() {
+                                let prev = transition.smoothed_gains[side][idx];
+                                transition.smoothed_gains[side][idx] =
+                                    prev + (target - prev) * 0.008;
+                            }
+                        }
+                    }
+                } else {
+                    transition.smoothed_gains = transition.gains;
+                }
+                // 人声包络不能连带改变已选伴奏的电平曲线
+                transition.levels = level_curve(transition.command.level_ratio, progress_now);
             }
-            // 人声包络不能连带改变已选伴奏的电平曲线
-            transition.levels = level_curve(transition.command.level_ratio, progress);
         }
-        let mut mixed = sample * transition.gains[0][3] * transition.levels[0]
-            + b * transition.gains[1][3] * transition.levels[1];
+        let g = &transition.smoothed_gains;
+        let mut mixed = if transition.command.real_audio && transition.command.envelopes.is_none() && !cancel_requested {
+            // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
+            let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
+            let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
+            let low_out_p = ((progress_now - 0.12) / 0.44).clamp(0.0, 1.0);
+            let low_in_p = ((progress_now - 0.44) / 0.44).clamp(0.0, 1.0);
+            let low_a_gain = (low_out_p * FRAC_PI_2).cos();
+            let low_b_gain = (low_in_p * FRAC_PI_2).sin();
+            (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
+                + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+        } else {
+            sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+        };
         if transition.command.envelopes.is_some() {
             for index in 0..3 {
                 mixed += stems_a[index]
-                    * (transition.gains[0][index] - transition.gains[0][3])
+                    * (g[0][index] - g[0][3])
                     * transition.levels[0];
                 mixed += stems_b[index]
-                    * (transition.gains[1][index] - transition.gains[1][3])
+                    * (g[1][index] - g[1][3])
                     * transition.levels[1];
             }
-            let channel = ((transition.elapsed - 1) % self.channels) as usize;
-            mixed += transition.command.kick.low(stems_b[0], channel)
-                * (transition.gains[1][4] - transition.gains[1][0])
+            mixed += transition.command.kick.low(stems_b[0], channel_idx)
+                * (g[1][4] - g[1][0])
                 * transition.levels[1];
+        }
+        if transition.command.real_audio && !gapless && !cancel_requested {
+            // 为旧曲尾部注入适量柔和扩散尾音（随淡出渐起再自然归零），让短尾奏也具备立体余韵
+            let send_gain = ((progress_now - 0.25) / 0.45).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.4);
+            let wet_gain = (1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0)) * 0.28;
+            let dry_for_fx = raw_sample * g[0][3] * send_gain;
+            mixed += transition.command.tail_fx.process(dry_for_fx, channel_idx, wet_gain);
         }
         if cancel_requested {
             if transition.cancelling >= self.cancel_samples

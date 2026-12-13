@@ -439,7 +439,9 @@
     }
   },
   "login": {
-    "qrTipWaiting": "Open the app and scan the QR code",
+    "platformTitle": "Log in to {name}",
+    "qrTipWaiting": "Scan the QR code with the mobile app",
+    "qrScanned": "QR code scanned",
     "qrTipScanned": "Scanned, please confirm in the app",
     "qrTipExpired": "QR code expired, refreshing",
     "qrTipDone": "Signed in",
@@ -449,7 +451,6 @@
     "autoFetchTitle": "Before you continue",
     "autoFetchTip": "This feature can't guarantee account safety — use it at your own discretion. If the official page goes blank or unresponsive, close it and try again.",
     "autoFetchConfirm": "I understand",
-    "manualCookie": "Manual cookie",
     "cookieHint": "Only the MUSIC_U field from your cookie is needed. e.g. MUSIC_U=xxxx;",
     "cookiePlaceholder": "Paste cookie, must contain MUSIC_U=xxx;",
     "cookieInvalid": "Invalid cookie. MUSIC_U is required.",
@@ -780,7 +781,7 @@
       "notFound": "Song not found, please try again",
       "verifySuccess": "Verification succeeded",
       "verifyFailed": "Verification failed, please try again",
-      "needLogin": "Please sign in to your NetEase account first",
+      "needLogin": "Please sign in to your NCM account first",
       "sameId": "Target ID is the same as the source song ID",
       "needVerify": "Please verify the target song ID first",
       "success": "Cloud song info matched successfully",
@@ -890,6 +891,7 @@
       "player": "Player",
       "lyric": "Lyrics",
       "externalLyric": "External Lyrics",
+      "platformConfig": "Platform Config",
       "appearance": "Appearance",
       "hotkeys": "Hotkey Settings",
       "services": "Services",
@@ -905,6 +907,9 @@
       "joc": "Dolby Atmos Object Rendering",
       "platformLogin": "Platform Login",
       "platformConfig": "Platform Config",
+      "ncmPlatform": "NCM Platform",
+      "qmPlatform": "QM Platform",
+      "kgPlatform": "KG Platform",
       "network": "Network & Proxy",
       "aboutApp": "About",
       "specialThanks": "Special Thanks",
@@ -916,7 +921,6 @@
       "playBehavior": "Playback Behavior",
       "playbackTransition": "Playback Transition",
       "audioSource": "Audio Source",
-      "scrobble": "Scrobble",
       "lyricContent": "Lyric Content",
       "lyricExtensions": "Lyric Extensions",
       "lyricExclude": "Metadata Stripping",
@@ -976,7 +980,7 @@
         "dolbyAtmos": "Dolby Atmos decoding support",
         "lyrics": "Apple Music-style lyrics display library",
         "neteaseApi": "NCM API backup and enhancements",
-        "amBg": "Apple Music & Classic fluid background reference"
+        "amBg": "Apple Music Classic background reference (excludes Apple Music background)"
       }
     },
     "storeVersion": "Store",
@@ -1326,6 +1330,7 @@
         "toggleTaskbarLyric": "Toggle taskbar lyric",
         "openPlayer": "Open player view",
         "closePlayer": "Close player view",
+        "togglePlayer": "Expand / collapse player view",
         "togglePlaylist": "Show / hide playlist",
         "openSearch": "Open search",
         "searchInPage": "Search in page",
@@ -1847,6 +1852,8 @@
       "liquidGlass": "Liquid Glass"
     },
     "liquidGlassOpacity": {
+      "moreBlur": "More blurred",
+      "moreClear": "More transparent",
       "label": "Liquid Glass Tint",
       "description": "Adjust Liquid Glass between Clear optics and Tinted contrast (default 50%)",
       "clearLabel": "Clear",
@@ -2074,16 +2081,18 @@
         "disconnected": "Disconnected from Last.fm"
       }
     },
+    "ncmAccount": {
+      "label": "NCM Account"
+    },
     "qmAccount": {
-      "label": "QQ Music Account"
+      "label": "QM Account"
     },
     "kgAccount": {
-      "label": "Kugou Music Account"
+      "label": "KG Account"
     },
     "platformLogin": {
       "title": "Log in to {name} Account",
-      "desc": "Log in to retrieve playback streams directly from the platform",
-      "loginWeb": "Web Login",
+      "desc": "Log in to use this platform’s music features",
       "loginQr": "QR Login",
       "loginQrQQ": "QQ QR Login",
       "loginQrWX": "WeChat QR Login",
@@ -2092,7 +2101,7 @@
       "logout": "Log Out",
       "logoutTitle": "Log Out from {name}",
       "logoutConfirm": "Are you sure you want to log out of current {name} account ({user})?",
-      "cookieTitle": "Set {name} Cookie",
+      "cookieTitle": "{name} Cookie Login",
       "cookiePlaceholder": "Please enter Cookie",
       "toast": {
         "loginSuccess": "{name} login successful: {user}",
@@ -2295,6 +2304,7 @@
       "quit": "Quit application",
       "hide": "Minimize to tray"
     },
+    "saveFailed": "Settings could not be saved. Please try again.",
     "storageManager": {
       "label": "Data Management",
       "description": "Backup, restore, reset settings, or clear all data"
@@ -2319,9 +2329,8 @@
       "label": "Reset Settings",
       "description": "Restore all settings to defaults. Playlists and local library are not affected.",
       "button": "Reset",
-      "confirmTitle": "Reset settings?",
-      "confirmDesc": "All settings will be restored to their defaults. This cannot be undone.",
-      "done": "Settings have been reset"
+      "confirmTitle": "Reset settings and relaunch?",
+      "confirmDesc": "System settings, interface preferences and theme will be restored to their defaults, and the app will relaunch."
     },
     "resetAll": {
       "label": "Clear All Data",
@@ -2708,7 +2717,8 @@
   },
   "folder": {
     "label": "Folders",
-    "totalFolders": "{count} folders"
+    "totalFolders": "{count} folders",
+    "resizeTree": "Resize folder tree"
   },
   "stats": {
     "label": "Stats",
