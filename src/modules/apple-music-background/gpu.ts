@@ -6,8 +6,8 @@ const MAX_OUTPUT_SIZE = 240;
 /** Apple Music 新版（modern）切歌预模糊封面纹理尺寸（64×64 RGBA8 = 16KB，常驻 GPU L1 缓存） */
 const PREBLUR_SIZE = 64;
 /** 预模糊高斯核半径与标准差（匹配正版 Apple Music 柔雾质感，消除封面锐边） */
-const BLUR_RADIUS = 8;
-const BLUR_SIGMA = 3.4;
+const BLUR_RADIUS = 12;
+const BLUR_SIGMA = 6.2;
 /** Apple Music 经典版（classic）固定绘制缓冲边长（256×256，与旧版源码一致） */
 const CLASSIC_BUFFER_SIZE = 256;
 
@@ -113,9 +113,13 @@ const buildPreblurredCover = (
         b += horiz[si + 2]! * w;
       }
 
-      const rn = Math.min(1, Math.max(0, r / 255));
-      const gn = Math.min(1, Math.max(0, g / 255));
-      const bn = Math.min(1, Math.max(0, b / 255));
+      const rawR = Math.min(1, Math.max(0, r / 255));
+      const rawG = Math.min(1, Math.max(0, g / 255));
+      const rawB = Math.min(1, Math.max(0, b / 255));
+      const rawL = 0.2126 * rawR + 0.7152 * rawG + 0.0722 * rawB;
+      const rn = Math.min(1, Math.max(0, rawL + (rawR - rawL) * 1.44));
+      const gn = Math.min(1, Math.max(0, rawL + (rawG - rawL) * 1.44));
+      const bn = Math.min(1, Math.max(0, rawL + (rawB - rawL) * 1.44));
       const luma = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
       const chroma = Math.max(rn, gn, bn) - Math.min(rn, gn, bn);
       const w = (0.35 + chroma * 2.2) * Math.max(0.25, 1.0 - Math.abs(luma - 0.48) * 0.65);
