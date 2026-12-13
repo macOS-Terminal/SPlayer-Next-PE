@@ -104,21 +104,21 @@ void main() {
   // 亮封面（如《Shape of You》）在屏幕多处自然浮现 2 处圆润深暗团块；暗封面保持温润不死黑
   float darkPool = min(lumaRgb(c0), lumaRgb(c1));
   float relDark = darkPool / max(avgLuma, 0.24);
-  float darkDepth = 0.50 + 0.50 * smoothstep(0.28, 0.84, relDark);
+  float darkDepth = 0.54 + 0.46 * smoothstep(0.28, 0.84, relDark);
   col *= darkDepth;
 
-  // 正版 Apple Music 深邃通透色彩科学
-  col = pow(clamp(col, 0.0, 1.0), vec3(1.12));
+  // 正版 Apple Music 均衡通透色彩科学
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.08));
   float lSat = lumaRgb(col);
-  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.46, 0.0, 1.0);
+  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.44, 0.0, 1.0);
 
-  // 实拍取色校准的亮度曲线（沉稳深邃、白色歌词清晰，纯白封面柔和中灰）
+  // 黄金平衡亮度曲线（与 6 张正版实拍逐一对齐：不过暗也不过亮，白色歌词清晰，纯白封面柔和中灰）
   float lCur = max(lumaRgb(col), 1e-4);
-  float lBase = pow(lCur, 0.88) * 0.46 + 0.055;
-  float whiteLift = 0.04 * smoothstep(0.70, 0.92, avgLuma);
-  float lTarget = clamp(lBase + whiteLift, 0.08, 0.46);
+  float lBase = pow(lCur, 0.86) * 0.51 + 0.082;
+  float whiteLift = 0.03 * smoothstep(0.70, 0.92, avgLuma);
+  float lTarget = clamp(lBase + whiteLift, 0.12, 0.53);
 
-  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.78);
+  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.84);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
