@@ -6,7 +6,7 @@ const MAX_OUTPUT_SIZE = 240;
 /** Apple Music 新版（modern）封面色彩面积聚类采样边长（48×48 = 2304 像素，切歌耗时 < 0.4ms） */
 const EXTRACT_SIZE = 48;
 /** 提取的代表色簇数量（每簇打包为 vec4(r, g, b, areaWeight)） */
-const BLOB_COUNT = 6;
+const BLOB_COUNT = 4;
 /** Apple Music 经典版（classic）固定绘制缓冲边长（256×256，与旧版源码一致） */
 const CLASSIC_BUFFER_SIZE = 256;
 
@@ -19,12 +19,10 @@ const DEFAULT_CLASSIC_COLORS = new Float32Array([
 
 const createDefaultModernBlobs = (): Float32Array =>
   new Float32Array([
-    0.16, 0.2, 0.28, 0.45,
+    0.16, 0.2, 0.28, 0.5,
     0.22, 0.27, 0.36, 0.25,
     0.12, 0.16, 0.24, 0.15,
     0.26, 0.3, 0.4, 0.1,
-    0.14, 0.18, 0.26, 0.05,
-    0.18, 0.22, 0.3, 0.0,
   ]);
 
 const lumaRgb = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -61,27 +59,35 @@ const calibrateClusterColor = (
   const chroma = Math.max(r, g, b) - Math.min(r, g, b);
   const isDarkAccent = Math.max(0, Math.min(1, (avgLuma - lCur - 0.22) / 0.26));
 
-  const lBase = Math.pow(Math.max(lCur, 1e-4), 1.18) * 0.68 + 0.042;
+  const lBase = Math.pow(Math.max(lCur, 1e-4), 1.16) * 0.65 + 0.04;
   const darkLift = 0.048 * (1 - Math.min(1, Math.max(0, (avgLuma - 0.14) / 0.22)));
   const lTarget =
     isDarkAccent > 0.35
-      ? Math.max(0.015, Math.min(0.1, lCur * 0.55))
-      : Math.min(0.64, Math.max(0.11, lBase + darkLift));
+      ? Math.max(0.015, Math.min(0.09, lCur * 0.5))
+      : Math.min(0.6, Math.max(0.11, lBase + darkLift));
 
   const tHasHue = Math.min(1, Math.max(0, (chroma - 0.02) / 0.05));
   const tPastel =
     tHasHue *
-    (1 - Math.min(1, Math.max(0, (chroma - 0.14) / 0.38))) *
-    Math.min(1, Math.max(0, (lCur - 0.34) / 0.3));
-  const tDarkWarm =
-    Math.min(1, Math.max(0, (chroma - 0.22) / 0.35)) *
-    (1 - Math.min(1, Math.max(0, (lCur - 0.24) / 0.28)));
+    (1 - Math.min(1, Math.max(0, (chroma - 0.1) / 0.34))) *
+    Math.min(1, Math.max(0, (lCur - 0.38) / 0.3));
+  const tVivid = Math.min(1, Math.max(0, (chroma - 0.45) / 0.35));
   const chromaGain =
-    isDarkAccent > 0.35 ? 0.55 : 1.55 + 1.35 * tPastel - 0.38 * tDarkWarm;
+    isDarkAccent > 0.35 ? 0.5 : 1.24 + 0.78 * tPastel - 0.16 * tVivid;
 
-  const nr = Math.min(0.98, Math.max(0, lTarget + (r - lCur) * chromaGain));
-  const ng = Math.min(0.98, Math.max(0, lTarget + (g - lCur) * chromaGain));
-  const nb = Math.min(0.98, Math.max(0, lTarget + (b - lCur) * chromaGain));
+  let nr = Math.min(0.94, Math.max(0, lTarget + (r - lCur) * chromaGain));
+  let ng = Math.min(0.94, Math.max(0, lTarget + (g - lCur) * chromaGain));
+  let nb = Math.min(0.94, Math.max(0, lTarget + (b - lCur) * chromaGain));
+
+  // 钳位后亮度回锁：防止高饱和青/蓝色（如《Shape of You》）因 R 通道归零钳位而反向推高整体亮度与霓虹感
+  const actualL = lumaRgb(nr, ng, nb);
+  if (actualL > lTarget + 0.005 && isDarkAccent <= 0.35) {
+    const s = lTarget / actualL;
+    nr *= s;
+    ng *= s;
+    nb *= s;
+  }
+
   return [nr, ng, nb];
 };
 
@@ -168,14 +174,14 @@ const extractAreaBlobs = (
     let bestBin: HistBin | null = null;
     for (let i = 0; i < bins.length; i++) {
       const bin = bins[i]!;
-      if (bin.count < 4) continue;
+      if (bin.count < 10) continue;
       let minD = Number.POSITIVE_INFINITY;
       for (let j = 0; j < centroids.length; j++) {
         const c = centroids[j]!;
         const d = colorDistSq(bin.r, bin.g, bin.b, c[0], c[1], c[2]);
         if (d < minD) minD = d;
       }
-      const score = minD * Math.pow(bin.count, 0.36) * (1 + bin.chroma * 0.65);
+      const score = minD * Math.pow(bin.count, 0.45) * (1 + bin.chroma * 0.45);
       if (score > bestScore) {
         bestScore = score;
         bestBin = bin;
@@ -224,7 +230,7 @@ const extractAreaBlobs = (
       sumG[bestK] = sumG[bestK]! + bin.g * bin.count;
       sumB[bestK] = sumB[bestK]! + bin.b * bin.count;
       sumW[bestK] = sumW[bestK]! + bin.count;
-      const cw = bin.count * (0.18 + bin.chroma * 3.2);
+      const cw = bin.count * (0.45 + bin.chroma * 1.8);
       chSumR[bestK] = chSumR[bestK]! + bin.r * cw;
       chSumG[bestK] = chSumG[bestK]! + bin.g * cw;
       chSumB[bestK] = chSumB[bestK]! + bin.b * cw;
@@ -241,12 +247,12 @@ const extractAreaBlobs = (
   const clusters: Array<{ rgb: [number, number, number]; weight: number }> = [];
   for (let k = 0; k < BLOB_COUNT; k++) {
     const w = sumW[k]! / totalPx;
-    if (w > 0.001) {
+    if (w > 0.025) {
       const c = centroids[k]!;
       const cw = chSumW[k]!;
-      const cr = cw > 0 ? 0.75 * (chSumR[k]! / cw) + 0.25 * c[0] : c[0];
-      const cg = cw > 0 ? 0.75 * (chSumG[k]! / cw) + 0.25 * c[1] : c[1];
-      const cb = cw > 0 ? 0.75 * (chSumB[k]! / cw) + 0.25 * c[2] : c[2];
+      const cr = cw > 0 ? 0.55 * (chSumR[k]! / cw) + 0.45 * c[0] : c[0];
+      const cg = cw > 0 ? 0.55 * (chSumG[k]! / cw) + 0.45 * c[1] : c[1];
+      const cb = cw > 0 ? 0.55 * (chSumB[k]! / cw) + 0.45 * c[2] : c[2];
       clusters.push({
         rgb: calibrateClusterColor(cr, cg, cb, avgLuma),
         weight: w,

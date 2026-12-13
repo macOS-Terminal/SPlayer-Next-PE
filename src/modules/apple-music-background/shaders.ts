@@ -2,11 +2,11 @@
  * Apple Music 动态背景着色器集合（GLSL ES 3.00）
  *
  * 1. meshVertex / meshFragment（Apple Music 新版 modern）：
- *    按封面颜色面积占比提取的纯色圆润云团引擎（V14.1）：
- *    - 不直接模糊封面图像，而是在切歌时从封面提取 6 组按真实像素面积占比加权的代表色（`vec4(r, g, b, areaWeight)`），
- *      杜绝互补色模糊发灰与封面几何形状（如《Shape of You》÷ 号）直接印在背景上的违和感；
- *    - 每组提取色按 `sqrt(areaWeight)` 比例化作 1~2 个独立的圆润/椭圆柔雾色块，在多条非共线曲线轨道上缓慢流动，
- *      同色可在画面多处自然浮现并随时间柔和演变；
+ *    精简宏观面积占比纯色云团引擎（V16.1）：
+ *    - 不直接模糊封面，而是在切歌时提取 4 组宏观面积占比代表色（`vec4(r, g, b, areaWeight)`），
+ *      仅保留占比 >= 8% 的宏观色区，彻底过滤人像皮肤/发丝/文字等小面积杂色（杜绝《Cruel Summer》出现棕斑）；
+ *    - 仅渲染 4 个大尺度超柔圆润/椭圆云团（`exp(-d2 * 1.45)`），以纯净主色打底并分层 Alpha 叠加，
+ *      确保非主色核心纯粹鲜明（如《Shape of You》两处深黑圆椭团），画面大气克制不杂乱；
  *    - 零纹理采样、零 FBO、单帧 1 次 DrawCall（240px 内部分辨率）稳跑 60/120 FPS，零颗粒噪点。
  *
  * 2. fluidVertex / fluidFragment（Apple Music 经典 classic）：
@@ -32,9 +32,9 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-// vec4(r, g, b, areaWeight)，按封面像素面积占比降序排列
-uniform vec4 u_prevBlobs[6];
-uniform vec4 u_currBlobs[6];
+// vec4(r, g, b, areaWeight)，按封面像素面积占比降序排列（4 组宏观主色簇）
+uniform vec4 u_prevBlobs[4];
+uniform vec4 u_currBlobs[4];
 uniform float u_coverMix;
 uniform float u_time;
 uniform float u_beat;
@@ -58,10 +58,11 @@ void blendLobe(
   inout vec3 col
 ) {
   float areaW = blob.a;
-  if (areaW < 0.018) return;
+  // 仅渲染占比 >= 8% 的宏观色区，彻底避免小面积人像/阴影/文字在背景中形成杂色斑点
+  if (areaW < 0.08) return;
 
   // 色块半径严格按封面面积占比 sqrt(areaWeight) 缩放，叠加微幅节拍呼吸
-  float rad = (0.14 + 0.50 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
+  float rad = (0.18 + 0.56 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
 
   // 多轴独立非共线曲线轨道（不围绕单一固定直线流动，配对色块始终彼此清晰分离）
   vec2 center = anchor + vec2(
@@ -76,10 +77,9 @@ void blendLobe(
   vec2 r = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) / (rad * ellip);
   float d2 = dot(r, r);
 
-  // 分层柔雾 Alpha 叠加：中心最高可达 0.88 显色纯度，确保非主色（如《Shape of You》深黑、《We Don't Talk Anymore》翠绿）
-  // 绝不被主色稀释覆盖，同时边缘平滑融入背景
-  float maxAlpha = min(0.88, (0.58 + 0.62 * pow(areaW, 0.35)) * opacityMult);
-  float alpha = maxAlpha * exp(-d2 * 1.95);
+  // 大尺度超柔高斯分层 Alpha 叠加：中心纯粹显色不被主色冲淡，边缘柔和大气无斑点感
+  float maxAlpha = min(0.84, (0.54 + 0.58 * pow(areaW, 0.36)) * opacityMult);
+  float alpha = maxAlpha * exp(-d2 * 1.45);
   col = mix(col, blob.rgb, alpha);
 }
 
@@ -93,37 +93,28 @@ void main() {
   vec4 b1 = mix(u_prevBlobs[1], u_currBlobs[1], u_coverMix);
   vec4 b2 = mix(u_prevBlobs[2], u_currBlobs[2], u_coverMix);
   vec4 b3 = mix(u_prevBlobs[3], u_currBlobs[3], u_coverMix);
-  vec4 b4 = mix(u_prevBlobs[4], u_currBlobs[4], u_coverMix);
-  vec4 b5 = mix(u_prevBlobs[5], u_currBlobs[5], u_coverMix);
 
   // 各向同性居中坐标，避免宽屏把圆润椭圆色块拉成细条
   float zoom = 1.0 / (safeScale * (1.0 + beat * 0.04));
   vec2 p = (v_uv - 0.5) * zoom;
   p.x *= max(1.0, aspect / 1.15);
 
-  // 极低频轻柔有机呼吸扰动（保持色块圆润不拉丝，随歌词态与鼓点微幅增强）
+  // 极低频轻柔有机呼吸扰动（保持云团圆润舒展，随歌词态与鼓点微幅增强）
   float driftAmp = 1.0 + 0.08 * u_lyricsMix + beat * 0.22;
   vec2 q = p + vec2(
-    0.042 * sin(p.y * 2.2 + t * 0.25) + 0.022 * cos(p.x * 1.9 - t * 0.19),
-    0.042 * cos(p.x * 2.1 - t * 0.22) + 0.022 * sin(p.y * 2.0 + t * 0.23)
+    0.042 * sin(p.y * 2.1 + t * 0.24) + 0.022 * cos(p.x * 1.8 - t * 0.18),
+    0.042 * cos(p.x * 2.0 - t * 0.21) + 0.022 * sin(p.y * 1.9 + t * 0.22)
   ) * driftAmp;
 
-  // 纯净主色打底，再由小到大分层柔雾叠加非主色圆润云团，保证次色核心纯粹鲜明
+  // 纯净主色打底，仅叠加至多 4 个大尺度超柔宏观云团，复刻正版 Apple Music 极简大气的渐变质感
   vec3 col = b0.rgb;
 
-  blendLobe(q, b5, vec2(-0.34,  0.04), vec2(0.15, 0.13), vec2(1.7, 5.9), vec2(1.08, 0.94), -0.2, 0.90, 0.84, t, beat, col);
-  blendLobe(q, b4, vec2( 0.38, -0.28), vec2(0.14, 0.16), vec2(3.2, 4.8), vec2(1.10, 0.92),  0.4, 0.92, 0.88, t, beat, col);
+  blendLobe(q, b3, vec2( 0.10,  0.32), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.22, 0.92),  0.6, 1.05, 0.88, t, beat, col);
+  blendLobe(q, b2, vec2(-0.44, -0.20), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.18, 0.92),  0.2, 1.12, 0.94, t, beat, col);
+  blendLobe(q, b1, vec2( 0.42, -0.24), vec2(0.14, 0.12), vec2(0.6, 2.2), vec2(1.15, 0.92),  0.4, 1.08, 1.00, t, beat, col);
+  blendLobe(q, b1, vec2(-0.42,  0.28), vec2(0.12, 0.15), vec2(3.8, 5.4), vec2(0.94, 1.14), -0.5, 1.00, 0.94, t, beat, col);
 
-  blendLobe(q, b3, vec2( 0.06,  0.30), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.16, 0.90),  0.7, 0.95, 0.92, t, beat, col);
-  blendLobe(q, b3, vec2(-0.14, -0.32), vec2(0.17, 0.12), vec2(5.1, 2.2), vec2(0.94, 1.10), -0.5, 0.86, 0.86, t, beat, col);
-
-  blendLobe(q, b2, vec2(-0.44, -0.18), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.12, 0.90),  0.2, 0.98, 0.95, t, beat, col);
-  blendLobe(q, b2, vec2( 0.44,  0.16), vec2(0.16, 0.11), vec2(4.8, 1.9), vec2(0.90, 1.10), -0.3, 0.88, 0.90, t, beat, col);
-
-  blendLobe(q, b1, vec2( 0.40, -0.24), vec2(0.14, 0.12), vec2(0.6, 2.2), vec2(1.12, 0.90),  0.4, 0.96, 1.00, t, beat, col);
-  blendLobe(q, b1, vec2(-0.42,  0.26), vec2(0.12, 0.15), vec2(3.8, 5.4), vec2(0.92, 1.12), -0.5, 0.90, 0.95, t, beat, col);
-
-  col = clamp(col * (1.0 + beat * 0.05), 0.0, 0.98);
+  col = clamp(col * (1.0 + beat * 0.05), 0.0, 0.94);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
