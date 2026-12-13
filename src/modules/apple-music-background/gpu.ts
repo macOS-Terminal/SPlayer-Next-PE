@@ -52,11 +52,14 @@ export class BackgroundGpu {
   private readonly uClassic: WebGLUniformLocation | null;
 
   private prevPalette = new Float32Array([
-    0.14, 0.16, 0.21,
-    0.22, 0.25, 0.32,
-    0.26, 0.30, 0.39,
-    0.20, 0.24, 0.33,
-    0.32, 0.36, 0.45,
+    0.14, 0.16, 0.22,
+    0.18, 0.22, 0.30,
+    0.22, 0.27, 0.36,
+    0.26, 0.31, 0.42,
+    0.16, 0.20, 0.28,
+    0.24, 0.28, 0.38,
+    0.30, 0.34, 0.44,
+    0.20, 0.24, 0.34,
   ]);
   private currPalette = new Float32Array(this.prevPalette);
   private paletteDirty = true;
@@ -174,9 +177,9 @@ export class BackgroundGpu {
   }
 
   /**
-   * 更新前后 5 色液态色板用于 680ms 切歌平滑过渡
-   * @param prev - 旧封面 5 色色板（长度 15）
-   * @param curr - 新封面 5 色色板（长度 15）
+   * 更新前后 8 色液态色板用于 680ms 切歌平滑过渡
+   * @param prev - 旧封面 8 色色板（长度 24）
+   * @param curr - 新封面 8 色色板（长度 24）
    */
   setPalette(prev: Float32Array, curr: Float32Array): void {
     this.prevPalette = prev;
