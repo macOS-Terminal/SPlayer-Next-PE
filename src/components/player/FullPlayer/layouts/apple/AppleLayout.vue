@@ -411,30 +411,20 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               />
             </div>
           </template>
-          <!-- 封面内部上移加深的底部暗色渐变，让纹理在进入歌名与进度条前平滑沉入深暗底色 -->
-          <div
-            class="landscape-cover-scrim pointer-events-none absolute inset-0 transition-opacity duration-600"
-            :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
-            aria-hidden="true"
-          />
         </div>
       </div>
 
-      <!-- 左侧全屏沉浸封面底部控件区暗色遮罩（起点微下移以保留歌名行附近柔化过渡，歌手名下方至进度条沉入深暗底色） -->
+      <!-- 全屏贯通极轻底部通透压暗（无左右边界，消除中缝断层，同时托住高亮浅色封面下的白色播控可读性） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(51%,92vh)] h-[50%]"
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-[36%]"
         style="
           background: linear-gradient(
             to top,
-            rgba(0, 0, 0, 0.64) 0%,
-            rgba(0, 0, 0, 0.52) 34%,
-            rgba(0, 0, 0, 0.28) 62%,
-            rgba(0, 0, 0, 0.08) 82%,
+            rgba(0, 0, 0, 0.12) 0%,
+            rgba(0, 0, 0, 0.04) 48%,
             transparent 100%
           );
-          mask-image: linear-gradient(to right, #000 0%, #000 82%, transparent 98%);
-          -webkit-mask-image: linear-gradient(to right, #000 0%, #000 82%, transparent 98%);
         "
         aria-hidden="true"
       />
@@ -690,13 +680,15 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   -webkit-mask-composite: source-over;
 }
 
+/* 模糊层适度微扩以消除 filter: blur() 在左/右/下边缘采样透明黑导致的发灰脏边 */
 .landscape-cover-pblur-img--tier1 {
   filter: blur(8px);
+  transform: scale(1.03);
 }
 
 .landscape-cover-pblur-img--tier2 {
-  filter: blur(20px);
-  transform: scale(1.025);
+  filter: blur(18px);
+  transform: scale(1.08);
 }
 
 /* 动态视频封面在孤立合成层内启用同轮廓渐进 backdrop-filter，避免读取后方动态背景 */
@@ -706,21 +698,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-cover-pblur--tier2.landscape-cover-pblur--live {
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-}
-
-.landscape-cover-scrim {
-  z-index: 6;
-  background: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0.12) 0%,
-    transparent 16%,
-    transparent 62%,
-    rgba(0, 0, 0, 0.24) 76%,
-    rgba(0, 0, 0, 0.56) 90%,
-    rgba(0, 0, 0, 0.78) 100%
-  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .landscape-cover-mask {
@@ -740,9 +719,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to right,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 0%,
-      rgb(0 0 0 / calc(1 - 0.75 * var(--immersive-feather))) 2.5%,
-      rgb(0 0 0 / calc(1 - 0.28 * var(--immersive-feather))) 6.5%,
-      rgb(0 0 0 / 1) 12%,
+      rgb(0 0 0 / calc(1 - 0.72 * var(--immersive-feather))) 3%,
+      rgb(0 0 0 / calc(1 - 0.26 * var(--immersive-feather))) 7%,
+      rgb(0 0 0 / 1) 12.5%,
       rgb(0 0 0 / 1) 85%,
       rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 90%,
       rgb(0 0 0 / calc(1 - 0.65 * var(--immersive-feather))) 95%,
@@ -752,10 +731,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to bottom,
       rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 72%,
-      rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 81%,
-      rgb(0 0 0 / calc(1 - 0.64 * var(--immersive-feather))) 89%,
-      rgb(0 0 0 / calc(1 - 0.92 * var(--immersive-feather))) 95%,
+      rgb(0 0 0 / 1) 70%,
+      rgb(0 0 0 / calc(1 - 0.24 * var(--immersive-feather))) 80%,
+      rgb(0 0 0 / calc(1 - 0.66 * var(--immersive-feather))) 89%,
+      rgb(0 0 0 / calc(1 - 0.93 * var(--immersive-feather))) 95%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     );
   -webkit-mask-composite: source-in;
