@@ -68,6 +68,17 @@ const buildPreblurredCover = (
   ctx.drawImage(source, 0, 0, size, size);
   const src = ctx.getImageData(0, 0, size, size).data;
 
+  // 先转换至感知伽马空间（gamma=1.38）再执行两遍可分离高斯模糊：
+  // 防止暗底封面中的局部高光点（如门洞/灯光）扩散抬亮整张底色，同时完整保留大面积亮封面的通透度
+  const PRE_GAMMA = 1.38;
+  const INV_PRE_GAMMA = 1 / PRE_GAMMA;
+  const linSrc = new Float32Array(size * size * 3);
+  for (let i = 0, j = 0; i < src.length; i += 4, j += 3) {
+    linSrc[j] = Math.pow(src[i]! / 255, PRE_GAMMA);
+    linSrc[j + 1] = Math.pow(src[i + 1]! / 255, PRE_GAMMA);
+    linSrc[j + 2] = Math.pow(src[i + 2]! / 255, PRE_GAMMA);
+  }
+
   // 两遍可分离高斯模糊（水平 + 垂直，浮点中间缓冲避免截断误差）
   const horiz = new Float32Array(size * size * 3);
   for (let y = 0; y < size; y++) {
@@ -79,10 +90,10 @@ const buildPreblurredCover = (
       for (let k = -BLUR_RADIUS; k <= BLUR_RADIUS; k++) {
         const w = GAUSSIAN_KERNEL[k + BLUR_RADIUS]!;
         const sx = mirrorIndex(x + k, size);
-        const si = (rowOff + sx) * 4;
-        r += src[si]! * w;
-        g += src[si + 1]! * w;
-        b += src[si + 2]! * w;
+        const si = (rowOff + sx) * 3;
+        r += linSrc[si]! * w;
+        g += linSrc[si + 1]! * w;
+        b += linSrc[si + 2]! * w;
       }
       const di = (rowOff + x) * 3;
       horiz[di] = r;
@@ -113,13 +124,13 @@ const buildPreblurredCover = (
         b += horiz[si + 2]! * w;
       }
 
-      const rawR = Math.min(1, Math.max(0, r / 255));
-      const rawG = Math.min(1, Math.max(0, g / 255));
-      const rawB = Math.min(1, Math.max(0, b / 255));
+      const rawR = Math.pow(Math.min(1, Math.max(0, r)), INV_PRE_GAMMA);
+      const rawG = Math.pow(Math.min(1, Math.max(0, g)), INV_PRE_GAMMA);
+      const rawB = Math.pow(Math.min(1, Math.max(0, b)), INV_PRE_GAMMA);
       const rawL = 0.2126 * rawR + 0.7152 * rawG + 0.0722 * rawB;
-      const rn = Math.min(1, Math.max(0, rawL + (rawR - rawL) * 1.44));
-      const gn = Math.min(1, Math.max(0, rawL + (rawG - rawL) * 1.44));
-      const bn = Math.min(1, Math.max(0, rawL + (rawB - rawL) * 1.44));
+      const rn = Math.min(1, Math.max(0, rawL + (rawR - rawL) * 1.22));
+      const gn = Math.min(1, Math.max(0, rawL + (rawG - rawL) * 1.22));
+      const bn = Math.min(1, Math.max(0, rawL + (rawB - rawL) * 1.22));
       const luma = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
       const chroma = Math.max(rn, gn, bn) - Math.min(rn, gn, bn);
       const w = (0.35 + chroma * 2.2) * Math.max(0.25, 1.0 - Math.abs(luma - 0.48) * 0.65);

@@ -104,21 +104,25 @@ void main() {
   // 亮封面（如《Shape of You》）在屏幕多处自然浮现 2 处圆润深暗团块；暗封面保持温润不死黑
   float darkPool = min(lumaRgb(c0), lumaRgb(c1));
   float relDark = darkPool / max(avgLuma, 0.24);
-  float darkDepth = 0.54 + 0.46 * smoothstep(0.28, 0.84, relDark);
+  float darkDepth = 0.60 + 0.40 * smoothstep(0.28, 0.82, relDark);
   col *= darkDepth;
 
-  // 正版 Apple Music 均衡通透色彩科学
-  col = pow(clamp(col, 0.0, 1.0), vec3(1.08));
+  // 正版 Apple Music 自然饱和度（Vibrance）色彩科学：
+  // 低彩度粉彩封面（如《Cruel Summer》）自动提纯不发灰，高彩度暗暖封面（如《那天下雨了》）克制不过曝成亮橙
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.03));
   float lSat = lumaRgb(col);
-  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.44, 0.0, 1.0);
+  float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+  float vibrance = 1.20 + 0.50 * (1.0 - smoothstep(0.12, 0.52, chroma));
+  col = clamp(vec3(lSat) + (col - vec3(lSat)) * vibrance, 0.0, 1.0);
 
-  // 黄金平衡亮度曲线（与 6 张正版实拍逐一对齐：不过暗也不过亮，白色歌词清晰，纯白封面柔和中灰）
+  // 凸映射动态范围亮度曲线（gamma=1.22，低底噪 + 自然高光余量）：
+  // 暗调封面沉稳深邃（不抬亮），中间调封面保持准确，亮色/粉彩封面通透明亮（不压暗），同时保证白色歌词清晰可读
   float lCur = max(lumaRgb(col), 1e-4);
-  float lBase = pow(lCur, 0.86) * 0.51 + 0.082;
-  float whiteLift = 0.03 * smoothstep(0.70, 0.92, avgLuma);
-  float lTarget = clamp(lBase + whiteLift, 0.12, 0.53);
+  float lBase = pow(lCur, 1.22) * 0.72 + 0.042;
+  float darkLift = 0.048 * (1.0 - smoothstep(0.15, 0.34, avgLuma));
+  float lTarget = clamp(lBase + darkLift, 0.12, 0.62);
 
-  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.84);
+  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.92);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
