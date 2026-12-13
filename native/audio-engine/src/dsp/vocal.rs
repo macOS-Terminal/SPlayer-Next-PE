@@ -24,15 +24,17 @@ const GAIN_SMOOTH_SECONDS: f32 = 0.045;
 const MIX_SMOOTH_SECONDS: f32 = 0.020;
 /// 除零保护极小值
 const EPS: f32 = 1e-9;
-/// 跨帧互功率谱平滑系数（兼顾颤音跟踪与非相关立体声伴奏去相关）
-const STAT_ALPHA: f32 = 0.19;
+/// 跨帧互功率谱稳态平滑系数（低速深度去相关稳态/拍频立体声伴奏，起音时自适应加速至 0.60）
+const STAT_ALPHA_BASE: f32 = 0.11;
+/// 人声音节/颤音起音时的互功率谱平滑加速量
+const STAT_ALPHA_ONSET_BOOST: f32 = 0.49;
 /// 人声基频与泛音八度子带边界（用于子带非反相保护，杜绝空间感空洞）
 const VOCAL_SUBBANDS_HZ: [(f32, f32); 5] = [
     (140.0, 380.0),
     (380.0, 800.0),
     (800.0, 1600.0),
     (1600.0, 3400.0),
-    (3400.0, 7200.0),
+    (3400.0, 7400.0),
 ];
 
 /// 全局原子化 K 歌 / 人声调节参数
@@ -514,7 +516,8 @@ impl VocalSeparator {
         self.forward
             .process_with_scratch(&mut self.buf_r, &mut self.scratch);
 
-        // 第一遍：更新平滑复数互功率谱，计算复数相干度、声像平衡与耳间相位差（IPD）
+        // 第一遍：起音自适应更新平滑复数互功率谱，计算复数相干度、声像平衡与耳间相位差（IPD）
+        // 稳态/拍频立体声伴奏保持低速 0.11 去相关，人声音节起音/颤音跃迁自动加速至 0.60 瞬时锁定
         for bin in 0..BINS {
             let l = self.buf_l[bin];
             let r = self.buf_r[bin];
@@ -522,11 +525,17 @@ impl VocalSeparator {
             let p_r = r.norm_sqr();
             let cross_re = l.re * r.re + l.im * r.im;
             let cross_im = l.im * r.re - l.re * r.im;
+            let inst_total = p_l + p_r;
+            let prev_total = self.smooth_pl[bin] + self.smooth_pr[bin];
+            let inst_coh_re = (2.0 * cross_re / (inst_total + EPS)).clamp(0.0, 1.0);
+            let onset_boost = smoothstep(1.45, 2.8, inst_total / (prev_total + EPS))
+                * smoothstep(0.65, 0.88, inst_coh_re);
+            let stat_alpha = STAT_ALPHA_BASE + STAT_ALPHA_ONSET_BOOST * onset_boost;
 
-            self.smooth_pl[bin] += (p_l - self.smooth_pl[bin]) * STAT_ALPHA;
-            self.smooth_pr[bin] += (p_r - self.smooth_pr[bin]) * STAT_ALPHA;
-            self.smooth_cross_re[bin] += (cross_re - self.smooth_cross_re[bin]) * STAT_ALPHA;
-            self.smooth_cross_im[bin] += (cross_im - self.smooth_cross_im[bin]) * STAT_ALPHA;
+            self.smooth_pl[bin] += (p_l - self.smooth_pl[bin]) * stat_alpha;
+            self.smooth_pr[bin] += (p_r - self.smooth_pr[bin]) * stat_alpha;
+            self.smooth_cross_re[bin] += (cross_re - self.smooth_cross_re[bin]) * stat_alpha;
+            self.smooth_cross_im[bin] += (cross_im - self.smooth_cross_im[bin]) * stat_alpha;
 
             let e_pl = self.smooth_pl[bin];
             let e_pr = self.smooth_pr[bin];
@@ -542,7 +551,7 @@ impl VocalSeparator {
             let ml = (e_pl + EPS).sqrt();
             let mr = (e_pr + EPS).sqrt();
             let balance = (1.0 - (ml - mr).abs() / (ml + mr + EPS)).clamp(0.0, 1.0);
-            self.bin_center_gate[bin] = smoothstep(0.65, 0.86, balance);
+            self.bin_center_gate[bin] = smoothstep(0.66, 0.86, balance);
         }
 
         // 第二遍：200..2200Hz 粗到细 GCC-PHAT 风格线性相位 ITD 估计
@@ -606,14 +615,22 @@ impl VocalSeparator {
 
             let gain_over_zero = best_score - zero_score;
             let fit_ok =
-                smoothstep(0.72, 0.92, best_score) * smoothstep(0.012, 0.06, gain_over_zero);
-            let conf_now = fit_ok * smoothstep(0.00002, 0.00007, best_tau.abs());
+                smoothstep(0.74, 0.92, best_score) * smoothstep(0.015, 0.06, gain_over_zero);
+            let conf_now = fit_ok * smoothstep(0.000025, 0.00007, best_tau.abs());
             self.est_itd_sec += (best_tau * fit_ok - self.est_itd_sec) * 0.25;
             self.itd_conf += (conf_now - self.itd_conf) * 0.25;
         } else {
             self.est_itd_sec *= 0.96;
             self.itd_conf *= 0.94;
         }
+
+        // 空间音频（Dolby Atmos JOC 或自动检测到双耳 ITD）自适应权重，提前更新以驱动相干度门限自适应
+        let spatial_now = if is_spatial { 1.0 } else { self.itd_conf };
+        self.spatial_detect += (spatial_now - self.spatial_detect) * 0.15;
+        let sp = self.spatial_detect;
+        let side_pen = 0.54 - 0.24 * sp;
+        let coh_g_lo = 0.50 - 0.25 * sp;
+        let coh_g_hi = 0.74 - 0.25 * sp;
 
         // 第三遍：酉相位对齐分解、微声像人声投影与初始掩码估计
         let mut perc_sum = 0.0_f32;
@@ -652,21 +669,21 @@ impl VocalSeparator {
             let phase_err = phase_diff.sin().atan2(phase_diff.cos());
             let cos_aligned = phase_err.cos();
 
-            // 反相保护：严禁将纯反相立体声伴奏（L = -R）误判为 ITD 卷绕人声
-            let not_pure_antiphase = if theta_pred.abs() > 1.5 {
+            // 反相保护：仅当实测相位偏离宽带 ITD 线性预测时才拦截纯反相伴奏（避免误伤 2kHz+ 合法 Haas/ITD 相位卷绕）
+            let not_pure_antiphase = if theta_pred.abs() > 1.5 && cos_aligned < 0.70 {
                 smoothstep(-0.80, -0.35, cos_ipd)
             } else {
                 1.0
             };
             let itd_active = self.itd_conf * not_pure_antiphase;
 
-            let coh_stereo = 0.66 * coh_re_sm + 0.34 * coh_re_inst.min(coh_re_sm + 0.24);
+            let coh_stereo = 0.68 * coh_re_sm + 0.32 * coh_re_inst.min(coh_re_sm + 0.22);
             let coh_itd = (0.72 * coh_cplx + 0.28 * coh_inst_cplx.min(coh_cplx + 0.20))
-                * smoothstep(0.22, 0.68, cos_aligned);
+                * smoothstep(0.20, 0.64, cos_aligned);
             let coh_eff = coh_stereo.max(coh_itd * itd_active);
 
             // 仅在 ITD 激活且高相干时施加酉旋转，普通立体声保持零相位旋转
-            let align_w = itd_active * smoothstep(0.38, 0.74, coh_itd);
+            let align_w = itd_active * smoothstep(0.35, 0.70, coh_itd);
             let align_angle = theta_pred + phase_err.clamp(-0.55, 0.55) * align_w;
             let half_theta = 0.5 * align_angle * align_w;
             let (rot_s, rot_c) = half_theta.sin_cos();
@@ -685,7 +702,7 @@ impl VocalSeparator {
             let center_gate = self.bin_center_gate[bin];
             let pan_raw = (ml - mr) / (ml + mr + EPS);
             let pan_steered =
-                pan_raw.clamp(-0.20, 0.20) * center_gate * smoothstep(0.56, 0.82, coh_eff);
+                pan_raw.clamp(-0.22, 0.22) * center_gate * smoothstep(0.54, 0.80, coh_eff);
             let w_l = 0.5 * (1.0 + pan_steered);
             let w_r = 0.5 * (1.0 - pan_steered);
             let norm_w = w_l * w_l + w_r * w_r + EPS;
@@ -706,10 +723,10 @@ impl VocalSeparator {
             if e_total <= EPS && inst_total <= EPS {
                 self.mask_raw[bin] = 0.0;
             } else {
-                let mid_excess = (e_pm - 0.54 * e_ps).max(0.0) / (e_pm + EPS);
-                let coh_gate = smoothstep(0.45, 0.78, coh_eff);
+                let mid_excess = (e_pm - side_pen * e_ps).max(0.0) / (e_pm + EPS);
+                let coh_gate = smoothstep(coh_g_lo, coh_g_hi, coh_eff);
                 let raw_spatial = (mid_excess * coh_gate * center_gate).clamp(0.0, 1.0);
-                self.mask_raw[bin] = smoothstep(0.16, 0.55, raw_spatial) * self.band_weights[bin];
+                self.mask_raw[bin] = smoothstep(0.18, 0.48, raw_spatial) * self.band_weights[bin];
             }
 
             // 同步统计打击乐瞬态平坦度与频谱通量（保护居中军鼓、拍手）
@@ -778,12 +795,8 @@ impl VocalSeparator {
             }
         }
 
-        // 空间音频（Dolby Atmos JOC 或自动检测到双耳 ITD）自适应权重
-        let spatial_now = if is_spatial { 1.0 } else { self.itd_conf };
-        self.spatial_detect += (spatial_now - self.spatial_detect) * 0.14;
-        let sp = self.spatial_detect;
-
-        // 第五遍：频域 5 点平滑 + 时域平滑 + 混响尾音包络跟踪
+        // 第五遍：置信度门控保峰 5 点频域平滑 + 快速起音时域平滑 + 混响尾音包络跟踪
+        // 低置信度 bin 保持完整 5 点平滑以防伴奏毛刺，高置信度人声谐波峰保留 94% 抑制深度杜绝泛音稀释
         let rev_release = 0.08 - 0.05 * sp;
         for bin in 0..BINS {
             let b_m2 = self.mask_raw[bin.saturating_sub(2)];
@@ -791,28 +804,30 @@ impl VocalSeparator {
             let b_0 = self.mask_raw[bin];
             let b_p1 = self.mask_raw[(bin + 1).min(BINS - 1)];
             let b_p2 = self.mask_raw[(bin + 2).min(BINS - 1)];
-            let spectral = 0.08 * b_m2 + 0.20 * b_m1 + 0.44 * b_0 + 0.20 * b_p1 + 0.08 * b_p2;
+            let smooth5 = 0.08 * b_m2 + 0.20 * b_m1 + 0.44 * b_0 + 0.20 * b_p1 + 0.08 * b_p2;
+            let peak_keep = smoothstep(0.65, 0.90, b_0);
+            let spectral = smooth5 + 0.94 * peak_keep * (b_0 - smooth5).max(0.0);
 
             let prev = self.mask_smoothed[bin];
-            let alpha = if spectral > prev { 0.76 } else { 0.25 };
+            let alpha = if spectral > prev { 0.86 } else { 0.24 };
             let mask = prev + (spectral - prev) * alpha;
             self.mask_smoothed[bin] = mask;
 
             let prev_rev = self.reverb_env[bin];
-            let rev_a = if mask > prev_rev { 0.65 } else { rev_release };
+            let rev_a = if mask > prev_rev { 0.70 } else { rev_release };
             self.reverb_env[bin] = prev_rev + (mask - prev_rev) * rev_a;
 
             let v_inst_e = self.bin_e_pm[bin] * mask;
             let prev_ve = self.vocal_energy_env[bin];
-            let ve_a = if v_inst_e > prev_ve { 0.60 } else { 0.030 };
+            let ve_a = if v_inst_e > prev_ve { 0.65 } else { 0.028 };
             self.vocal_energy_env[bin] = prev_ve + (v_inst_e - prev_ve) * ve_a;
         }
 
         // 第六遍：在相位对齐域构建对称人声支路（直达人声 + 空间/立体声混响尾音）
-        let dom_lo = 0.54 - 0.34 * sp;
-        let dom_hi = 0.80 - 0.32 * sp;
-        let reverb_strength = 0.76 + 0.21 * sp;
-        let tail_scale = 0.38 + 0.56 * sp;
+        let dom_lo = 0.46 - 0.26 * sp;
+        let dom_hi = 0.74 - 0.28 * sp;
+        let reverb_strength = 0.88 + 0.10 * sp;
+        let tail_scale = 0.48 + 0.46 * sp;
 
         for bin in 0..BINS {
             let mask = self.mask_smoothed[bin];
@@ -820,7 +835,7 @@ impl VocalSeparator {
             let eff_rev_env = if sp > 0.05 {
                 let rev_l = self.reverb_env[bin.saturating_sub(1)];
                 let rev_r = self.reverb_env[(bin + 1).min(BINS - 1)];
-                let dilated = rev_c.max(0.75 * rev_l.max(rev_r));
+                let dilated = rev_c.max(0.82 * rev_l.max(rev_r));
                 rev_c + (dilated - rev_c) * sp
             } else {
                 rev_c
@@ -840,7 +855,7 @@ impl VocalSeparator {
                 smoothstep(1.45, 0.25, e_total / (self.vocal_energy_env[bin] + 1e-6));
             let tail_suppress =
                 (eff_rev_env * tail_energy_match * tail_scale * self.band_weights[bin])
-                    .clamp(0.0, 0.95);
+                    .clamp(0.0, 0.96);
 
             let eff_mid_mask = mask.max(tail_suppress);
             let mid_dom = (e_pm / (e_pm + e_ps + EPS)).clamp(0.0, 1.0);
@@ -848,8 +863,8 @@ impl VocalSeparator {
                 * mask
                 * smoothstep(dom_lo, dom_hi, mid_dom)
                 * self.band_weights[bin];
-            let tail_side_rem = tail_suppress * smoothstep(0.40, 0.75, balance);
-            let side_remove = direct_side_rem.max(tail_side_rem).clamp(0.0, 0.96);
+            let tail_side_rem = tail_suppress * smoothstep(0.40, 0.74, balance);
+            let side_remove = direct_side_rem.max(tail_side_rem).clamp(0.0, 0.97);
 
             let voc_lp =
                 self.bin_v_cand_l[bin] * eff_mid_mask + self.bin_s_orth_l[bin] * side_remove;
@@ -869,10 +884,10 @@ impl VocalSeparator {
         }
 
         // 第七遍：八度子带非反相稳态保护（Dolby Atmos 模式下自动收紧阈值，根治诡异空洞空间感）
-        let coh_lo = 0.07 - 0.06 * sp;
-        let coh_hi = 0.32 - 0.16 * sp;
-        let ratio_limit = 0.82 - 0.44 * sp;
-        let floor_g = 0.24 - 0.16 * sp;
+        let coh_lo = 0.06 - 0.05 * sp;
+        let coh_hi = 0.30 - 0.15 * sp;
+        let ratio_limit = 0.80 - 0.44 * sp;
+        let floor_g = 0.22 - 0.15 * sp;
         for (si, &(lo, hi)) in self.subband_bins.iter().enumerate() {
             let mut in_pm = 0.0_f32;
             let mut in_ps = 0.0_f32;
@@ -887,7 +902,7 @@ impl VocalSeparator {
             let in_coh = (in_pm - in_ps) / (in_pm + in_ps + EPS);
             let removed_ratio = ((in_pm - out_pm) / (in_pm + EPS)).clamp(0.0, 1.0);
             let active_w =
-                smoothstep(coh_lo, coh_hi, in_coh) * smoothstep(0.10, 0.32, removed_ratio);
+                smoothstep(coh_lo, coh_hi, in_coh) * smoothstep(0.10, 0.30, removed_ratio);
             let mut target_g = 1.0_f32;
             if active_w > 0.0 && out_ps > out_pm * ratio_limit + EPS {
                 let needed = ((out_pm * ratio_limit) / (out_ps + EPS))
@@ -896,7 +911,7 @@ impl VocalSeparator {
                 target_g = 1.0 - active_w * (1.0 - needed);
             }
             let prev_g = self.subband_side_gain[si];
-            let a_sb = if target_g < prev_g { 0.45 } else { 0.10 };
+            let a_sb = if target_g < prev_g { 0.48 } else { 0.10 };
             let next_g = prev_g + (target_g - prev_g) * a_sb;
             self.subband_side_gain[si] = next_g;
             if next_g < 0.999 {
@@ -1000,16 +1015,16 @@ impl VocalChain {
     }
 }
 
-/// 计算人声核心频带权重（105Hz 以下底鼓/贝斯与 9.6kHz 以上空气感完整保留，190Hz-5.6kHz 覆盖男女主唱基频与共振峰）
+/// 计算人声核心频带权重（105Hz 以下底鼓/贝斯与 10.2kHz 以上空气感完整保留，175Hz-6.6kHz 覆盖男女主唱基频、共振峰与齿音）
 fn compute_vocal_band_weight(freq: f32) -> f32 {
-    if freq < 105.0 || freq > 9600.0 {
+    if freq < 105.0 || freq > 10200.0 {
         0.0
-    } else if freq < 190.0 {
-        smoothstep(105.0, 190.0, freq)
-    } else if freq <= 5600.0 {
+    } else if freq < 175.0 {
+        smoothstep(105.0, 175.0, freq)
+    } else if freq <= 6600.0 {
         1.0
     } else {
-        1.0 - smoothstep(5600.0, 9600.0, freq)
+        1.0 - smoothstep(6600.0, 10200.0, freq)
     }
 }
 
@@ -1567,6 +1582,36 @@ mod tests {
         assert!(
             post_enable_rms > 0.20,
             "enabling karaoke caused a silence dropout: rms={post_enable_rms:.4}"
+        );
+    }
+
+    #[test]
+    fn haas_widened_vocal_suppresses_below_ten_percent_across_phase_wrap() {
+        let rate = 48_000;
+        let frames = rate as usize * 2;
+        let shift = (0.00021 * rate as f32).round() as usize;
+        let mut dry = Vec::with_capacity(frames);
+        for i in 0..frames {
+            let t = i as f32 / rate as f32;
+            let s = (TAU * 420.0 * t).sin() * 0.38
+                + (TAU * 1260.0 * t).sin() * 0.28
+                + (TAU * 2380.0 * t).sin() * 0.22;
+            dry.push(s);
+        }
+        let mut samples = Vec::with_capacity(frames * 2);
+        for i in 0..frames {
+            let l = dry[i] * 1.12;
+            let r = if i >= shift { dry[i - shift] * 0.88 } else { 0.0 };
+            samples.push(l);
+            samples.push(r);
+        }
+        let in_rms = rms(&samples[frames..]);
+        let mut separator = VocalSeparator::new(rate, 2);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
+        let residual = rms(&samples[frames..]) / in_rms.max(1e-6);
+        assert!(
+            residual <= 0.10,
+            "Haas-widened vocal residual exceeded 10% across 2.38kHz phase wrap: residual={residual:.4}"
         );
     }
 }
