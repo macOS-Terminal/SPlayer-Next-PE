@@ -43,31 +43,30 @@ uniform float u_lyricsMix;
 uniform float u_aspect;
 uniform float u_light;
 
-void addLobe(
+void blendLobe(
   vec2 q,
   vec4 blob,
-  bool isSecondary,
   vec2 anchor,
   vec2 freq,
   vec2 phase,
   vec2 ellip,
   float baseAng,
   float sizeMult,
+  float opacityMult,
   float t,
   float beat,
-  inout vec3 cSum,
-  inout float wSum
+  inout vec3 col
 ) {
   float areaW = blob.a;
-  if (areaW < 0.015) return;
+  if (areaW < 0.018) return;
 
   // 色块半径严格按封面面积占比 sqrt(areaWeight) 缩放，叠加微幅节拍呼吸
-  float rad = (0.19 + 0.56 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
+  float rad = (0.14 + 0.50 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
 
-  // 多轴独立非共线曲线轨道（不围绕单一固定直线流动）
+  // 多轴独立非共线曲线轨道（不围绕单一固定直线流动，配对色块始终彼此清晰分离）
   vec2 center = anchor + vec2(
-    0.24 * sin(t * freq.x + phase.x) + 0.10 * cos(t * freq.y * 0.7 + phase.y),
-    0.20 * cos(t * freq.y + phase.y) + 0.08 * sin(t * freq.x * 0.8 + phase.x)
+    0.18 * sin(t * freq.x + phase.x) + 0.08 * cos(t * freq.y * 0.7 + phase.y),
+    0.16 * cos(t * freq.y + phase.y) + 0.06 * sin(t * freq.x * 0.8 + phase.x)
   );
 
   vec2 d = q - center;
@@ -77,14 +76,11 @@ void addLobe(
   vec2 r = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) / (rad * ellip);
   float d2 = dot(r, r);
 
-  // 次主导色与点缀色保持清晰核心纯度（如《Shape of You》黑色圆椭团、《We Don't Talk Anymore》翠绿云团）
-  float peak = isSecondary
-    ? (0.68 + 1.55 * pow(areaW, 0.48))
-    : (0.45 + 1.10 * pow(areaW, 0.55));
-  float strength = peak * exp(-d2 * 1.85);
-
-  cSum += blob.rgb * strength;
-  wSum += strength;
+  // 分层柔雾 Alpha 叠加：中心最高可达 0.88 显色纯度，确保非主色（如《Shape of You》深黑、《We Don't Talk Anymore》翠绿）
+  // 绝不被主色稀释覆盖，同时边缘平滑融入背景
+  float maxAlpha = min(0.88, (0.58 + 0.62 * pow(areaW, 0.35)) * opacityMult);
+  float alpha = maxAlpha * exp(-d2 * 1.95);
+  col = mix(col, blob.rgb, alpha);
 }
 
 void main() {
@@ -108,30 +104,26 @@ void main() {
   // 极低频轻柔有机呼吸扰动（保持色块圆润不拉丝，随歌词态与鼓点微幅增强）
   float driftAmp = 1.0 + 0.08 * u_lyricsMix + beat * 0.22;
   vec2 q = p + vec2(
-    0.045 * sin(p.y * 2.2 + t * 0.25) + 0.025 * cos(p.x * 1.9 - t * 0.19),
-    0.045 * cos(p.x * 2.1 - t * 0.22) + 0.025 * sin(p.y * 2.0 + t * 0.23)
+    0.042 * sin(p.y * 2.2 + t * 0.25) + 0.022 * cos(p.x * 1.9 - t * 0.19),
+    0.042 * cos(p.x * 2.1 - t * 0.22) + 0.022 * sin(p.y * 2.0 + t * 0.23)
   ) * driftAmp;
 
-  // 主导色打底，再叠加 10 个按面积占比生成的圆润/椭圆独立流动云团
-  float wSum = 0.34;
-  vec3 cSum = b0.rgb * 0.34;
+  // 纯净主色打底，再由小到大分层柔雾叠加非主色圆润云团，保证次色核心纯粹鲜明
+  vec3 col = b0.rgb;
 
-  addLobe(q, b0, false, vec2(-0.35, -0.15), vec2(0.13, 0.11), vec2(0.4, 1.2), vec2(1.25, 0.95),  0.3, 1.10, t, beat, cSum, wSum);
-  addLobe(q, b0, false, vec2( 0.38,  0.20), vec2(0.11, 0.14), vec2(2.8, 4.1), vec2(1.15, 0.90), -0.4, 1.02, t, beat, cSum, wSum);
+  blendLobe(q, b5, vec2(-0.34,  0.04), vec2(0.15, 0.13), vec2(1.7, 5.9), vec2(1.08, 0.94), -0.2, 0.90, 0.84, t, beat, col);
+  blendLobe(q, b4, vec2( 0.38, -0.28), vec2(0.14, 0.16), vec2(3.2, 4.8), vec2(1.10, 0.92),  0.4, 0.92, 0.88, t, beat, col);
 
-  addLobe(q, b1, true,  vec2( 0.18, -0.20), vec2(0.15, 0.12), vec2(1.1, 2.5), vec2(1.18, 0.85),  0.5, 1.02, t, beat, cSum, wSum);
-  addLobe(q, b1, true,  vec2(-0.32,  0.24), vec2(0.12, 0.16), vec2(3.9, 0.7), vec2(0.92, 1.15), -0.6, 0.94, t, beat, cSum, wSum);
+  blendLobe(q, b3, vec2( 0.06,  0.30), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.16, 0.90),  0.7, 0.95, 0.92, t, beat, col);
+  blendLobe(q, b3, vec2(-0.14, -0.32), vec2(0.17, 0.12), vec2(5.1, 2.2), vec2(0.94, 1.10), -0.5, 0.86, 0.86, t, beat, col);
 
-  addLobe(q, b2, true,  vec2(-0.42, -0.16), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.12, 0.88),  0.2, 1.02, t, beat, cSum, wSum);
-  addLobe(q, b2, true,  vec2( 0.40,  0.12), vec2(0.16, 0.11), vec2(4.8, 1.9), vec2(0.90, 1.10), -0.3, 0.92, t, beat, cSum, wSum);
+  blendLobe(q, b2, vec2(-0.44, -0.18), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.12, 0.90),  0.2, 0.98, 0.95, t, beat, col);
+  blendLobe(q, b2, vec2( 0.44,  0.16), vec2(0.16, 0.11), vec2(4.8, 1.9), vec2(0.90, 1.10), -0.3, 0.88, 0.90, t, beat, col);
 
-  addLobe(q, b3, true,  vec2( 0.06,  0.28), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.20, 0.88),  0.7, 1.00, t, beat, cSum, wSum);
-  addLobe(q, b3, true,  vec2(-0.12, -0.30), vec2(0.17, 0.12), vec2(5.1, 2.2), vec2(0.95, 1.12), -0.5, 0.90, t, beat, cSum, wSum);
+  blendLobe(q, b1, vec2( 0.40, -0.24), vec2(0.14, 0.12), vec2(0.6, 2.2), vec2(1.12, 0.90),  0.4, 0.96, 1.00, t, beat, col);
+  blendLobe(q, b1, vec2(-0.42,  0.26), vec2(0.12, 0.15), vec2(3.8, 5.4), vec2(0.92, 1.12), -0.5, 0.90, 0.95, t, beat, col);
 
-  addLobe(q, b4, true,  vec2( 0.34, -0.26), vec2(0.14, 0.16), vec2(3.2, 4.8), vec2(1.10, 0.92),  0.4, 0.98, t, beat, cSum, wSum);
-  addLobe(q, b5, true,  vec2(-0.28,  0.06), vec2(0.15, 0.13), vec2(1.7, 5.9), vec2(1.08, 0.94), -0.2, 0.95, t, beat, cSum, wSum);
-
-  vec3 col = clamp((cSum / max(wSum, 1e-4)) * (1.0 + beat * 0.05), 0.0, 0.96);
+  col = clamp(col * (1.0 + beat * 0.05), 0.0, 0.98);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);

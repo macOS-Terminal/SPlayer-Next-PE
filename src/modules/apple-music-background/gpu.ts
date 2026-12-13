@@ -59,41 +59,30 @@ const calibrateClusterColor = (
 ): [number, number, number] => {
   const lCur = lumaRgb(r, g, b);
   const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  const isDarkAccent = Math.max(0, Math.min(1, (avgLuma - lCur - 0.22) / 0.26));
 
-  const lBase = Math.pow(Math.max(lCur, 1e-4), 1.18) * 0.67 + 0.042;
+  const lBase = Math.pow(Math.max(lCur, 1e-4), 1.18) * 0.68 + 0.042;
   const darkLift = 0.048 * (1 - Math.min(1, Math.max(0, (avgLuma - 0.14) / 0.22)));
-  const isDarkAccent = Math.max(0, Math.min(1, (avgLuma - lCur - 0.24) / 0.28));
-  const minL = isDarkAccent > 0.4 ? 0.032 : 0.11;
-  const lTarget = Math.min(0.64, Math.max(minL, lBase + darkLift * (1 - isDarkAccent)));
+  const lTarget =
+    isDarkAccent > 0.35
+      ? Math.max(0.015, Math.min(0.1, lCur * 0.55))
+      : Math.min(0.64, Math.max(0.11, lBase + darkLift));
 
-  const tHasHue = Math.min(1, Math.max(0, (chroma - 0.02) / 0.06));
+  const tHasHue = Math.min(1, Math.max(0, (chroma - 0.02) / 0.05));
   const tPastel =
     tHasHue *
-    (1 - Math.min(1, Math.max(0, (chroma - 0.12) / 0.36))) *
-    Math.min(1, Math.max(0, (lCur - 0.35) / 0.32));
+    (1 - Math.min(1, Math.max(0, (chroma - 0.14) / 0.38))) *
+    Math.min(1, Math.max(0, (lCur - 0.34) / 0.3));
   const tDarkWarm =
     Math.min(1, Math.max(0, (chroma - 0.22) / 0.35)) *
     (1 - Math.min(1, Math.max(0, (lCur - 0.24) / 0.28)));
-  const chromaGain = 1.38 + 1.22 * tPastel - 0.22 * tDarkWarm;
+  const chromaGain =
+    isDarkAccent > 0.35 ? 0.55 : 1.55 + 1.35 * tPastel - 0.38 * tDarkWarm;
 
-  let nr = lTarget + (r - lCur) * chromaGain;
-  let ng = lTarget + (g - lCur) * chromaGain;
-  let nb = lTarget + (b - lCur) * chromaGain;
-
-  const mx = Math.max(nr, ng, nb);
-  if (mx > 0.96) {
-    const scale = (0.96 - lTarget) / Math.max(mx - lTarget, 1e-4);
-    const clampedScale = Math.min(1, Math.max(0.82, scale));
-    nr = lTarget + (nr - lTarget) * clampedScale;
-    ng = lTarget + (ng - lTarget) * clampedScale;
-    nb = lTarget + (nb - lTarget) * clampedScale;
-  }
-
-  return [
-    Math.min(0.96, Math.max(0, nr)),
-    Math.min(0.96, Math.max(0, ng)),
-    Math.min(0.96, Math.max(0, nb)),
-  ];
+  const nr = Math.min(0.98, Math.max(0, lTarget + (r - lCur) * chromaGain));
+  const ng = Math.min(0.98, Math.max(0, lTarget + (g - lCur) * chromaGain));
+  const nb = Math.min(0.98, Math.max(0, lTarget + (b - lCur) * chromaGain));
+  return [nr, ng, nb];
 };
 
 /**
@@ -148,16 +137,21 @@ const extractAreaBlobs = (
     g: number;
     b: number;
     count: number;
+    chroma: number;
   }
   const bins: HistBin[] = [];
   for (let k = 0; k < BIN_TOTAL; k++) {
     const c = binCount[k]!;
     if (c > 0) {
+      const br = binR[k]! / c;
+      const bg = binG[k]! / c;
+      const bb = binB[k]! / c;
       bins.push({
-        r: binR[k]! / c,
-        g: binG[k]! / c,
-        b: binB[k]! / c,
+        r: br,
+        g: bg,
+        b: bb,
         count: c,
+        chroma: Math.max(br, bg, bb) - Math.min(br, bg, bb),
       });
     }
   }
@@ -165,7 +159,7 @@ const extractAreaBlobs = (
     return createDefaultModernBlobs();
   }
 
-  // 按面积降序确定主种子，再以 距离 × count^0.38 贪心选取剩余种子，确保高占比与鲜明点缀色均被独立捕获
+  // 按面积降序确定主种子，再以 距离 × count^0.36 × (1 + chroma*0.65) 贪心选取剩余种子
   bins.sort((a, b) => b.count - a.count);
   const centroids: Array<[number, number, number]> = [[bins[0]!.r, bins[0]!.g, bins[0]!.b]];
 
@@ -181,7 +175,7 @@ const extractAreaBlobs = (
         const d = colorDistSq(bin.r, bin.g, bin.b, c[0], c[1], c[2]);
         if (d < minD) minD = d;
       }
-      const score = minD * Math.pow(bin.count, 0.38);
+      const score = minD * Math.pow(bin.count, 0.36) * (1 + bin.chroma * 0.65);
       if (score > bestScore) {
         bestScore = score;
         bestBin = bin;
@@ -195,17 +189,25 @@ const extractAreaBlobs = (
     }
   }
 
-  // 10 轮加权 Lloyd K-Means 迭代收敛至精确聚类质心与真实像素面积占比
+  // 10 轮加权 Lloyd K-Means：用真实像素计数计算面积占比，同时用彩度加权质心防止粉彩封面被白色高光稀释发灰
   const sumR = new Float32Array(BLOB_COUNT);
   const sumG = new Float32Array(BLOB_COUNT);
   const sumB = new Float32Array(BLOB_COUNT);
   const sumW = new Float32Array(BLOB_COUNT);
+  const chSumR = new Float32Array(BLOB_COUNT);
+  const chSumG = new Float32Array(BLOB_COUNT);
+  const chSumB = new Float32Array(BLOB_COUNT);
+  const chSumW = new Float32Array(BLOB_COUNT);
 
   for (let iter = 0; iter < 10; iter++) {
     sumR.fill(0);
     sumG.fill(0);
     sumB.fill(0);
     sumW.fill(0);
+    chSumR.fill(0);
+    chSumG.fill(0);
+    chSumB.fill(0);
+    chSumW.fill(0);
     for (let i = 0; i < bins.length; i++) {
       const bin = bins[i]!;
       let bestK = 0;
@@ -222,6 +224,11 @@ const extractAreaBlobs = (
       sumG[bestK] = sumG[bestK]! + bin.g * bin.count;
       sumB[bestK] = sumB[bestK]! + bin.b * bin.count;
       sumW[bestK] = sumW[bestK]! + bin.count;
+      const cw = bin.count * (0.18 + bin.chroma * 3.2);
+      chSumR[bestK] = chSumR[bestK]! + bin.r * cw;
+      chSumG[bestK] = chSumG[bestK]! + bin.g * cw;
+      chSumB[bestK] = chSumB[bestK]! + bin.b * cw;
+      chSumW[bestK] = chSumW[bestK]! + cw;
     }
     for (let k = 0; k < BLOB_COUNT; k++) {
       const w = sumW[k]!;
@@ -236,8 +243,12 @@ const extractAreaBlobs = (
     const w = sumW[k]! / totalPx;
     if (w > 0.001) {
       const c = centroids[k]!;
+      const cw = chSumW[k]!;
+      const cr = cw > 0 ? 0.75 * (chSumR[k]! / cw) + 0.25 * c[0] : c[0];
+      const cg = cw > 0 ? 0.75 * (chSumG[k]! / cw) + 0.25 * c[1] : c[1];
+      const cb = cw > 0 ? 0.75 * (chSumB[k]! / cw) + 0.25 * c[2] : c[2];
       clusters.push({
-        rgb: calibrateClusterColor(c[0], c[1], c[2], avgLuma),
+        rgb: calibrateClusterColor(cr, cg, cb, avgLuma),
         weight: w,
       });
     }
