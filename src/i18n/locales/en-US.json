@@ -1806,6 +1806,7 @@
       "animation": "Fluid",
       "appleMusic": "Apple Music(Leaving soon)",
       "appleMusicClassic": "Apple Music Classic",
+      "appleMusicModern": "Apple Music (Device-like)",
       "appleMusicReverse": "Apple Music (Reverse)",
       "appleMusicWeb": "Apple Music Web"
     },

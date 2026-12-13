@@ -573,7 +573,7 @@ export class AppleMusicBackground {
       if (this.disposed || token !== this.loadToken) return;
 
       const maxDim =
-        this.variant === "reverse" || this.variant === "web"
+        this.variant === "device-modern" || this.variant === "reverse" || this.variant === "web"
           ? MAX_REVERSE_COVER_SIZE
           : MAX_COVER_SIZE;
       const natW = Math.max(1, image.naturalWidth || maxDim);
@@ -719,7 +719,8 @@ export class AppleMusicBackground {
     this.transitionTimeMs += deltaMs;
 
     const isClassic = this.variant === "classic";
-    const isOptimized = this.variant === "reverse" || this.variant === "web";
+    const isShaderSpeedVariant = this.variant === "reverse" || this.variant === "web";
+    const isOptimized = this.variant === "device-modern" || isShaderSpeedVariant;
     const rawBass =
       this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
     const smoothRate = isClassic
@@ -744,7 +745,7 @@ export class AppleMusicBackground {
     const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
 
     if (this.state.playing) {
-      if (isOptimized) {
+      if (isShaderSpeedVariant) {
         // 逆向版与网页版由着色器 u_rotationScale 控制旋转速度，确保逆向版 5s 网格周期独立
         this.animationTimeMs += deltaMs;
       } else {

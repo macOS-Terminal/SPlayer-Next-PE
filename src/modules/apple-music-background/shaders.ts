@@ -761,3 +761,28 @@ void main() {
   vec3 finalCol = saturated + dither * (u_ditherStrength / 255.0);
   fragColor = vec4(clamp(finalCol, vec3(0.0), vec3(1.0)), 1.0);
 }`;
+
+/** Apple Music(真机向) 预计算双线性高斯模糊片元着色器（零片元 exp，适配 RGBA16F 与核显高性能运行） */
+export const deviceModernBlurFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform vec2 u_dir;
+uniform float u_centerWeight;
+uniform int u_tapCount;
+uniform float u_offsets[48];
+uniform float u_weights[48];
+
+void main() {
+  vec4 sum = texture(u_src, v_uv) * u_centerWeight;
+  for (int i = 0; i < 48; i++) {
+    if (i >= u_tapCount) break;
+    vec2 delta = u_dir * u_texel * u_offsets[i];
+    sum += (texture(u_src, v_uv + delta) + texture(u_src, v_uv - delta)) * u_weights[i];
+  }
+  fragColor = sum;
+}`;

@@ -16,6 +16,7 @@ export type PlayerBgType =
   | "animation"
   | "apple-music"
   | "apple-music-classic"
+  | "apple-music-modern"
   | "apple-music-reverse"
   | "apple-music-web";
 /** 界面材质风格 */

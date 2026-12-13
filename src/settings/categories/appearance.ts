@@ -404,6 +404,7 @@ const appearanceCategory: SettingCategory = {
             { value: "animation", labelKey: "settings.playerBgType.animation" },
             { value: "apple-music", labelKey: "settings.playerBgType.appleMusic" },
             { value: "apple-music-classic", labelKey: "settings.playerBgType.appleMusicClassic" },
+            { value: "apple-music-modern", labelKey: "settings.playerBgType.appleMusicModern" },
             { value: "apple-music-reverse", labelKey: "settings.playerBgType.appleMusicReverse" },
             { value: "apple-music-web", labelKey: "settings.playerBgType.appleMusicWeb" },
           ],
@@ -413,6 +414,7 @@ const appearanceCategory: SettingCategory = {
               next === "animation" ||
               next === "apple-music" ||
               next === "apple-music-classic" ||
+              next === "apple-music-modern" ||
               next === "apple-music-reverse" ||
               next === "apple-music-web",
             titleKey: "settings.confirm.highResourceTitle",
@@ -424,6 +426,7 @@ const appearanceCategory: SettingCategory = {
               "animation",
               "apple-music",
               "apple-music-classic",
+              "apple-music-modern",
               "apple-music-reverse",
               "apple-music-web",
             ].includes(useSettingsStore().player.playerBgType),
@@ -487,6 +490,7 @@ const appearanceCategory: SettingCategory = {
                 return (
                   p.playerBgType === "apple-music" ||
                   p.playerBgType === "apple-music-classic" ||
+                  p.playerBgType === "apple-music-modern" ||
                   p.playerBgType === "apple-music-reverse" ||
                   p.playerBgType === "apple-music-web" ||
                   (p.playerBgType === "animation" && p.playerBgRenderer === "mesh")
