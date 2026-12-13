@@ -13,7 +13,8 @@ import { createAutoMixProfile } from "./features";
 const MODEL_FRAMES = 1488;
 const MEL_BINS = 128;
 
-/** 只复用最近八个紧凑档案，不保留频谱、PCM 或模型张量 */
+/** 复用最近二十四个紧凑档案（LRU），不保留频谱、PCM 或模型张量 */
+const MAX_PROFILE_CACHE = 24;
 const cache = new Map<string, AutoMixProfile>();
 
 export interface AnalysisTrack {
@@ -50,7 +51,16 @@ export const analyzeAutoMixTracks = (
       }),
     );
     signal.throwIfAborted();
-    const profiles = keys.map((key) => cache.get(key) ?? null);
+    const profiles = keys.map((key) => {
+      const hit = cache.get(key);
+      if (hit) {
+        // 命中后刷新为最新，形成真 LRU 淘汰
+        cache.delete(key);
+        cache.set(key, hit);
+        return hit;
+      }
+      return null;
+    });
     const pending = profiles.flatMap((profile, index) => (profile ? [] : [index]));
     if (!pending.length) return profiles as AutoMixProfile[];
     await mkdir(automixCacheDir, { recursive: true });
@@ -93,7 +103,7 @@ export const analyzeAutoMixTracks = (
         cache.set(keys[index], profile);
         profiles[index] = profile;
       }
-      while (cache.size > 8) cache.delete(cache.keys().next().value!);
+      while (cache.size > MAX_PROFILE_CACHE) cache.delete(cache.keys().next().value!);
       return profiles as AutoMixProfile[];
     } finally {
       await rm(directory, { recursive: true, force: true });

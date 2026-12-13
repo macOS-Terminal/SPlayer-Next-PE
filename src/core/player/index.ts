@@ -1212,19 +1212,21 @@ export const trySmartTransition = async (
   if (!candidate) return;
   const slot = peekPreparedTrack(candidate.track);
   const autoMix = settings.player.transitionMode === "automix" && slot?.autoMixStartMs != null;
+  const effectiveGapless = gapless || slot?.resolvedMode === "gapless";
   const transitionModeArg: PlaybackTransitionMode | undefined = autoMix
     ? "automix"
-    : gapless
+    : effectiveGapless
       ? "gapless"
       : undefined;
-  // 不适合 AutoMix 的曲目对按设置改用交叉过渡，关闭时交给曲尾正常切歌
+  // 同专辑连播走原味 gapless；其余不适合 AutoMix 的曲目对按设置改用交叉过渡或曲尾正常切歌
   if (
     (!autoMix &&
+      !effectiveGapless &&
       settings.player.transitionMode === "automix" &&
       !settings.player.automixCrossfadeFallback) ||
     (autoMix && (Math.abs(status.speed - 1) >= 0.0001 || status.pitch !== 0)) ||
     (!autoMix &&
-      !gapless &&
+      !effectiveGapless &&
       remainingWallMs > TRANSITION_LOOKAHEAD_MS[settings.player.transitionPreference])
   )
     return;

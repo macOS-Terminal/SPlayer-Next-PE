@@ -50,11 +50,12 @@ fn separated_voice_stays_aligned_through_eq_automix_and_flush() {
             .zip(&processed.player_samples)
             .all(|(stem, full)| (stem - full).abs() < 1e-5));
     }
-    let mut tail = Vec::new();
-    tempo.lock().flush_automix(&mut tail);
-    let stems = state.stems.as_mut().unwrap().flush();
-    assert_eq!(tail.len(), stems[2].len());
-    assert!(tail
+    let stems_state = state.stems.as_mut().unwrap();
+    let (stems, consumed) = stems_state.flush();
+    assert!(consumed > 0);
+    assert_eq!(stems_state.mix.len(), stems[2].len());
+    assert!(stems_state
+        .mix
         .iter()
         .zip(&stems[2])
         .all(|(full, stem)| (full - stem).abs() < 1e-5));

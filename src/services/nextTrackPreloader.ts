@@ -24,6 +24,8 @@ export interface NextTrackPreloadResult {
   preparedId?: string;
   /** 仅在 AutoMix 就绪时存在，使用当前曲的展示时间轴 */
   autoMixStartMs?: number;
+  /** 高克制策略判定的实际过渡模式（例如同专辑连播强制 gapless） */
+  resolvedMode?: "automix" | "crossfade" | "gapless";
   source: ResolvedTrackSource | null;
   contextKey: string;
 }
@@ -39,7 +41,10 @@ let stopContextWatch: (() => void) | null = null;
 let stopAutoMixComponents: (() => void) | null = null;
 
 const UNSUITED_AUTOMIX_GENRE_RE =
-  /\b(rock|metal|punk|grunge|jazz|bebop|swing|classical|symphony|concerto|sonata|opera|chamber|orchestra|live|acoustic|unplugged)\b|摇滚|重金属|朋克|爵士|古典|交响|协奏|奏鸣|室内乐|现场|不插电|纯音乐/i;
+  /\b(rock|metal|punk|grunge|jazz|bebop|swing|classical|symphony|concerto|sonata|opera|chamber|orchestra|acoustic|unplugged)\b|摇滚|重金属|朋克|爵士|古典|交响|协奏|奏鸣|室内乐|不插电|纯音乐/i;
+/** 歌名与专辑名只识别明确的现场/不插电标注，避免误杀含 rock/live/swing 等常见词的流行或电子曲目 */
+const EXPLICIT_LIVE_TITLE_RE =
+  /[(\[（【][^)\]）】]*\b(live|unplugged|acoustic|orchestra|symphony)\b[^)\]）】]*[)\]）】]|\b(live\s+at|live\s+in|live\s+version|unplugged)\b|现场版|演唱会|不插电|交响乐团|纯音乐/i;
 
 /**
  * 评估 AutoMix 场景是否应高克制回退：整张专辑顺序连播保原味无缝，或摇滚/爵士/古典等曲风改用短平滑淡化
@@ -71,9 +76,8 @@ const resolveRestrainedTransition = (
       return { mode: "gapless" };
     }
   }
-  const probeText = [
-    currentTrack?.genre,
-    nextTrack.genre,
+  const genreText = [currentTrack?.genre, nextTrack.genre].filter(Boolean).join(" ");
+  const titleText = [
     currentTrack?.title,
     nextTrack.title,
     currentTrack?.album?.name,
@@ -81,7 +85,7 @@ const resolveRestrainedTransition = (
   ]
     .filter(Boolean)
     .join(" ");
-  if (UNSUITED_AUTOMIX_GENRE_RE.test(probeText)) {
+  if (UNSUITED_AUTOMIX_GENRE_RE.test(genreText) || EXPLICIT_LIVE_TITLE_RE.test(titleText)) {
     return { mode: "crossfade", preference: "conservative" };
   }
   return { mode: "automix" };
@@ -347,11 +351,13 @@ export const scheduleNextTrackPreload = (): void => {
       }
       let preparedId: string | undefined;
       let autoMixStartMs: number | undefined;
+      let resolvedMode: "automix" | "crossfade" | "gapless" | undefined;
       if (source.provider === "local" || source.provider === "download" || source.fromCache) {
         const effectiveAutoMix =
           settings.player.transitionMode === "automix"
             ? resolveRestrainedTransition(status.currentTrack, candidateTrack)
             : null;
+        resolvedMode = effectiveAutoMix?.mode;
         const effectivePreference =
           effectiveAutoMix?.preference ??
           (settings.player.transitionMode !== "none"
@@ -389,6 +395,7 @@ export const scheduleNextTrackPreload = (): void => {
         contextKey,
         preparedId,
         autoMixStartMs,
+        resolvedMode,
       };
     } catch (err) {
       if (token !== currentToken) return;

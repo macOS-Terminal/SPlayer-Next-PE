@@ -233,7 +233,14 @@ impl InnerPlayer {
                 return Err(error);
             }
         };
-        self.tempo.lock().set_automix_rate(auto_rate);
+        if let Some(plan) = &automix {
+            let lead_secs = (plan.out_start - self.position() - 0.25).clamp(0.35, 1.5) as f32;
+            self.tempo
+                .lock()
+                .set_automix_ramp(1.0, auto_rate, lead_secs, false);
+        } else {
+            self.tempo.lock().set_automix_rate(auto_rate);
+        }
         self.transition_dsp = Some(TransitionDsp {
             id: id.to_owned(),
             initial_speed: ready.config.speed,

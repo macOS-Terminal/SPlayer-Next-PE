@@ -64,6 +64,7 @@ struct TransitionCommand {
     crossover_a: BandCrossover,
     crossover_b: BandCrossover,
     tail_fx: TransitionTailFx,
+    gain_smooth_alpha: f32,
     real_audio: bool,
     gapless: bool,
 }
@@ -181,6 +182,11 @@ impl TransitionControl {
             crossover_a: BandCrossover::new(sample_rate, ch),
             crossover_b: BandCrossover::new(sample_rate, ch),
             tail_fx: TransitionTailFx::new(sample_rate, ch),
+            gain_smooth_alpha: if sample_rate >= 8_000 {
+                1.0 - (-1.0 / (sample_rate as f32 * 0.004)).exp()
+            } else {
+                1.0
+            },
             real_audio: sample_rate >= 8_000,
             next: Box::new(DecoderSampleReader::new(shared)),
             earliest_sample: plan.earliest_sample,
@@ -533,14 +539,19 @@ impl TransitionSource {
                     transition.gains = stem_gains(&spans, progress_now);
                 }
                 if transition.command.real_audio {
-                    // 帧级增益平滑限摆，阻止短桥接包络造成的听感突变并防止非有限值污染状态
+                    // 采样率无关的 4ms 一阶增益平滑，近零误差直接吸附目标值，防止切换尾端残留微弱爆音
+                    let alpha = transition.command.gain_smooth_alpha;
                     for side in 0..2 {
                         for idx in 0..5 {
                             let target = transition.gains[side][idx];
                             if target.is_finite() {
                                 let prev = transition.smoothed_gains[side][idx];
-                                transition.smoothed_gains[side][idx] =
-                                    prev + (target - prev) * 0.008;
+                                let diff = target - prev;
+                                transition.smoothed_gains[side][idx] = if diff.abs() < 1e-5 {
+                                    target
+                                } else {
+                                    prev + diff * alpha
+                                };
                             }
                         }
                     }
@@ -579,10 +590,16 @@ impl TransitionSource {
                 * transition.levels[1];
         }
         if transition.command.real_audio && !gapless && !cancel_requested {
-            // 为旧曲尾部注入适量柔和扩散尾音（随淡出渐起再自然归零），让短尾奏也具备立体余韵
-            let send_gain = ((progress_now - 0.25) / 0.45).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.4);
-            let wet_gain = (1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0)) * 0.28;
-            let dry_for_fx = raw_sample * g[0][3] * send_gain;
+            // 分轨模式下仅把旧曲旋律伴奏层送入扩散尾音，避免底鼓/人声浑浊；普通交叉淡化采用克制湿声
+            let send_gain = ((progress_now - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
+            let wet_scale = if transition.command.envelopes.is_some() { 0.12 } else { 0.18 };
+            let wet_gain = (1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0)) * wet_scale;
+            let fx_source = if transition.command.envelopes.is_some() {
+                raw_sample - stems_a[0] - stems_a[1] - stems_a[2]
+            } else {
+                raw_sample
+            };
+            let dry_for_fx = fx_source * g[0][3] * transition.levels[0] * send_gain;
             mixed += transition.command.tail_fx.process(dry_for_fx, channel_idx, wet_gain);
         }
         if cancel_requested {

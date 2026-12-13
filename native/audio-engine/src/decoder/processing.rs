@@ -82,7 +82,9 @@ fn process_audio_chunk(
             std::mem::swap(&mut chunk.player_samples, &mut state.scratch);
         }
         if let Some(stems) = &mut state.stems {
-            std::mem::swap(&mut chunk.player_samples, &mut stems.mix);
+            if !stems.mix.is_empty() {
+                std::mem::swap(&mut chunk.player_samples, &mut stems.mix);
+            }
         }
     }
     // 无均衡、变速或响度处理时保留满幅母带，声部重组不额外启用限幅

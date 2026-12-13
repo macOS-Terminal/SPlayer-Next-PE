@@ -19,8 +19,9 @@ app.once("before-quit", () => shutdown.abort());
 const computeWorkerThreads = (): number => {
   const cores = os.availableParallelism?.() ?? os.cpus().length;
   if (cores <= 4) return 1;
-  if (cores <= 8) return 2;
-  return Math.min(3, Math.floor(cores / 3));
+  if (cores <= 6) return 2;
+  // worker 已降为低优先级且关闭自旋等待，适度提高并行度可明显缩短 Demucs 预热延迟
+  return Math.min(4, Math.max(2, Math.floor(cores / 2)));
 };
 
 /**

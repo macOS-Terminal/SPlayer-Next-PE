@@ -87,7 +87,6 @@ impl StemProcessors {
         self.rate = rate;
         if all_bypass {
             self.mix.clear();
-            self.mix.extend_from_slice(original);
             return None;
         }
         self.mix.clear();

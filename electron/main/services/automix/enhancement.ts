@@ -144,17 +144,15 @@ export const enhanceAutoMixPlan = (
       plan.outStartMs + span * plan.outgoingRate,
     ).level;
     const incoming = measureMixWindow(profiles[1], plan.inStartMs, plan.inStartMs + span).level;
-    // 参考 -16 LUFS（约 0.1585 线性 RMS）对齐感知响度，防止切歌瞬间音量突跳
-    const TARGET_LUFS_LINEAR = 0.1585;
+    // 在对数域融合交接窗口电平比（70%）与歌曲主体电平比（30%），保证同响度曲目严格为 1.0，避免尾奏偏弱导致响度跳变
     const outBody = measureMixWindow(profiles[0], profiles[0].startMs, profiles[0].bodyEndMs).level;
     const inBody = measureMixWindow(profiles[1], profiles[1].firstAudibleMs, profiles[1].endMs).level;
-    const bodyRatio = inBody / Math.max(0.01, outBody);
-    const lufsDampedRatio =
-      (incoming / Math.max(0.01, outgoing)) * 0.65 +
-      bodyRatio * (TARGET_LUFS_LINEAR / Math.max(0.05, Math.min(0.45, inBody))) * 0.35;
+    const windowRatio = Math.max(0.25, Math.min(4, incoming / Math.max(0.005, outgoing)));
+    const bodyRatio = Math.max(0.25, Math.min(4, inBody / Math.max(0.005, outBody)));
+    const matchedRatio = Math.pow(windowRatio, 0.7) * Math.pow(bodyRatio, 0.3);
     const result: AutoMixPlan = {
       ...plan,
-      levelRatio: Math.max(0.5, Math.min(2, lufsDampedRatio)),
+      levelRatio: Math.max(0.5, Math.min(2, matchedRatio)),
       stems: { outgoing: stem(0), incoming: stem(1) },
     };
     await Promise.all(windows.map((window) => rm(window.input, { force: true })));

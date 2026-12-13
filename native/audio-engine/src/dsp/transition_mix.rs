@@ -81,17 +81,20 @@ impl BandCrossover {
     }
 }
 
-/// 预分配立体声混响与律动延迟尾音效果器，让短尾奏或节奏差异曲目自然消散而不戛然而止
+/// 预分配高通立体声扩散尾音效果器，滤除低频后提供干净空间余韵，避免底鼓进入混响导致浑浊
 pub(crate) struct TransitionTailFx {
     delays: Vec<Vec<f32>>,
     indices: Vec<usize>,
     lp_state: Vec<f32>,
+    hp_in: Vec<f32>,
+    hp_out: Vec<f32>,
+    hp_coeff: f32,
     channels: usize,
     active: bool,
 }
 
 impl TransitionTailFx {
-    /// 在控制线程按采样率预分配多组互质延迟线，音频回调内零分配
+    /// 在控制线程按采样率预分配多组互质延迟线与 280Hz 高通状态，音频回调内零分配
     /// @param sample_rate - 输出采样率
     /// @param channels - 输出声道数
     pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
@@ -101,31 +104,39 @@ impl TransitionTailFx {
                 delays: Vec::new(),
                 indices: Vec::new(),
                 lp_state: Vec::new(),
+                hp_in: Vec::new(),
+                hp_out: Vec::new(),
+                hp_coeff: 0.0,
                 channels: ch,
                 active: false,
             };
         }
-        // 互质毫秒延迟线模拟柔和空间扩散，兼顾短尾音拖长与零金属振铃
+        // 互质毫秒延迟线配合交替极性模拟柔和立体声扩散，消除金属梳状共振
         let tap_ms = [37.0_f32, 59.0, 97.0, 149.0];
         let mut delays = Vec::with_capacity(tap_ms.len() * ch);
         for &ms in &tap_ms {
             let len = ((sample_rate as f32 * ms / 1000.0).round() as usize).max(16);
             for c in 0..ch {
-                delays.push(vec![0.0_f32; len + c * 7]);
+                delays.push(vec![0.0_f32; len + c * 11]);
             }
         }
         let count = delays.len();
+        let sr = sample_rate as f32;
+        let hp_coeff = (-TAU * 280.0 / sr).exp();
         Self {
             delays,
             indices: vec![0; count],
             lp_state: vec![0.0; count],
+            hp_in: vec![0.0; ch],
+            hp_out: vec![0.0; ch],
+            hp_coeff,
             channels: ch,
             active: true,
         }
     }
 
-    /// 吸收淡出曲目能量并输出柔和湿声尾音；即使原曲提前结束仍持续衰减消散
-    /// @param dry_send - 当前送入效果器的原曲样本（已静音或停止输入时传 0）
+    /// 吸收淡出曲目中高频能量并输出柔和立体声尾音；即使原曲提前结束仍持续衰减消散
+    /// @param dry_send - 当前送入效果器的中高频/旋律样本（已静音或停止输入时传 0）
     /// @param channel - 当前输出声道
     /// @param wet_gain - 湿声混合权重
     /// @returns 应叠加到混音输出的柔和尾音样本
@@ -135,6 +146,11 @@ impl TransitionTailFx {
             return 0.0;
         }
         let ch = channel % self.channels;
+        // 一阶 280Hz 高通隔离低频，防止底鼓与贝斯进入延迟线引起浑浊轰鸣
+        let filtered = self.hp_coeff * (self.hp_out[ch] + dry_send - self.hp_in[ch]);
+        self.hp_in[ch] = dry_send;
+        self.hp_out[ch] = filtered;
+
         let mut sum = 0.0_f32;
         for tap in 0..4 {
             let idx = tap * self.channels + ch;
@@ -142,11 +158,12 @@ impl TransitionTailFx {
             let pos = self.indices[idx];
             let delayed = buf[pos];
             // 温暖低通阻尼反射，高音自然衰减，避免刺耳亮尾音
-            let lp = self.lp_state[idx] * 0.45 + delayed * 0.55;
+            let lp = self.lp_state[idx] * 0.48 + delayed * 0.52;
             self.lp_state[idx] = lp;
-            buf[pos] = dry_send * 0.35 + lp * 0.62;
+            let sign = if (tap & 1) == 0 { 1.0_f32 } else { -1.0_f32 };
+            buf[pos] = filtered * 0.30 + lp * 0.56;
             self.indices[idx] = if pos + 1 >= buf.len() { 0 } else { pos + 1 };
-            sum += lp;
+            sum += lp * sign;
         }
         (sum * 0.25) * wet_gain
     }
