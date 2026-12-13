@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 纯色背景 -->
-  <div class="absolute inset-0 overflow-hidden -z-1 bg-solid-wrap">
+  <div v-if="!isAppleBg" class="absolute inset-0 overflow-hidden -z-1 bg-solid-wrap">
     <div class="color bg-cover-base" />
   </div>
   <!-- 模糊模式或流体渲染就绪前用缩略图铺底（Apple Music 模式直出 Canvas，不用模糊遮挡） -->

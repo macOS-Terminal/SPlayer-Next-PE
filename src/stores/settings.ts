@@ -153,11 +153,11 @@ export const useSettingsStore = defineStore(
     const player = reactive<PlayerSettings>({
       playerBgType: "blur",
       playerBgRenderer: "mesh",
-      playerBgFps: 30,
+      playerBgFps: 60,
       playerBgFlowSpeed: 4,
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: false,
-      playerBgBeat: false,
+      playerBgBeat: true,
       layout: "classic",
       portraitImmersiveCover: "always",
       landscapeImmersiveCover: "dynamic",

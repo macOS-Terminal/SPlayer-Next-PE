@@ -47,6 +47,10 @@ import { completePendingDataReset } from "@main/services/dataReset";
 const configureMemoryOptimizations = (): void => {
   // 禁止预热备用渲染进程
   app.commandLine.appendSwitch("disable-features", "SpareRendererForSitePerProcess");
+  // 开启 GPU 光栅化与零拷贝合成，确保全屏背景与毛玻璃 60 FPS 稳定渲染
+  app.commandLine.appendSwitch("enable-gpu-rasterization");
+  app.commandLine.appendSwitch("enable-zero-copy");
+  app.commandLine.appendSwitch("ignore-gpu-blocklist");
 };
 
 /** 内存指标采样间隔 */

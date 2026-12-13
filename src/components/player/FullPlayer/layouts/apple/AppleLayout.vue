@@ -578,6 +578,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 .landscape-cover-mask {
   --immersive-feather: 0;
+  isolation: isolate;
+  transform: translateZ(0);
+  will-change: transform;
   transition: --immersive-feather 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -613,7 +616,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   top: calc(var(--apple-stack-top) + var(--apple-col-w) + 3.2vh);
   left: var(--apple-left-inset);
   width: var(--apple-col-w);
-  transform: translateX(0);
+  isolation: isolate;
+  transform: translateX(0) translateZ(0);
+  will-change: transform;
   z-index: 10;
   transition:
     top 620ms cubic-bezier(0.22, 1, 0.36, 1),
