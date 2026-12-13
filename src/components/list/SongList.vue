@@ -291,13 +291,13 @@ const playingIndex = computed(() => {
 /** 虚拟列表引用 */
 const virtualListRef = shallowRef<SVirtualListExposed | null>(null);
 
-/** 当前处于默认顺序、未搜索、未多选且非分碟布局时允许长按拖拽重排 */
+/** 仅在批量管理模式、默认顺序、未搜索且非分碟布局时允许长按拖拽调整播放顺序 */
 const canReorder = computed(
   () =>
     Boolean(props.reorderable) &&
+    batch.active.value &&
     !props.searchQuery.trim() &&
     sortField.value === "none" &&
-    !batch.active.value &&
     !discLayout.value,
 );
 
@@ -341,7 +341,6 @@ const batch = useMultiSelect(sortedItems, {
   playbackContext: computed(() => props.playbackContext),
   onChanged: (removedIds) => emit("change", removedIds),
 });
-const { deleteConfirmOpen, deleteDialogTitle, deleteDialogContent } = batch;
 
 /** 是否使用紧凑列表样式 */
 const isCompactList = computed(() => settings.appearance.songListStyle === "compact");
@@ -437,6 +436,121 @@ const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(co
   onDownload: (track, quality) => void enqueueDownload(track, { quality }),
 });
 
+/** 正常模式下长按歌曲行弹出右键菜单（触屏与鼠标统一支持，移动超阈值自动取消避免干扰滚动） */
+const LONG_PRESS_MENU_MS = 460;
+const LONG_PRESS_MOVE_PX = 8;
+let longPressMenuTimer: ReturnType<typeof setTimeout> | null = null;
+let longPressCleanup: (() => void) | null = null;
+let suppressClickAfterLongPress = false;
+let suppressClickTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSyntheticContextTime = 0;
+
+/** 清理待触发的长按右键计时器与临时指针监听 */
+const cancelLongPressMenu = (): void => {
+  if (longPressMenuTimer) {
+    clearTimeout(longPressMenuTimer);
+    longPressMenuTimer = null;
+  }
+  longPressCleanup?.();
+  longPressCleanup = null;
+};
+
+/**
+ * 统一处理歌曲行按下事件：批量模式下在可排序列表触发长按拖拽，正常模式下长按弹出右键菜单
+ * @param event - 鼠标或触控按下事件
+ * @param index - 当前歌曲索引
+ * @param item - 当前歌曲数据
+ */
+const onRowPointerDown = (event: MouseEvent | TouchEvent, index: number, item: Track): void => {
+  if ("button" in event && event.button !== 0) return;
+  const rawTarget = event.target as HTMLElement | null;
+  if (rawTarget?.closest("button, a, input, [role='checkbox']")) return;
+
+  if (batch.active.value) {
+    if (canReorder.value) {
+      handlePointerDown(event, index, item.title);
+    }
+    return;
+  }
+
+  cancelLongPressMenu();
+  const rowEl = event.currentTarget as HTMLElement | null;
+  if (!rowEl) return;
+  const isTouch = "touches" in event;
+  const startX = isTouch ? (event.touches[0]?.clientX ?? 0) : event.clientX;
+  const startY = isTouch ? (event.touches[0]?.clientY ?? 0) : event.clientY;
+
+  const onMove = (moveEvent: MouseEvent | TouchEvent): void => {
+    const mx = "touches" in moveEvent ? (moveEvent.touches[0]?.clientX ?? startX) : moveEvent.clientX;
+    const my = "touches" in moveEvent ? (moveEvent.touches[0]?.clientY ?? startY) : moveEvent.clientY;
+    if (Math.hypot(mx - startX, my - startY) > LONG_PRESS_MOVE_PX) {
+      cancelLongPressMenu();
+    }
+  };
+  const onEnd = (): void => cancelLongPressMenu();
+
+  if (isTouch) {
+    window.addEventListener("touchmove", onMove, { passive: true });
+    window.addEventListener("touchend", onEnd, { passive: true });
+    window.addEventListener("touchcancel", onEnd, { passive: true });
+    longPressCleanup = () => {
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onEnd);
+      window.removeEventListener("touchcancel", onEnd);
+    };
+  } else {
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onEnd);
+    longPressCleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onEnd);
+    };
+  }
+
+  longPressMenuTimer = setTimeout(() => {
+    cancelLongPressMenu();
+    contextTrack.value = item;
+    suppressClickAfterLongPress = true;
+    if (suppressClickTimer) clearTimeout(suppressClickTimer);
+    suppressClickTimer = setTimeout(() => {
+      suppressClickAfterLongPress = false;
+      suppressClickTimer = null;
+    }, 420);
+    lastSyntheticContextTime = performance.now();
+    rowEl.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: startX,
+        clientY: startY,
+        button: 2,
+      }),
+    );
+  }, LONG_PRESS_MENU_MS);
+};
+
+/**
+ * 响应歌曲行右键事件，并屏蔽触屏系统原生二次弹出冲突
+ * @param event - 右键上下文菜单事件
+ * @param item - 歌曲数据
+ */
+const onRowContextMenu = (event: MouseEvent, item: Track): void => {
+  if (isDragging.value || justDragged.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (event.isTrusted) {
+    cancelLongPressMenu();
+    if (performance.now() - lastSyntheticContextTime < 450) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  }
+  contextTrack.value = item;
+};
+
 /** 仅当右键命中歌曲行时放行上下文菜单 */
 const onListContextMenu = (event: MouseEvent): void => {
   const target = event.target as HTMLElement | null;
@@ -452,7 +566,7 @@ const onListContextMenu = (event: MouseEvent): void => {
  * @param index - 列表索引
  */
 const onTrackDblClick = (item: Track, index: number): void => {
-  if (justDragged.value || batch.active.value) return;
+  if (justDragged.value || suppressClickAfterLongPress || batch.active.value) return;
   if (route.name === "search" && settings.player.searchPlayBehavior !== "all") {
     void player.playNow(item, props.playbackContext);
     return;
@@ -466,7 +580,7 @@ const onTrackDblClick = (item: Track, index: number): void => {
  * @param index - 列表索引
  */
 const onPlayClick = (item: Track, index: number): void => {
-  if (justDragged.value) return;
+  if (justDragged.value || suppressClickAfterLongPress) return;
   if (batch.active.value) {
     batch.toggle(item.id);
     return;
@@ -481,6 +595,11 @@ const onPlayClick = (item: Track, index: number): void => {
   }
   void player.playNow(item, props.playbackContext);
 };
+
+onBeforeUnmount(() => {
+  cancelLongPressMenu();
+  if (suppressClickTimer) clearTimeout(suppressClickTimer);
+});
 
 const emit = defineEmits<{
   scroll: [event: Event];
@@ -780,11 +899,15 @@ defineExpose({
                 trackRowClass(item),
                 isDragging && draggedIndex === index ? 'opacity-30' : 'opacity-100',
               ]"
-              @click="!justDragged && batch.active.value ? batch.toggle(item.id) : undefined"
+              @click="
+                !justDragged && !suppressClickAfterLongPress && batch.active.value
+                  ? batch.toggle(item.id)
+                  : undefined
+              "
               @dblclick="onTrackDblClick(item, index)"
-              @mousedown="canReorder && handlePointerDown($event, index, item.title)"
-              @touchstart.passive="canReorder && handlePointerDown($event, index, item.title)"
-              @contextmenu="contextTrack = item"
+              @mousedown="onRowPointerDown($event, index, item)"
+              @touchstart.passive="onRowPointerDown($event, index, item)"
+              @contextmenu="onRowContextMenu($event, item)"
             >
               <!-- 序号 / 多选 -->
               <div
@@ -998,6 +1121,14 @@ defineExpose({
                   </template>
                 </SButton>
               </div>
+              <div
+                v-else-if="canReorder"
+                class="shrink-0 flex items-center justify-center text-on-surface-variant/50 cursor-grab active:cursor-grabbing"
+                :class="isPortrait ? 'w-9' : 'w-12'"
+                aria-hidden="true"
+              >
+                <IconLucideGripVertical class="size-4" />
+              </div>
               <div v-else class="shrink-0" :class="isPortrait ? 'w-9' : 'w-12'" />
               <!-- 时长 -->
               <div
@@ -1075,14 +1206,6 @@ defineExpose({
         </div>
       </Transition>
     </div>
-    <!-- 删除确认弹窗 -->
-    <SDialog v-model:open="deleteConfirmOpen" :title="deleteDialogTitle">
-      <p class="text-sm text-on-surface-variant">{{ deleteDialogContent }}</p>
-      <template #footer>
-        <SButton variant="secondary" @click="batch.cancelDelete">{{ t("common.cancel") }}</SButton>
-        <SButton type="error" @click="batch.confirmDelete">{{ t("common.confirm") }}</SButton>
-      </template>
-    </SDialog>
     <!-- 添加到歌单 -->
     <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
     <!-- 编辑元数据 -->

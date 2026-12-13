@@ -5,6 +5,7 @@ import { usePlaylistStore } from "@/stores/playlist";
 import { useLibraryStore } from "@/stores/library";
 import { useUserStore } from "@/stores/user";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import { useDownload } from "@/composables/useDownload";
 import * as player from "@/core/player";
 
@@ -107,11 +108,18 @@ export const useMultiSelect = (items: Ref<Track[]>, options: MultiSelectOptions)
   const pendingDeleteTracks = shallowRef<Track[]>([]);
   const pendingDeleteAction = ref<DeleteAction>("remove");
 
-  const requestDelete = (tracks: Track[], action: DeleteAction): void => {
+  const requestDelete = async (tracks: Track[], action: DeleteAction): Promise<void> => {
     if (tracks.length === 0) return;
     pendingDeleteTracks.value = tracks;
     pendingDeleteAction.value = action;
-    deleteConfirmOpen.value = true;
+    const confirmed = await dialog.confirm({
+      title: deleteDialogTitle.value,
+      content: deleteDialogContent.value,
+      type: "error",
+    });
+    if (confirmed) {
+      await confirmDelete();
+    }
   };
 
   const confirmDelete = async (): Promise<void> => {

@@ -7,6 +7,7 @@ import { useHeartMode } from "@/composables/useHeartMode";
 import { useSettingsStore } from "@/stores/settings";
 import { usePlaylistStore } from "@/stores/playlist";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import * as player from "@/core/player";
 import ExplicitTag from "@/components/list/ExplicitTag.vue";
 
@@ -68,6 +69,16 @@ const {
 });
 
 const { shuffleMode, repeatMode, heartMode, playIndex } = storeToRefs(statusStore);
+
+/** 确认清空全屏待播列表（液态玻璃模式下呈现原生 GlassAlert） */
+const openClearConfirm = async (): Promise<void> => {
+  const confirmed = await dialog.confirm({
+    title: t("playlist.clearConfirmTitle"),
+    content: t("playlist.clearConfirmContent"),
+    type: "error",
+  });
+  if (confirmed) clearAll();
+};
 const { enterHeartMode } = useHeartMode();
 
 /** 切换无线电台 / 网易云心动模式 */
@@ -208,7 +219,7 @@ const repeatLabel = computed(() =>
             type="button"
             class="appearance-none border-0 bg-transparent px-2.5 py-1 rounded-full text-xs font-medium text-cover/75 hover:text-cover hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
             :disabled="queueLength === 0"
-            @click="clearConfirmOpen = true"
+            @click="openClearConfirm"
           >
             {{ t("playlist.clear") }}
           </button>
@@ -317,19 +328,6 @@ const repeatLabel = computed(() =>
         <div class="text-sm">{{ t("playlist.empty") }}</div>
       </div>
     </div>
-
-    <!-- 清空确认 -->
-    <SDialog v-model:open="clearConfirmOpen" :title="t('playlist.clearConfirmTitle')">
-      {{ t("playlist.clearConfirmContent") }}
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" variant="secondary" @click="clearAll">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
 
     <!-- 拖拽排序浮动提示标签 -->
     <Teleport to="body">

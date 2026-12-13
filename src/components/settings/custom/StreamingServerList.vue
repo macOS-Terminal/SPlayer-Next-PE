@@ -7,6 +7,7 @@ import type {
 } from "@shared/types/streaming";
 import { useStreamingStore } from "@/stores/streaming";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 
 defineOptions({ inheritAttrs: false });
 
@@ -144,9 +145,16 @@ const handleSubmit = async (inputData: StreamingServerInput): Promise<void> => {
   }
 };
 
-const openRemoveConfirm = (id: string): void => {
+const openRemoveConfirm = async (id: string): Promise<void> => {
+  const name = servers.value.find((s) => s.id === id)?.name ?? "";
+  const confirmed = await dialog.confirm({
+    title: t("streaming.server.deleteConfirmTitle"),
+    content: t("streaming.server.deleteConfirm", { name }),
+    type: "error",
+  });
+  if (!confirmed) return;
   pendingRemoveId.value = id;
-  confirmOpen.value = true;
+  handleConfirmRemove();
 };
 
 const handleConfirmRemove = (): void => {
@@ -363,23 +371,6 @@ const formatTime = (t?: number): string => (t ? new Date(t).toLocaleString() : "
           @click="handleSubmit(form)"
         >
           {{ t("common.save") }}
-        </SButton>
-      </template>
-    </SDialog>
-
-    <!-- 删除确认 -->
-    <SDialog
-      v-model:open="confirmOpen"
-      :title="t('streaming.server.deleteConfirmTitle')"
-      width="400px"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{ t("streaming.server.deleteConfirm", { name: pendingRemoveName }) }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">{{ t("common.cancel") }}</SButton>
-        <SButton variant="secondary" type="error" @click="handleConfirmRemove">
-          {{ t("common.confirm") }}
         </SButton>
       </template>
     </SDialog>

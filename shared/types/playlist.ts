@@ -81,6 +81,7 @@ export interface PlaylistApi {
     options?: PlaylistAddTracksOptions,
   ) => Promise<number>;
   removeTracks: (id: string, trackIds: string[]) => Promise<number>;
+  reorderTracks: (id: string, trackIds: string[]) => Promise<boolean>;
   setCustomCover: (id: string) => Promise<PlaylistSummary | null>;
   clearCustomCover: (id: string) => Promise<PlaylistSummary | null>;
   exportZip: (id: string, options?: PlaylistExportZipOptions) => Promise<PlaylistZipActionResult>;

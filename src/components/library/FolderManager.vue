@@ -2,6 +2,7 @@
 import { useLibraryStore } from "@/stores/library";
 import { ErrorCode } from "@shared/types/errors";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import IconLucideFolder from "~icons/lucide/folder";
 import IconLucideFolderPlus from "~icons/lucide/folder-plus";
 import IconLucideTrash2 from "~icons/lucide/trash-2";
@@ -41,9 +42,15 @@ const handleAdd = async (): Promise<void> => {
   }
 };
 
-const confirmRemove = (dir: string): void => {
+const confirmRemove = async (dir: string): Promise<void> => {
+  const confirmed = await dialog.confirm({
+    title: t("library.removeFolder"),
+    content: `${t("library.removeFolderConfirm")}\n${dir}`,
+    type: "error",
+  });
+  if (!confirmed) return;
   removingDir.value = dir;
-  removeConfirmOpen.value = true;
+  await handleRemove();
 };
 
 const handleRemove = async (): Promise<void> => {
@@ -85,20 +92,5 @@ onMounted(() => {
       <template #icon><IconLucideFolderPlus /></template>
       {{ t("library.addFolder") }}
     </SButton>
-
-    <SDialog v-model:open="removeConfirmOpen" :title="t('library.removeFolder')">
-      <template #default>
-        <p class="text-sm text-on-surface-variant">{{ t("library.removeFolderConfirm") }}</p>
-        <p class="text-xs text-on-surface-variant/60 mt-2 break-all">{{ removingDir }}</p>
-      </template>
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" @click="handleRemove">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
   </div>
 </template>

@@ -403,6 +403,8 @@ const api = {
       ipcRenderer.invoke("playlist:addTracks", id, items, options),
     removeTracks: (id: string, trackIds: string[]) =>
       ipcRenderer.invoke("playlist:removeTracks", id, trackIds),
+    reorderTracks: (id: string, trackIds: string[]) =>
+      ipcRenderer.invoke("playlist:reorderTracks", id, trackIds),
     setCustomCover: (id: string) => ipcRenderer.invoke("playlist:setCustomCover", id),
     clearCustomCover: (id: string) => ipcRenderer.invoke("playlist:clearCustomCover", id),
     exportZip: (id: string, options?: PlaylistExportZipOptions) =>

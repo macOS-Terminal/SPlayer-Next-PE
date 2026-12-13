@@ -345,6 +345,64 @@ export const removePlaylistTracks = (id: string, trackIds: string[]): number => 
 };
 
 /**
+ * 持久化本地歌单的新曲目顺序，未包含的旧曲目保留在末尾并同步首曲封面
+ * @param id - 本地歌单 ID
+ * @param trackIds - 新的有序曲目 ID 列表
+ * @returns 是否成功更新顺序
+ */
+export const reorderPlaylistTracks = (id: string, trackIds: string[]): boolean => {
+  const playlist = getPlaylists().find((item) => item.id === id);
+  if (!playlist || playlist.type !== "local" || trackIds.length === 0) return false;
+
+  const database = getDb();
+  return database.transaction(() => {
+    const rows = database
+      .prepare(
+        "SELECT track_id, track_json FROM playlist_tracks WHERE playlist_id = ? ORDER BY position",
+      )
+      .all(id) as { track_id: string; track_json: string | null }[];
+    if (rows.length <= 1) return false;
+
+    // 按请求顺序匹配每条存储行（兼容 track_id、去 local: 前缀以及快照内 id）
+    const byLookup = new Map<string, string>();
+    for (const row of rows) {
+      byLookup.set(row.track_id, row.track_id);
+      if (row.track_id.startsWith("local:")) {
+        byLookup.set(row.track_id.slice(6), row.track_id);
+      }
+      const parsed = parseStoredTrack(row.track_json);
+      if (parsed?.id) {
+        byLookup.set(String(parsed.id), row.track_id);
+      }
+    }
+
+    const orderedKeys: string[] = [];
+    const placed = new Set<string>();
+    for (const rawId of trackIds) {
+      const matched = byLookup.get(String(rawId));
+      if (matched && !placed.has(matched)) {
+        orderedKeys.push(matched);
+        placed.add(matched);
+      }
+    }
+    for (const row of rows) {
+      if (!placed.has(row.track_id)) {
+        orderedKeys.push(row.track_id);
+        placed.add(row.track_id);
+      }
+    }
+
+    const updatePosition = database.prepare(
+      "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
+    );
+    orderedKeys.forEach((key, position) => updatePosition.run(position, id, key));
+
+    syncFirstTrackCover(id, Date.now());
+    return true;
+  })();
+};
+
+/**
  * 导入旧版 renderer 本地歌单
  * @param records - IndexedDB 歌单记录
  */

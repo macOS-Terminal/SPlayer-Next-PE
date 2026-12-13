@@ -245,6 +245,65 @@
   animation: lg-spring-pop-out 0.15s cubic-bezier(0.4, 0, 1, 1) forwards !important;
 }
 
+/* Liquid Glass 模态对话框（SDialog）全域覆盖：对齐 iOS 26 玻璃面板圆角、高光缘与柔和磨砂底膜 */
+:root[data-ui-style="liquidGlass"] .lg-dialog-overlay {
+  background: rgba(0, 0, 0, 0.34) !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+:root[data-ui-style="liquidGlass"] .lg-dialog-content {
+  border-radius: 28px !important;
+  background: rgba(248, 249, 252, 0.78) !important;
+  backdrop-filter: blur(28px) saturate(1.55);
+  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  border: 1px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.2),
+    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.92),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.06) !important;
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-dialog-content {
+  background: rgba(28, 30, 38, 0.74) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    0 26px 68px rgba(0, 0, 0, 0.52),
+    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.24) !important;
+}
+
+:root[data-ui-style="liquidGlass"] .lg-dialog-footer button {
+  border-radius: 9999px !important;
+}
+
+:root[data-ui-style="liquidGlass"] .lg-tooltip-content {
+  border-radius: 14px !important;
+}
+
+/* Liquid Glass 浮动提示药丸（SToast） */
+:root[data-ui-style="liquidGlass"] .lg-toast-pill {
+  border-radius: 9999px !important;
+  padding: 9px 16px !important;
+  background: rgba(248, 249, 252, 0.76) !important;
+  backdrop-filter: blur(24px) saturate(1.65);
+  -webkit-backdrop-filter: blur(24px) saturate(1.65);
+  border: 1px solid rgba(255, 255, 255, 0.68) !important;
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.18),
+    inset 0 1px 1px rgba(255, 255, 255, 0.88),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.05) !important;
+}
+
+:root[data-ui-style="liquidGlass"].dark .lg-toast-pill {
+  background: rgba(26, 28, 36, 0.74) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, 0.46),
+    inset 0 1px 1px rgba(255, 255, 255, 0.3),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.22) !important;
+}
+
 /* 滑块卡片跟随应用主题自适应（不强制暗色圆角卡片） */
 .lg-slider-host .lg-slider-wrap {
   width: 100%;

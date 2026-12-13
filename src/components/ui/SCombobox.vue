@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { StyleValue } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useSettingsStore } from "@/stores/settings";
+import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
 export type SComboboxValue = string | number;
 
@@ -52,6 +54,20 @@ const emit = defineEmits<{
 }>();
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+const settings = useSettingsStore();
+
+/** 为 Liquid Glass 模式下的下拉组合框浮层绑定光学折射滤镜 */
+const onContentMounted = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => applyExactGlass(el, "popoverMenu", { maxRadius: 22, fixed: true }));
+};
+
+/** 组合框浮层销毁前释放光学折射滤镜 */
+const onContentBeforeUnmount = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  clearExactGlass(el);
+};
 
 const { t } = useI18n();
 
@@ -195,6 +211,8 @@ const compareByValue = (a: unknown, b: unknown): boolean => {
         :collision-padding="12"
         :style="{ zIndex }"
         class="lg-menu-content w-[var(--reka-popper-anchor-width)] overflow-hidden rounded-xl bg-surface-bright shadow-lg data-[state=open]:animate-select-in data-[state=closed]:animate-select-out"
+        @vue:mounted="onContentMounted"
+        @vue:before-unmount="onContentBeforeUnmount"
       >
         <!-- 搜索框 -->
         <div

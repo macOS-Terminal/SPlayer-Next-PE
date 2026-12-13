@@ -6,6 +6,7 @@ import { usePlaylistStore } from "@/stores/playlist";
 import { useUserStore } from "@/stores/user";
 import { queue as queueRef } from "@/stores/queue";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import type { DropdownMenuItem } from "@/components/ui/SDropdownMenu.vue";
 import { playlistToCoverItem } from "@/utils/format/coverItem";
 import { navigateToPlaylist } from "@/utils/navigate";
@@ -89,10 +90,20 @@ const handleExportLocal = async (id: string): Promise<void> => {
   }
 };
 
-/** 触发本地歌单删除确认弹窗 */
-const openDeleteLocal = (id: string, title: string): void => {
+/** 触发本地歌单删除确认弹窗（液态玻璃模式下自动呈现原生 GlassAlert） */
+const openDeleteLocal = async (id: string, title: string): Promise<void> => {
+  if (deleting.value) return;
+  const confirmed = await dialog.confirm({
+    title: t("collection.delete", { type: t("collection.playlist") }),
+    content: t("collection.deleteConfirm", {
+      type: t("collection.playlist"),
+      title,
+    }),
+    type: "error",
+  });
+  if (!confirmed) return;
   targetLocalPlaylist.value = { id, title };
-  deleteDialogOpen.value = true;
+  await confirmDeleteLocal();
 };
 
 /** 确认删除目标本地歌单 */
@@ -278,27 +289,5 @@ onMounted(() => {
     </section>
 
     <PlaylistCreateDialog v-model:open="createDialogOpen" mode="local" />
-
-    <SDialog
-      v-model:open="deleteDialogOpen"
-      :title="t('collection.delete', { type: t('collection.playlist') })"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{
-          t("collection.deleteConfirm", {
-            type: t("collection.playlist"),
-            title: targetLocalPlaylist?.title ?? "",
-          })
-        }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" :disabled="deleting" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" :loading="deleting" @click="confirmDeleteLocal">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
   </div>
 </template>

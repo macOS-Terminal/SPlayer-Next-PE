@@ -26,6 +26,8 @@ const handlePlayAll = (): void => {
   player.playFrom(history.tracks, { context: playbackContext.value });
 };
 
+import { dialog } from "@/composables/useDialog";
+
 const clearConfirmOpen = ref(false);
 
 /** 更多菜单 */
@@ -38,8 +40,14 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => [
   },
 ]);
 
-const handleMoreMenu = (key: string): void => {
-  if (key === "clear") clearConfirmOpen.value = true;
+const handleMoreMenu = async (key: string): Promise<void> => {
+  if (key !== "clear") return;
+  const confirmed = await dialog.confirm({
+    title: t("history.clearConfirmTitle"),
+    content: t("history.clearConfirmContent"),
+    type: "error",
+  });
+  if (confirmed) handleClear();
 };
 
 const handleClear = (): void => {
@@ -130,17 +138,5 @@ onMounted(() => {
         </div>
       </div>
     </Transition>
-    <!-- 清空确认 -->
-    <SDialog v-model:open="clearConfirmOpen" :title="t('history.clearConfirmTitle')">
-      {{ t("history.clearConfirmContent") }}
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" variant="secondary" @click="handleClear">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
   </div>
 </template>

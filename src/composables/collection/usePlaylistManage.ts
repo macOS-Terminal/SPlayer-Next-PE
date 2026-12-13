@@ -3,6 +3,7 @@ import type { Collection } from "@/types/collection";
 import { usePlaylistStore } from "@/stores/playlist";
 import { useUserStore } from "@/stores/user";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 
 export interface PlaylistManageOptions {
   /** 编辑成功后回调 */
@@ -79,9 +80,19 @@ export const usePlaylistManage = (
   const deleteOpen = ref(false);
   const deleting = ref(false);
 
-  const openDelete = (): void => {
-    if (!collection.value) return;
-    deleteOpen.value = true;
+  const openDelete = async (): Promise<void> => {
+    const current = collection.value;
+    if (!current || deleting.value) return;
+    const typeLabel =
+      current.type === "album" ? t("collection.album") : t("collection.playlist");
+    const confirmed = await dialog.confirm({
+      title: t("collection.delete", { type: typeLabel }),
+      content: t("collection.deleteConfirm", { type: typeLabel, title: current.title ?? "" }),
+      type: "error",
+    });
+    if (confirmed) {
+      await confirmDelete();
+    }
   };
 
   const confirmDelete = async (): Promise<void> => {

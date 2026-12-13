@@ -77,6 +77,25 @@ const syncGlassAlerts = (): void => {
       dismissOnBackdrop: item.options.closable ?? true,
       actions,
     });
+    // 监听遮罩点击与 Esc 关闭，确保 dialog.confirm Promise 始终安全结算为 false
+    const onDismiss = (): void => {
+      settle(item.id, false);
+    };
+    const backdropEl = handle.el.querySelector(".lg-alert-backdrop");
+    if (item.options.closable !== false && backdropEl) {
+      backdropEl.addEventListener("click", onDismiss, { once: true });
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape" && handle.el.classList.contains("open")) {
+        settle(item.id, false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const origDestroy = handle.destroy?.bind(handle);
+    handle.destroy = () => {
+      window.removeEventListener("keydown", onKeyDown);
+      origDestroy?.();
+    };
     activeGlassAlerts.set(item.id, handle);
     handle.open();
   }

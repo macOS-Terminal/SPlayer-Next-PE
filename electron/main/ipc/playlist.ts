@@ -16,6 +16,7 @@ import {
   getPlaylists,
   importLegacyPlaylists,
   removePlaylistTracks,
+  reorderPlaylistTracks,
   setPlaylistCustomCover,
   updatePlaylist,
 } from "@main/database/playlists";
@@ -41,6 +42,9 @@ export const registerPlaylistIpc = (): void => {
   );
   ipcMain.handle("playlist:removeTracks", (_event, id: string, trackIds: string[]) =>
     removePlaylistTracks(id, trackIds),
+  );
+  ipcMain.handle("playlist:reorderTracks", (_event, id: string, trackIds: string[]) =>
+    reorderPlaylistTracks(id, trackIds),
   );
   ipcMain.handle("playlist:setCustomCover", (_event, id: string) => pickAndSetPlaylistCover(id));
   ipcMain.handle("playlist:clearCustomCover", (_event, id: string) =>

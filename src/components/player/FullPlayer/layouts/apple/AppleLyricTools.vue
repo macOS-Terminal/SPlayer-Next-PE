@@ -6,6 +6,8 @@ import { useKaraokeVocal } from "@/composables/useKaraokeVocal";
 import { isWordPinyinRuby } from "@/utils/lyric/chineseRuby";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
 import {
+  applyExactGlass,
+  clearExactGlass,
   mountGlassPortalWidget,
   RAW_AM_ICONS,
   type MountedGlassMenu,
@@ -322,15 +324,39 @@ const mountTranslate = (): void => {
 
   const platter = mountedTranslateMenu.platterEl;
   if (platter) {
+    platter.classList.add("am-translate-portal");
+    const mainCard = platter.querySelector<HTMLElement>(".lg-menu-main");
     const ghostEl = platter.querySelector<HTMLElement>(".lg-bulb-ghost");
     if (ghostEl) {
       ghostEl.innerHTML = `<span class="am-translate-ghost-icon">${normalizeInlineSvg(AM_TRANSLATE_SVG)}</span>`;
     }
+    /** 每次展开后为弹层卡片挂载固定高光缘 + 光学折射 + 柔雾滤镜，确保横屏暗角与竖屏亮词下都呈现清晰 Liquid Glass */
+    const syncPortalGlass = (): void => {
+      if (!mainCard) return;
+      if (platter.classList.contains("open")) {
+        delete mainCard.dataset.lgExactFilter;
+        applyExactGlass(mainCard, "amTranslateMenu", {
+          maxRadius: 26,
+          blur: 10,
+          tier: "fixed",
+          rimMode: "fixed",
+          specOp: 0.62,
+          refr: 1.55,
+          rimBrightness: 1.28,
+          fixed: true,
+        });
+      }
+    };
+    const classObserver = new MutationObserver(syncPortalGlass);
+    classObserver.observe(platter, { attributes: true, attributeFilter: ["class"] });
+
     const enter = () => onBarEnter();
     const leave = () => onBarLeave();
     platter.addEventListener("pointerenter", enter);
     platter.addEventListener("pointerleave", leave);
     platterHoverCleanup = () => {
+      classObserver.disconnect();
+      clearExactGlass(mainCard);
       platter.removeEventListener("pointerenter", enter);
       platter.removeEventListener("pointerleave", leave);
     };
@@ -499,6 +525,15 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+.lg-menu-portal.am-translate-portal .lg-menu-main {
+  background: rgba(28, 30, 38, 0.42) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.44),
+    inset 0 1.2px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.14) !important;
+}
+
 .lg-menu-portal .am-lyric-menu-text {
   color: #ffffff;
   font-weight: 500;

@@ -13,6 +13,7 @@ import { useHeartMode } from "@/composables/useHeartMode";
 import { useResponsiveLayout } from "@/composables/useResponsiveLayout";
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import { queueLength } from "@/stores/queue";
 import * as player from "@/core/player";
 import IconLucideListMusic from "~icons/lucide/list-music";
@@ -456,8 +457,21 @@ const onContextMenuSelect = (key: string): void => {
     const id = target.slice(LOCAL_PLAYLIST_PREFIX.length);
     const matched = playlistStore.playlists.find((pl) => pl.id === id);
     if (id) {
-      pendingDeleteLocal.value = { id, title: matched?.title ?? id };
-      deleteLocalDialogOpen.value = true;
+      const title = matched?.title ?? id;
+      void dialog
+        .confirm({
+          title: t("collection.delete", { type: t("collection.playlist") }),
+          content: t("collection.deleteConfirm", {
+            type: t("collection.playlist"),
+            title,
+          }),
+          type: "error",
+        })
+        .then((confirmed) => {
+          if (!confirmed) return;
+          pendingDeleteLocal.value = { id, title };
+          void confirmDeleteLocalFromSidebar();
+        });
     }
     return;
   }
@@ -573,27 +587,5 @@ onMounted(() => {
       :mode="createMode"
       @created="handleCreated"
     />
-    <!-- 删除本地歌单确认 -->
-    <SDialog
-      v-model:open="deleteLocalDialogOpen"
-      :title="t('collection.delete', { type: t('collection.playlist') })"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{
-          t("collection.deleteConfirm", {
-            type: t("collection.playlist"),
-            title: pendingDeleteLocal?.title ?? "",
-          })
-        }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" :disabled="deletingLocal" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" :loading="deletingLocal" @click="confirmDeleteLocalFromSidebar">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
   </div>
 </template>

@@ -791,6 +791,19 @@ export const useUserStore = defineStore(
       }
     };
 
+    /**
+     * 调整自建在线歌单的曲目顺序并同步至 NCM 云端
+     * @param playlistId - 歌单 ID
+     * @param orderedIds - 新的有序曲目 ID 列表
+     */
+    const reorderPlaylist = async (playlistId: string, orderedIds: string[]): Promise<void> => {
+      if (!playlistId || orderedIds.length === 0) return;
+      await updatePlaylistSongOrder(playlistId, orderedIds);
+      if (playlistId === likedPlaylistId.value) {
+        likedPlaylistSongIds = [...orderedIds];
+      }
+    };
+
     /** 收藏 / 取消收藏专辑 */
     const toggleAlbumSubscribe = async (albumId: string, subscribe: boolean): Promise<void> => {
       await subscribeAlbum(albumId, subscribe);
@@ -897,6 +910,7 @@ export const useUserStore = defineStore(
       isLikePending: (trackId: string): boolean => pendingLikes.has(trackId),
       ensureLikedPlaylist,
       reorderLikedPlaylist,
+      reorderPlaylist,
       clearContent,
 
       cloudTracks,

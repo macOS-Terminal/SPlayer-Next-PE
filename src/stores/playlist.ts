@@ -139,6 +139,18 @@ export const usePlaylistStore = defineStore("playlist", () => {
     await reload();
   };
 
+  /**
+   * 调整本地歌单曲目顺序并持久化到 SQLite，同时刷新封面摘要
+   * @param id - 本地歌单 ID
+   * @param trackIds - 新的有序曲目 ID 列表
+   * @returns 是否成功持久化
+   */
+  const reorderTracks = async (id: string, trackIds: string[]): Promise<boolean> => {
+    const ok = await window.api.playlist.reorderTracks(id, trackIds);
+    if (ok) await reload();
+    return ok;
+  };
+
   /** 选择并设置本地歌单自定义封面 */
   const setCustomCover = async (id: string): Promise<PlaylistSummary | null> => {
     const updated = await window.api.playlist.setCustomCover(id);
@@ -230,6 +242,7 @@ export const usePlaylistStore = defineStore("playlist", () => {
     remove,
     addTracks,
     removeTracks,
+    reorderTracks,
     setCustomCover,
     clearCustomCover,
     exportZip,

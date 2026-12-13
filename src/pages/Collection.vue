@@ -11,6 +11,7 @@ import { useRouteScrollMemory } from "@/composables/useRouteScrollMemory";
 import { useCollectionSubscribe } from "@/composables/collection/useCollectionSubscribe";
 import { usePlaylistManage } from "@/composables/collection/usePlaylistManage";
 import { usePlaylistStore } from "@/stores/playlist";
+import { useUserStore } from "@/stores/user";
 import { queue as queueRef } from "@/stores/queue";
 import { toast } from "@/composables/useToast";
 import { navigateToArtist } from "@/utils/navigate";
@@ -198,6 +199,54 @@ const songListRef = shallowRef<InstanceType<typeof SongList> | null>(null);
 const subscribe = useCollectionSubscribe(collection);
 
 const playlistStore = usePlaylistStore();
+const userStore = useUserStore();
+
+/** 所有歌单（本地歌单、我的歌单、在线歌单）在批量管理模式下支持长按调整播放顺序 */
+const canReorderPlaylist = computed(() => type === "playlist");
+
+/**
+ * 调整当前歌单曲目顺序：本地歌单持久化 SQLite，我的歌单同步 NCM 云端，其他在线歌单更新当前视图顺序
+ * @param fromIndex - 源索引
+ * @param toIndex - 目标索引
+ */
+const handleReorder = async (fromIndex: number, toIndex: number): Promise<void> => {
+  const current = collection.value;
+  if (!current || type !== "playlist" || fromIndex === toIndex) return;
+  const prevTracks = current.tracks;
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= prevTracks.length ||
+    toIndex >= prevTracks.length
+  ) {
+    return;
+  }
+
+  const nextTracks = [...prevTracks];
+  const [moved] = nextTracks.splice(fromIndex, 1);
+  nextTracks.splice(toIndex, 0, moved);
+  const nextIds = nextTracks.map((track) => String(track.id));
+
+  collection.value = {
+    ...current,
+    tracks: nextTracks,
+  };
+
+  try {
+    if (source === "local") {
+      await playlistStore.reorderTracks(id, nextIds);
+    } else if (source === "netease" && manage.canManage.value) {
+      await userStore.reorderPlaylist(id, nextIds);
+    }
+  } catch (err) {
+    collection.value = {
+      ...current,
+      tracks: prevTracks,
+    };
+    console.warn("[collection] reorder tracks failed:", err);
+    toast.error(t("liked.toast.failed"));
+  }
+};
 
 /** 歌单管理：编辑 + 删除 */
 const manage = usePlaylistManage(collection, {
@@ -592,9 +641,11 @@ onBeforeUnmount(() => {
           :playback-context="playbackContext"
           :can-remove="manage.canManage.value"
           :sort-key="sortKey"
+          :reorderable="canReorderPlaylist"
           enable-sort
           @scroll="handleListScroll"
           @change="handleTracksRemoved"
+          @reorder="handleReorder"
         />
       </div>
       <!-- 加载中 -->
@@ -654,23 +705,6 @@ onBeforeUnmount(() => {
           :loading="manage.submitting.value"
           @click="manage.saveEdit"
         >
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
-    <!-- 删除确认 -->
-    <SDialog
-      v-model:open="manage.deleteOpen.value"
-      :title="t('collection.delete', { type: typeLabel })"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{ t("collection.deleteConfirm", { type: typeLabel, title: collection?.title ?? "" }) }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" :disabled="manage.deleting.value" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" :loading="manage.deleting.value" @click="manage.confirmDelete">
           {{ t("common.confirm") }}
         </SButton>
       </template>

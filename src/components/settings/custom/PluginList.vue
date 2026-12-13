@@ -3,6 +3,7 @@ import type { PluginInfo } from "@shared/types/plugin";
 import { usePluginsStore } from "@/stores/plugins";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import { isExternalUrl, openExternal } from "@/utils/url";
 
 defineOptions({ inheritAttrs: false });
@@ -110,9 +111,16 @@ const detailDialogInfo = computed(() => {
   return list.value.find((info) => info.manifest.id === detailDialogId.value) ?? null;
 });
 
-const openUninstallConfirm = (id: string): void => {
+const openUninstallConfirm = async (id: string): Promise<void> => {
+  const name = list.value.find((info) => info.manifest.id === id)?.manifest.name ?? "";
+  const confirmed = await dialog.confirm({
+    title: t("settings.plugins.uninstallConfirmTitle"),
+    content: t("settings.plugins.uninstallConfirm", { name }),
+    type: "error",
+  });
+  if (!confirmed) return;
   pendingUninstallId.value = id;
-  confirmOpen.value = true;
+  await handleConfirmUninstall();
 };
 
 const handleConfirmUninstall = async (): Promise<void> => {
@@ -255,23 +263,6 @@ const refreshMarket = async (): Promise<void> => {
         {{ t("settings.plugins.docs") }}
       </SButton>
     </div>
-
-    <!-- 卸载确认 -->
-    <SDialog
-      v-model:open="confirmOpen"
-      :title="t('settings.plugins.uninstallConfirmTitle')"
-      width="400px"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{ t("settings.plugins.uninstallConfirm", { name: pendingName }) }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">{{ t("common.cancel") }}</SButton>
-        <SButton variant="secondary" type="error" @click="handleConfirmUninstall">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
 
     <!-- 插件配置 -->
     <SDialog

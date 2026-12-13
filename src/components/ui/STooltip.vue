@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useSettingsStore } from "@/stores/settings";
+import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
 withDefaults(
   defineProps<{
@@ -31,6 +33,20 @@ withDefaults(
 );
 
 const { zIndex, onOpenChange } = usePopupZIndex();
+const settings = useSettingsStore();
+
+/** 为 Liquid Glass 模式下的文字提示浮层绑定光学折射滤镜 */
+const onTooltipMounted = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => applyExactGlass(el, "popoverMenu", { maxRadius: 16, fixed: true }));
+};
+
+/** 文字提示浮层销毁前释放光学折射滤镜 */
+const onTooltipBeforeUnmount = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  clearExactGlass(el);
+};
 </script>
 
 <template>
@@ -52,11 +68,13 @@ const { zIndex, onOpenChange } = usePopupZIndex();
           :collision-padding="12"
           :style="{ zIndex }"
           :class="[
-            'lg-menu-content px-3 py-2 rounded-lg shadow-lg text-sm data-[state=delayed-open]:animate-popover-in data-[state=closed]:animate-popover-out',
+            'lg-menu-content lg-tooltip-content px-3 py-2 rounded-lg shadow-lg text-sm data-[state=delayed-open]:animate-popover-in data-[state=closed]:animate-popover-out',
             cover
               ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
               : 'bg-surface-bright text-on-surface',
           ]"
+          @vue:mounted="onTooltipMounted"
+          @vue:before-unmount="onTooltipBeforeUnmount"
         >
           {{ content }}
         </TooltipContent>

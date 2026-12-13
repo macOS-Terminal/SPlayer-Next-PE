@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { LastfmStatus } from "@shared/types/lastfm";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import IconLucideRadio from "~icons/lucide/radio";
 import IconLucideUnplug from "~icons/lucide/unplug";
 
@@ -46,6 +47,16 @@ const handleCancel = (): void => {
   void window.api.lastfm.cancelConnect().catch(() => {});
 };
 
+/** 确认断开 Last.fm 连接 */
+const openDisconnectConfirm = async (): Promise<void> => {
+  const confirmed = await dialog.confirm({
+    title: t("settings.lastfm.disconnect"),
+    content: t("settings.lastfm.connectedAs", { name: status.value.username }),
+    type: "error",
+  });
+  if (confirmed) await handleDisconnect();
+};
+
 /** 断开连接 */
 const handleDisconnect = async (): Promise<void> => {
   confirmOpen.value = false;
@@ -86,7 +97,7 @@ const handleDisconnect = async (): Promise<void> => {
           variant="secondary"
           size="small"
           type="error"
-          @click="confirmOpen = true"
+          @click="openDisconnectConfirm"
         >
           <template #icon>
             <IconLucideUnplug class="size-4" />
@@ -103,17 +114,5 @@ const handleDisconnect = async (): Promise<void> => {
         </template>
       </div>
     </div>
-
-    <SDialog v-model:open="confirmOpen" :title="t('settings.lastfm.disconnect')" width="400px">
-      <p class="text-sm text-on-surface-variant">
-        {{ t("settings.lastfm.connectedAs", { name: status.username }) }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">{{ t("common.cancel") }}</SButton>
-        <SButton variant="secondary" type="error" @click="handleDisconnect">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
   </div>
 </template>

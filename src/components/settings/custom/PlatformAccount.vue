@@ -91,6 +91,19 @@ const refresh = async (keepProfileOnFailure = false): Promise<void> => {
 
 onMounted(() => void refresh());
 
+/** 确认退出当前平台账号（液态玻璃模式下呈现原生 GlassAlert） */
+const openLogoutConfirm = async (): Promise<void> => {
+  const confirmed = await dialog.confirm({
+    title: t("settings.platformLogin.logoutTitle", { name: platformName.value }),
+    content: t("settings.platformLogin.logoutConfirm", {
+      name: platformName.value,
+      user: profile.value?.nickname || "",
+    }),
+    type: "error",
+  });
+  if (confirmed) await handleDisconnect();
+};
+
 /** 退出当前平台账号并同步共享登录状态 */
 const handleDisconnect = async (): Promise<void> => {
   const { platform } = props;
@@ -248,7 +261,7 @@ const handleAutoFetch = async (): Promise<void> => {
         variant="secondary"
         size="small"
         type="error"
-        @click="confirmOpen = true"
+        @click="openLogoutConfirm"
       >
         <template #icon>
           <IconLucideUnplug class="size-4" />
@@ -312,28 +325,6 @@ const handleAutoFetch = async (): Promise<void> => {
       </template>
     </div>
   </div>
-
-  <!-- 退出确认弹窗 -->
-  <SDialog
-    v-model:open="confirmOpen"
-    :title="t('settings.platformLogin.logoutTitle', { name: platformName })"
-    width="400px"
-  >
-    <p class="text-sm text-on-surface-variant">
-      {{
-        t("settings.platformLogin.logoutConfirm", {
-          name: platformName,
-          user: profile?.nickname || "",
-        })
-      }}
-    </p>
-    <template #footer="{ close }">
-      <SButton variant="tertiary" @click="close">{{ t("common.cancel") }}</SButton>
-      <SButton variant="secondary" type="error" @click="handleDisconnect">
-        {{ t("common.confirm") }}
-      </SButton>
-    </template>
-  </SDialog>
 
   <!-- 二维码登录弹窗 -->
   <LoginDialog

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { CSSProperties } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useSettingsStore } from "@/stores/settings";
+import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
 export interface SDialogProps {
   /** 控制打开状态（v-model:open） */
@@ -59,6 +61,20 @@ const mounted = ref((!props.lazy && !props.destroyOnClose) || isOpen.value);
 let destroyTimer: ReturnType<typeof setTimeout> | undefined;
 
 const { zIndex: activeZIndex, onOpenChange } = usePopupZIndex(toRef(props, "zIndex"));
+const settings = useSettingsStore();
+
+/** 为 Liquid Glass 模式下的弹窗容器挂载光学折射滤镜 */
+const onDialogMounted = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => applyExactGlass(el, "popoverMenu", { maxRadius: 28, fixed: true }));
+};
+
+/** 弹窗销毁前释放光学折射滤镜 */
+const onDialogBeforeUnmount = (vnode: { el?: unknown }): void => {
+  const el = vnode.el instanceof HTMLElement ? vnode.el : null;
+  clearExactGlass(el);
+};
 
 /** 更新内容挂载状态与动态层级 */
 const syncMounted = (open: boolean): void => {
@@ -114,7 +130,7 @@ const setOpen = (val: boolean): void => {
         data-dialog-overlay
         :style="{ zIndex: activeZIndex }"
         :class="[
-          'fixed inset-0 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
+          'lg-dialog-overlay fixed inset-0 data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out',
           cover ? 'bg-black/50' : 'bg-black/40',
         ]"
       />
@@ -122,7 +138,7 @@ const setOpen = (val: boolean): void => {
         data-dialog-content
         :style="[containerStyle, { zIndex: activeZIndex }]"
         :class="[
-          'fixed left-1/2 -translate-x-1/2',
+          'lg-dialog-content fixed left-1/2 -translate-x-1/2',
           top ? '' : 'top-1/2 -translate-y-1/2',
           'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',
@@ -134,6 +150,8 @@ const setOpen = (val: boolean): void => {
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
             : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
         ]"
+        @vue:mounted="onDialogMounted"
+        @vue:before-unmount="onDialogBeforeUnmount"
       >
         <!-- 标题 + 描述 -->
         <div v-if="title" class="shrink-0 px-5 pt-4 pb-3 pr-12">
@@ -166,7 +184,7 @@ const setOpen = (val: boolean): void => {
         <!-- 底部操作 -->
         <div
           v-if="$slots.footer"
-          class="shrink-0 px-5 pt-3 pb-4 flex items-center justify-end gap-2"
+          class="lg-dialog-footer shrink-0 px-5 pt-3 pb-4 flex items-center justify-end gap-2"
         >
           <slot name="footer" :close="() => setOpen(false)" />
         </div>

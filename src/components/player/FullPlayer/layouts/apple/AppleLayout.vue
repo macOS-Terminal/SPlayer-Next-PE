@@ -133,8 +133,8 @@ const landscapeControlsRef = ref<HTMLElement | null>(null);
 const { height: landscapeControlsHeight } = useElementSize(landscapeControlsRef);
 
 const landscapeVars = computed(() => ({
-  "--apple-left-inset": "clamp(44px, 5vw, 84px)",
-  "--apple-col-w": "min(48vh, 34vw)",
+  "--apple-left-inset": "clamp(38px, 5.4vw, 80px)",
+  "--apple-col-w": "min(48vh, 35.5vw)",
   "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 220}px`,
 }));
 
@@ -179,11 +179,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 <template>
   <PlayerTopBar :compact="isPortrait" />
 
-  <!-- 收起把手 -->
+  <!-- 收起把手（横屏加宽纤细横条对齐 iPadOS Apple Music 比例） -->
   <div
     ref="collapseHandleRef"
     class="app-no-drag absolute left-1/2 -translate-x-1/2 z-30"
-    :class="isPortrait ? 'top-1.5' : 'top-4'"
+    :class="isPortrait ? 'top-1.5' : 'top-3'"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -191,13 +191,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       type="cover"
       variant="ghost"
       size="auto"
-      class="px-4 py-2.5 rounded-full"
+      class="px-4 py-2 rounded-full"
       :aria-label="t('player.collapse')"
       @click="setPlayerExpanded(false)"
     >
       <span
-        class="block rounded-full bg-cover/45"
-        :class="isPortrait ? 'w-10 h-1' : 'w-14 h-1.2'"
+        class="block rounded-full bg-cover/40"
+        :class="isPortrait ? 'w-12 h-1' : 'w-[clamp(64px,6.2vw,88px)] h-[4.5px]'"
       />
     </SButton>
   </div>
@@ -371,6 +371,19 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="landscapeMotionReady = $event"
           />
+          <!-- 沉浸封面左右两侧渐进景深模糊（兼容静态封面与动态视频，仅在沉浸态渲染） -->
+          <div
+            v-if="landscapeMaskActive"
+            class="landscape-cover-edge-blur landscape-cover-edge-blur--left pointer-events-none absolute inset-y-0 left-0 transition-opacity duration-600"
+            :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+            aria-hidden="true"
+          />
+          <div
+            v-if="landscapeMaskActive"
+            class="landscape-cover-edge-blur landscape-cover-edge-blur--right pointer-events-none absolute inset-y-0 right-0 transition-opacity duration-600"
+            :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+            aria-hidden="true"
+          />
           <div
             class="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/15 via-transparent via-45% to-black/50 transition-opacity duration-600"
             :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
@@ -382,7 +395,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       <!-- 左侧全屏沉浸封面底部控件局部微暗保护（右缘同步宽羽化消隐，不影响右侧动态背景通透度） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(56%,82vh)] h-[58%]"
+        class="pointer-events-none absolute left-0 bottom-0 z-[5] w-[min(51%,86vh)] h-[58%]"
         style="
           background: linear-gradient(
             to top,
@@ -414,12 +427,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           <AppleLyricTools />
         </div>
 
-        <!-- 右侧歌词（group 供右边缘功能按钮 hover 显隐） -->
+        <!-- 右侧歌词（沉浸封面下占右侧约 49%，文本从约 53% 处起排避免压盖封面） -->
         <div
-          class="group absolute inset-y-0 right-0 flex flex-col transition-opacity duration-500 ease-[cubic-bezier(0.5,0,0.5,1)] w-[56%] pr-18 pl-6"
-          :class="
-            lyricVisible ? 'pointer-events-auto opacity-100' : 'opacity-0 pointer-events-none'
-          "
+          class="group absolute inset-y-0 right-0 flex flex-col transition-[opacity,width] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)] pr-18 pl-6"
+          :class="[
+            landscapeImmersive ? 'w-[49%]' : 'w-[55%]',
+            lyricVisible ? 'pointer-events-auto opacity-100' : 'opacity-0 pointer-events-none',
+          ]"
         >
           <PlayerLyric :visible="lyricVisible" :enable-blur="true" />
           <LyricActions />
@@ -427,8 +441,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
         <!-- 播放队列 -->
         <div
-          class="absolute inset-y-0 right-0 w-[56%] pl-6 py-6 flex items-center"
-          :class="status.fullQueueOpen ? 'pointer-events-auto' : 'pointer-events-none'"
+          class="absolute inset-y-0 right-0 pl-6 py-6 flex items-center transition-[width] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
+          :class="[
+            landscapeImmersive ? 'w-[49%]' : 'w-[55%]',
+            status.fullQueueOpen ? 'pointer-events-auto' : 'pointer-events-none',
+          ]"
         >
           <Transition
             enter-active-class="transition-opacity duration-500"
@@ -568,12 +585,52 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: 0;
-  width: min(56%, 82vh);
-  height: 74%;
+  width: min(51%, 86vh);
+  height: 70%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   transform: translateX(0) scale(1);
   z-index: 0;
+}
+
+.landscape-cover-edge-blur--left {
+  width: 16%;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 1) 0%,
+    rgb(0 0 0 / 0.85) 28%,
+    rgb(0 0 0 / 0.3) 64%,
+    rgb(0 0 0 / 0) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 1) 0%,
+    rgb(0 0 0 / 0.85) 28%,
+    rgb(0 0 0 / 0.3) 64%,
+    rgb(0 0 0 / 0) 100%
+  );
+}
+
+.landscape-cover-edge-blur--right {
+  width: 28%;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / 1) 0%,
+    rgb(0 0 0 / 0.88) 32%,
+    rgb(0 0 0 / 0.35) 68%,
+    rgb(0 0 0 / 0) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / 1) 0%,
+    rgb(0 0 0 / 0.88) 32%,
+    rgb(0 0 0 / 0.35) 68%,
+    rgb(0 0 0 / 0) 100%
+  );
 }
 
 .landscape-cover-mask {

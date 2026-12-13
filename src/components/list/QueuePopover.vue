@@ -3,6 +3,7 @@ import type { Track } from "@shared/types/player";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import { useQueuePanel } from "@/composables/useQueuePanel";
 import { useDragSort } from "@/composables/useDragSort";
+import { dialog } from "@/composables/useDialog";
 import * as player from "@/core/player";
 import ExplicitTag from "./ExplicitTag.vue";
 
@@ -42,6 +43,16 @@ const onPlay = (index: number): void => {
   emit("close");
 };
 
+/** 确认清空待播列表（液态玻璃模式下呈现原生 GlassAlert） */
+const openClearConfirm = async (): Promise<void> => {
+  const confirmed = await dialog.confirm({
+    title: t("playlist.clearConfirmTitle"),
+    content: t("playlist.clearConfirmContent"),
+    type: "error",
+  });
+  if (confirmed) onClear();
+};
+
 /** 清空后关闭弹层 */
 const onClear = (): void => {
   clearAll();
@@ -75,7 +86,7 @@ const onClear = (): void => {
           circle
           size="small"
           :disabled="queueLength === 0"
-          @click="clearConfirmOpen = true"
+          @click="openClearConfirm"
         >
           <template #icon><IconLucideTrash2 /></template>
         </SButton>
@@ -165,19 +176,6 @@ const onClear = (): void => {
         <div class="text-xs">{{ t("playlist.empty") }}</div>
       </div>
     </div>
-
-    <!-- 清空确认 -->
-    <SDialog v-model:open="clearConfirmOpen" :title="t('playlist.clearConfirmTitle')">
-      {{ t("playlist.clearConfirmContent") }}
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">
-          {{ t("common.cancel") }}
-        </SButton>
-        <SButton type="error" variant="secondary" @click="onClear">
-          {{ t("common.confirm") }}
-        </SButton>
-      </template>
-    </SDialog>
 
     <!-- 拖拽标签 -->
     <Teleport to="body">

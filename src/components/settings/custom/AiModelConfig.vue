@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AiModelConfig, AiModelProtocol, AiModelSaveInput } from "@shared/types/ai";
 import { toast } from "@/composables/useToast";
+import { dialog } from "@/composables/useDialog";
 import IconLucideBot from "~icons/lucide/bot";
 import IconLucidePlus from "~icons/lucide/plus";
 import IconLucideEdit from "~icons/lucide/pencil";
@@ -137,9 +138,16 @@ const handleActivate = async (id: string): Promise<void> => {
   }
 };
 
-const openRemoveConfirm = (id: string): void => {
+const openRemoveConfirm = async (id: string): Promise<void> => {
+  const name = models.value.find((m) => m.id === id)?.name ?? "";
+  const confirmed = await dialog.confirm({
+    title: t("settings.aiModel.deleteConfirmTitle"),
+    content: t("settings.aiModel.deleteConfirm", { name }),
+    type: "error",
+  });
+  if (!confirmed) return;
   pendingRemoveId.value = id;
-  confirmOpen.value = true;
+  await handleConfirmRemove();
 };
 
 const handleConfirmRemove = async (): Promise<void> => {
@@ -299,22 +307,6 @@ onMounted(load);
         </SButton>
         <SButton variant="secondary" type="primary" :loading="saving" @click="handleSubmit">
           {{ t("common.save") }}
-        </SButton>
-      </template>
-    </SDialog>
-
-    <SDialog
-      v-model:open="confirmOpen"
-      :title="t('settings.aiModel.deleteConfirmTitle')"
-      width="400px"
-    >
-      <p class="text-sm text-on-surface-variant">
-        {{ t("settings.aiModel.deleteConfirm", { name: pendingRemoveName }) }}
-      </p>
-      <template #footer="{ close }">
-        <SButton variant="secondary" @click="close">{{ t("common.cancel") }}</SButton>
-        <SButton variant="secondary" type="error" @click="handleConfirmRemove">
-          {{ t("common.confirm") }}
         </SButton>
       </template>
     </SDialog>
