@@ -243,3 +243,35 @@ describe("AutoMix 原速桥接", () => {
     expect(planAutoMixBridge(profile(500), unstable, 20_000)).toBeNull();
   });
 });
+
+describe("AutoMix 曲尾保护", () => {
+  it("曲尾仍有可听内容时把交接推到尾端，最多只吞掉一个淡出小节", () => {
+    const outgoing = { ...profile(), bodyEndMs: 12_000, lastAudibleMs: 20_000 };
+    const plan = planAutoMix(outgoing, profile(), 20_000);
+    const finish = plan.outStartMs + plan.durationMs * plan.outgoingRate;
+    // 允许最后一个淡出小节被交接覆盖，但不能停在主体结束处
+    expect(finish).toBeGreaterThanOrEqual(17_000);
+  });
+
+  it("静音拖尾不算可听内容，允许在主体结束后收尾", () => {
+    const outgoing = { ...profile(), bodyEndMs: 12_000, lastAudibleMs: 12_000 };
+    const plan = planAutoMix(outgoing, profile(), 20_000);
+    const finish = plan.outStartMs + plan.durationMs * plan.outgoingRate;
+    expect(finish).toBeLessThanOrEqual(13_000);
+  });
+});
+
+describe("AutoMix 前奏保护", () => {
+  it("弱前奏最多让出一句，不会整段跳过", () => {
+    const incoming = {
+      ...profile(),
+      endMs: 40_000,
+      gridEndMs: 40_000,
+      levels: [...Array(100).fill(0.02), ...Array(300).fill(0.2)],
+      chroma: Array(4800).fill(0),
+      downbeats: Array.from({ length: 20 }, (_, index) => index * 2000),
+    };
+    const plan = planAutoMix(profile(), incoming, 20_000);
+    expect(plan.inStartMs - incoming.firstAudibleMs).toBeLessThanOrEqual(8000);
+  });
+});

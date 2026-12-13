@@ -13,6 +13,9 @@ export type AutoMixCandidate = Omit<AutoMixPlan, "envelopes" | "stems">;
 export const canAutoMix = (speed: number, pitch: number): boolean =>
   Math.abs(speed - 1) < 0.0001 && pitch === 0;
 
+/** 前奏偏弱时允许跳过的最大长度，超过则视为乐曲本身的开头 */
+const MAX_INTRO_SKIP_MS = 8000;
+
 /** 原生引擎接受的最长交接 */
 const MAX_MIX_MS = 18_000;
 /** 音级相似度达到此值视为调性相容，可整句融合 */
@@ -151,7 +154,10 @@ export const planAutoMix = (
   const outEnergy = findActiveEnergyBounds(outgoing, outgoing.startMs, rawBodyEnd);
   const inEnergy = findActiveEnergyBounds(incoming, rawEntry, incoming.endMs);
   const endMs = rawEndMs;
-  const entry = inEnergy.energyEntryMs > rawEntry + 1200 ? inEnergy.energyEntryMs : rawEntry;
+  // 弱前奏最多让出一句的长度，避免把整段前奏直接跳掉
+  const entryJump = inEnergy.energyEntryMs;
+  const entry =
+    entryJump > rawEntry + 1200 && entryJump - rawEntry <= MAX_INTRO_SKIP_MS ? entryJump : rawEntry;
   const bodyEnd =
     outEnergy.energyBodyEndMs < rawBodyEnd - 1500
       ? Math.max(outEnergy.energyBodyEndMs + 300, rawEndMs - 16_000)
@@ -218,8 +224,9 @@ export const planAutoMix = (
             // 先交出鼓，再让自由速度的尾奏自然退出
             const gridRequired = start + bar * rate;
             if (gridRequired > outgoing.gridEndMs + outgoing.periodMs) continue;
-            if (finish < bodyEnd - outgoing.periodMs * 2 || finish < currentEndMs - 16_000)
-              continue;
+            // 可听曲尾必须被完整消化：宁可缩短交接提前收尾，也不能把还在唱的整段直接切走
+            const audibleTail = Math.max(bodyEnd, outgoing.lastAudibleMs - 1500);
+            if (finish + bar * 0.5 < audibleTail) continue;
             const { score, affinity } = scoreCandidate(outgoing, incoming, {
               start,
               finish,
@@ -280,7 +287,10 @@ export const planAutoMixBridge = (
   const outEnergy = findActiveEnergyBounds(outgoing, outgoing.startMs, rawBodyEnd);
   const inEnergy = findActiveEnergyBounds(incoming, rawEntry, incoming.endMs);
   const endMs = rawEndMs;
-  const entry = inEnergy.energyEntryMs > rawEntry + 1200 ? inEnergy.energyEntryMs : rawEntry;
+  // 弱前奏最多让出一句的长度，避免把整段前奏直接跳掉
+  const entryJump = inEnergy.energyEntryMs;
+  const entry =
+    entryJump > rawEntry + 1200 && entryJump - rawEntry <= MAX_INTRO_SKIP_MS ? entryJump : rawEntry;
   const bodyEnd =
     outEnergy.energyBodyEndMs < rawBodyEnd - 1500
       ? Math.max(outEnergy.energyBodyEndMs + 300, rawEndMs - 16_000)

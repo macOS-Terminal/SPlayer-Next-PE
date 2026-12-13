@@ -1,4 +1,5 @@
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
+import path from "node:path";
 import { app, ipcMain } from "electron";
 import { automixCacheDir } from "@main/utils/paths";
 import {
@@ -17,9 +18,12 @@ export const registerAutoMixIpc = (): void => {
   ipcMain.handle("automix:cancelDownload", () => cancelAutoMixDownload());
   app.on("before-quit", () => {
     cancelAutoMixDownload();
-    // 分轨窗口每对数十 MB，不留到下次会话；引擎仍占用文件或崩溃残留时由下次首次分离清空
+    // 分离窗口每对数十 MB，只清理本次会话的临时目录；跨会话复用的分离缓存按配额自行淘汰
     try {
-      rmSync(automixCacheDir, { recursive: true, force: true });
+      for (const name of readdirSync(automixCacheDir)) {
+        if (name === "stems") continue;
+        rmSync(path.join(automixCacheDir, name), { recursive: true, force: true });
+      }
     } catch {}
   });
 };
