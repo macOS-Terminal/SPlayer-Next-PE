@@ -32,41 +32,42 @@ const smoothstep01 = (t: number): number => {
 
 /**
  * 换歌时对封面缩略图执行一次性像素级色彩谐和（运行于 CPU，仅 ~300px 缩略图，耗时 < 2ms）：
- * 1. 计算封面加权主色中心与整体单色程度（monochromeMix）
+ * 1. 统计封面加权主色中心、整体单色程度（monochromeMix）与平均亮度（avgLuma）
  * 2. 温和收敛边缘跳脱极值色点，消除局部杂色斑块
- * 3. 柔限过暗纯黑（保留暗彩色相比例不发灰）与过曝纯白（避免浅色封面盖住白色歌词）
+ * 3. 柔限过暗纯黑（保留暗彩色相比例不发灰）与过曝纯白
  * @param context - 缩略图 2D 上下文
  * @param width - 缩略图宽度
  * @param height - 缩略图高度
- * @returns 封面单色程度（0 = 丰富彩色，1 = 纯黑白/极低饱和）
+ * @returns 封面单色程度（0~1）与平均亮度（0~1）
  */
 export const harmonizeArtworkCanvas = (
   context: CanvasRenderingContext2D,
   width: number,
   height: number,
-): { monochromeMix: number } => {
+): { monochromeMix: number; avgLuma: number } => {
   if (
     width <= 0 ||
     height <= 0 ||
     typeof context.getImageData !== "function" ||
     typeof context.putImageData !== "function"
   ) {
-    return { monochromeMix: 0 };
+    return { monochromeMix: 0, avgLuma: 0.45 };
   }
 
   const imageData = context.getImageData(0, 0, width, height);
   const { data } = imageData;
   const totalPixels = Math.floor(data.length / 4);
-  if (totalPixels === 0) return { monochromeMix: 0 };
+  if (totalPixels === 0) return { monochromeMix: 0, avgLuma: 0.45 };
 
   let sumR = 0;
   let sumG = 0;
   let sumB = 0;
   let weightSum = 0;
+  let lumaSum = 0;
   let chromaticCount = 0;
   let validCount = 0;
 
-  // Pass 1：统计主导色中心与整体彩色占比
+  // Pass 1：统计主导色中心、整体彩色占比与平均亮度
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3]! < 16) continue;
     const r = data[i]!;
@@ -78,11 +79,11 @@ export const harmonizeArtworkCanvas = (
     const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 
     validCount++;
+    lumaSum += luma;
     if (chroma >= 0.085 && luma > 0.05 && luma < 0.94) {
       chromaticCount++;
     }
 
-    // 适度加权中等亮度与彩色区域，避免大面积纯白底或纯黑边拉偏主色
     const midWeight = 1.0 - Math.abs(luma - 0.5) * 0.65;
     const w = (0.55 + chroma * 0.45) * Math.max(0.2, midWeight);
     sumR += r * w;
@@ -96,6 +97,7 @@ export const harmonizeArtworkCanvas = (
   const domB = weightSum > 0 ? sumB / weightSum : 96;
   const chromaticRatio = validCount > 0 ? chromaticCount / validCount : 0;
   const monochromeMix = clamp(1 - chromaticRatio / 0.14, 0, 1);
+  const avgLuma = validCount > 0 ? clamp(lumaSum / validCount, 0.05, 0.95) : 0.45;
 
   // Pass 2：温和收敛跳脱异色噪点 + 柔限过暗与过曝亮度
   for (let i = 0; i < data.length; i += 4) {
@@ -104,7 +106,6 @@ export const harmonizeArtworkCanvas = (
     let g = data[i + 1]!;
     let b = data[i + 2]!;
 
-    // 与主色色差过大（如边缘孤立高饱和异色噪点）时适度向主色谐和靠拢
     const dr = (r - domR) / 255;
     const dg = (g - domG) / 255;
     const db = (b - domB) / 255;
@@ -121,7 +122,6 @@ export const harmonizeArtworkCanvas = (
     const minC = Math.min(r, g, b);
 
     if (luma < 0.12) {
-      // 极暗纯黑柔限抬亮，避免死黑；暗彩色按比例放大，严保原始色相不发灰
       const targetLuma = 0.105 + luma * 0.25;
       if (maxC - minC < 6 || luma < 0.015) {
         const lift = targetLuma * 255;
@@ -135,7 +135,6 @@ export const harmonizeArtworkCanvas = (
         b = Math.min(255, b * gain);
       }
     } else if (luma > 0.84) {
-      // 极亮近白柔限压低，保留画面通透感的同时防止盖住白色歌词
       const targetLuma = 0.84 + (luma - 0.84) * 0.35;
       const gain = targetLuma / luma;
       r *= gain;
@@ -149,13 +148,13 @@ export const harmonizeArtworkCanvas = (
   }
 
   context.putImageData(imageData, 0, 0);
-  return { monochromeMix };
+  return { monochromeMix, avgLuma };
 };
 
 /**
- * Apple Music (iOS / iPadOS 16+) 真实封面流体背景会话
- * - 使用真实专辑封面经 Catmull-Clark 变形网格 + 128×128 离屏分离高斯模糊渲染
- * - 支持 680ms 切歌交叉淡入、450ms 歌词态过渡、音频低频节拍驱动流速与呼吸缩放
+ * Apple Music (iOS / iPadOS 26+) 1:1 真实封面流体背景会话
+ * - 切歌一次性预模糊 + 每帧单 Pass 128px Catmull-Clark 流体网格直出
+ * - 自适应封面亮度深邃调色，彻底避免浅色/白底封面泛白遮挡歌词
  * - 单一 RAF 所有权，隐藏/暂停收敛后自动彻底休眠
  */
 export class AppleMusicBackground {
@@ -191,6 +190,8 @@ export class AppleMusicBackground {
 
   private prevMonochromeMix = 0;
   private targetMonochromeMix = 0;
+  private prevAvgLuma = 0.45;
+  private targetAvgLuma = 0.45;
   private imageScale = 1;
   private beatLevel = 0;
   private beatProvider: (() => number) | null = null;
@@ -212,7 +213,7 @@ export class AppleMusicBackground {
   ) {
     const canvas = document.createElement("canvas");
     canvas.style.cssText =
-      "display:block;width:100%;height:100%;pointer-events:none;image-rendering:auto;";
+      "display:block;width:100%;height:100%;pointer-events:none;image-rendering:auto;transform:translateZ(0);";
     container.appendChild(canvas);
     this.canvas = canvas;
     canvas.addEventListener("webglcontextlost", this.contextLost);
@@ -287,7 +288,7 @@ export class AppleMusicBackground {
   }
 
   /**
-   * 加载并解码专辑封面，缩放至最长边 <= 300px 后执行色彩谐和并上传 GPU
+   * 加载并解码专辑封面，缩放至最长边 <= 300px 后执行色彩谐和并上传 GPU 预模糊
    * @param url - 封面地址
    */
   async setAlbum(url: string): Promise<void> {
@@ -331,9 +332,12 @@ export class AppleMusicBackground {
       coverCanvas.height = thumbH;
       const context = coverCanvas.getContext("2d");
       let nextMono = 0;
+      let nextAvgLuma = 0.45;
       if (context) {
         context.drawImage(image, 0, 0, thumbW, thumbH);
-        nextMono = harmonizeArtworkCanvas(context, thumbW, thumbH).monochromeMix;
+        const stats = harmonizeArtworkCanvas(context, thumbW, thumbH);
+        nextMono = stats.monochromeMix;
+        nextAvgLuma = stats.avgLuma;
       }
 
       const hadAlbum = this.hasAlbum;
@@ -343,13 +347,18 @@ export class AppleMusicBackground {
       if (hadAlbum) {
         this.prevMonochromeMix =
           this.prevMonochromeMix + (this.targetMonochromeMix - this.prevMonochromeMix) * this.coverMix;
+        this.prevAvgLuma =
+          this.prevAvgLuma + (this.targetAvgLuma - this.prevAvgLuma) * this.coverMix;
         this.targetMonochromeMix = nextMono;
+        this.targetAvgLuma = nextAvgLuma;
         this.coverMix = 0;
         this.coverStartMs = this.transitionTimeMs;
         this.coverTransitioning = true;
       } else {
         this.prevMonochromeMix = nextMono;
         this.targetMonochromeMix = nextMono;
+        this.prevAvgLuma = nextAvgLuma;
+        this.targetAvgLuma = nextAvgLuma;
         this.coverMix = 1;
         this.coverStartMs = this.transitionTimeMs - COVER_TRANSITION_MS;
         this.coverTransitioning = false;
@@ -445,7 +454,6 @@ export class AppleMusicBackground {
     this.previousTime = now;
     this.transitionTimeMs += deltaMs;
 
-    // 音频低频能量快攻慢放平滑滤波（播放时追踪鼓点，暂停时平滑归零）
     const rawBass =
       this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
     const smoothRate = rawBass > this.beatLevel ? 0.34 : 0.085;
@@ -454,13 +462,11 @@ export class AppleMusicBackground {
       this.beatLevel = 0;
     }
 
-    // 仅播放时推进流体时间，鼓点越强流动越具动感
     if (this.state.playing) {
       const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
       this.animationTimeMs += deltaMs * flowFactor * (1.0 + this.beatLevel * 1.8);
     }
 
-    // 推进切歌淡入与歌词态过渡，并在完成瞬间强制绘制最终帧避免低帧率留下半完成状态
     let transitionJustFinished = false;
     if (this.coverTransitioning) {
       const rawT = clamp(
@@ -506,6 +512,8 @@ export class AppleMusicBackground {
         const monochromeMix =
           this.prevMonochromeMix +
           (this.targetMonochromeMix - this.prevMonochromeMix) * this.coverMix;
+        const avgLuma =
+          this.prevAvgLuma + (this.targetAvgLuma - this.prevAvgLuma) * this.coverMix;
         this.gpu?.render({
           timeMs: this.animationTimeMs,
           coverMix: this.coverMix,
@@ -513,6 +521,7 @@ export class AppleMusicBackground {
           imageScale: this.imageScale,
           beat: this.beatLevel,
           monochromeMix,
+          avgLuma,
           light: this.state.light,
           portrait: this.cssHeight > this.cssWidth,
         });

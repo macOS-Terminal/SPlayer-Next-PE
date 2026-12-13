@@ -1,18 +1,11 @@
 import { computeBilinearGaussianKernel } from "./blur-kernel";
 import { createMesh, type BackgroundVariant } from "./mesh";
-import {
-  blurFragment,
-  compositeFragment,
-  fullscreenVertex,
-  meshFragment,
-  meshVertex,
-} from "./shaders";
+import { meshFragment, meshVertex, preblurFragment, preblurVertex } from "./shaders";
 
-/** 低分辨率模糊 FBO 边长（仅 16K~25K 像素，GPU 耗时 < 0.15ms/帧） */
-const MODERN_FBO_SIZE = 128;
-const CLASSIC_FBO_SIZE = 160;
-/** 默认输出画布最大边长（不乘 devicePixelRatio，依赖 CSS 硬件双线性平滑放大） */
-const MAX_OUTPUT_SIZE = 256;
+/** 封面预模糊纹理边长（仅切歌时执行一次 2-Pass 高斯模糊，每帧零模糊开销） */
+const PREBLUR_SIZE = 128;
+/** 默认输出画布最大边长（128px 仅 16K 像素，经 CSS 硬件双线性平滑放大，稳跑 60/120 FPS） */
+const MAX_OUTPUT_SIZE = 128;
 
 /** Apple Music 流体背景单帧渲染参数 */
 export interface Frame {
@@ -28,6 +21,8 @@ export interface Frame {
   beat: number;
   /** 当前封面单色/低饱和程度（0 = 彩色，1 = 黑白） */
   monochromeMix: number;
+  /** 当前封面平均亮度（0~1，用于自适应深邃压暗，防止浅色封面发白） */
+  avgLuma: number;
   /** 是否浅色模式 */
   light: boolean;
   /** 是否竖屏布局 */
@@ -48,32 +43,39 @@ interface FboTarget {
 }
 
 /**
- * Apple Music 真实封面流体网格 + 低分辨率分离高斯模糊 WebGL2 渲染器
- * - Pass 1：Catmull-Clark 变形网格渲染双层反向旋转真实封面至 128×128 / 160×160 FBO
- * - Pass 2 & 3：硬件双线性合并核水平 + 垂直高斯模糊
- * - Pass 4：Apple Music 鲜艳度与可读性明暗雕塑输出到轻量化画布
+ * Apple Music 极致性能 WebGL2 渲染器（切歌预模糊 + 每帧单 Pass 直出）：
+ * - 切歌时（setCover）：仅执行 1 次裁切白边 + 2-Pass 分离高斯模糊，缓存至 128×128 纹理；
+ * - 每帧渲染（render）：0 次 FBO 切换、0 次模糊采样，仅 1 次 Catmull-Clark 流体网格 DrawCall 直出默认帧缓冲。
  */
 export class BackgroundGpu {
   private readonly gl: WebGL2RenderingContext;
   private readonly variant: BackgroundVariant;
-  private readonly fboSize: number;
   private readonly slot: number;
 
+  private readonly preblurProgram: WebGLProgram;
   private readonly meshProgram: WebGLProgram;
-  private readonly blurProgram: WebGLProgram;
-  private readonly compositeProgram: WebGLProgram;
 
   private readonly quadVao: WebGLVertexArrayObject;
   private readonly quadVbo: WebGLBuffer;
   private mesh: MeshGpu;
 
-  private readonly fboA: FboTarget;
-  private readonly fboB: FboTarget;
-  private prevCoverTex: WebGLTexture;
-  private currCoverTex: WebGLTexture;
+  // 切歌预模糊专用临时资源 + 双缓冲已模糊封面纹理
+  private readonly rawCoverTex: WebGLTexture;
+  private readonly scratchFbo: FboTarget;
+  private prevBlurred: FboTarget;
+  private currBlurred: FboTarget;
   private hasCover = false;
 
-  // Mesh program uniforms
+  // Preblur uniforms
+  private readonly uPreSource: WebGLUniformLocation | null;
+  private readonly uPreStep: WebGLUniformLocation | null;
+  private readonly uPreCrop: WebGLUniformLocation | null;
+  private readonly uPreCenterWeight: WebGLUniformLocation | null;
+  private readonly uPreTapCount: WebGLUniformLocation | null;
+  private readonly uPreOffsets: WebGLUniformLocation | null;
+  private readonly uPreWeights: WebGLUniformLocation | null;
+
+  // Single-pass mesh uniforms
   private readonly uMeshMorph: WebGLUniformLocation | null;
   private readonly uMeshTime: WebGLUniformLocation | null;
   private readonly uMeshScale: WebGLUniformLocation | null;
@@ -82,23 +84,10 @@ export class BackgroundGpu {
   private readonly uMeshCurrCover: WebGLUniformLocation | null;
   private readonly uMeshCoverMix: WebGLUniformLocation | null;
   private readonly uMeshBeat: WebGLUniformLocation | null;
+  private readonly uMeshMono: WebGLUniformLocation | null;
+  private readonly uMeshAvgLuma: WebGLUniformLocation | null;
+  private readonly uMeshLight: WebGLUniformLocation | null;
 
-  // Blur program uniforms
-  private readonly uBlurSource: WebGLUniformLocation | null;
-  private readonly uBlurStep: WebGLUniformLocation | null;
-  private readonly uBlurCenterWeight: WebGLUniformLocation | null;
-  private readonly uBlurTapCount: WebGLUniformLocation | null;
-  private readonly uBlurOffsets: WebGLUniformLocation | null;
-  private readonly uBlurWeights: WebGLUniformLocation | null;
-
-  // Composite program uniforms
-  private readonly uCompBlurred: WebGLUniformLocation | null;
-  private readonly uCompMono: WebGLUniformLocation | null;
-  private readonly uCompBeat: WebGLUniformLocation | null;
-  private readonly uCompLyricsMix: WebGLUniformLocation | null;
-  private readonly uCompLight: WebGLUniformLocation | null;
-
-  private readonly blurKernel: ReturnType<typeof computeBilinearGaussianKernel>;
   private outWidth = MAX_OUTPUT_SIZE;
   private outHeight = MAX_OUTPUT_SIZE;
 
@@ -107,28 +96,25 @@ export class BackgroundGpu {
     variant: BackgroundVariant,
   ) {
     this.variant = variant;
-    this.fboSize = variant === "classic" ? CLASSIC_FBO_SIZE : MODERN_FBO_SIZE;
     this.slot = variant === "classic" ? 2 : 0;
 
     canvas.width = MAX_OUTPUT_SIZE;
     canvas.height = MAX_OUTPUT_SIZE;
 
+    // 禁用 desynchronized 与 low-power，避免 Electron/Chromium 透明歌词叠加层同步掉帧至 25~35 FPS
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
-      desynchronized: true,
-      powerPreference: "low-power",
+      preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error("WebGL2 不可用");
     this.gl = gl;
 
+    this.preblurProgram = this.createProgram(preblurVertex, preblurFragment);
     this.meshProgram = this.createProgram(meshVertex, meshFragment);
-    this.blurProgram = this.createProgram(fullscreenVertex, blurFragment);
-    this.compositeProgram = this.createProgram(fullscreenVertex, compositeFragment);
 
-    // 全屏四边形 VAO
     const quadVao = gl.createVertexArray();
     const quadVbo = gl.createBuffer();
     if (!quadVao || !quadVbo) throw new Error("WebGL2 全屏缓冲分配失败");
@@ -147,22 +133,25 @@ export class BackgroundGpu {
     this.quadVao = quadVao;
     this.quadVbo = quadVbo;
 
-    // Catmull-Clark 流体网格（默认横屏，按帧动态切换）
     this.mesh = this.buildMesh(false);
 
-    // 两个低分辨率乒乓 FBO（RGBA8 + LINEAR 硬件双线性采样）
-    this.fboA = this.createFboTarget(this.fboSize);
-    this.fboB = this.createFboTarget(this.fboSize);
+    this.rawCoverTex = this.createTexture();
+    this.scratchFbo = this.createFboTarget(PREBLUR_SIZE);
+    this.prevBlurred = this.createFboTarget(PREBLUR_SIZE);
+    this.currBlurred = this.createFboTarget(PREBLUR_SIZE);
 
-    // 双封面纹理（支持平滑切歌交叉淡入）
-    this.prevCoverTex = this.createCoverTexture();
-    this.currCoverTex = this.createCoverTexture();
+    // 预计算分离高斯模糊核（在 128×128 空间内 sigma = 11.2 等效大半径丝滑融合）
+    const sigmaTex = variant === "classic" ? 12.0 : 10.8;
+    const kernel = computeBilinearGaussianKernel(sigmaTex, 8);
 
-    // 预计算分离高斯模糊核（在 128/160 纹理空间内 sigma ≈ 10~11 texel 等效全屏大半径柔化）
-    const sigmaTex = variant === "classic" ? 11.5 : 9.8;
-    this.blurKernel = computeBilinearGaussianKernel(sigmaTex, 8);
+    this.uPreSource = gl.getUniformLocation(this.preblurProgram, "u_source");
+    this.uPreStep = gl.getUniformLocation(this.preblurProgram, "u_step");
+    this.uPreCrop = gl.getUniformLocation(this.preblurProgram, "u_crop");
+    this.uPreCenterWeight = gl.getUniformLocation(this.preblurProgram, "u_centerWeight");
+    this.uPreTapCount = gl.getUniformLocation(this.preblurProgram, "u_tapCount");
+    this.uPreOffsets = gl.getUniformLocation(this.preblurProgram, "u_offsets[0]");
+    this.uPreWeights = gl.getUniformLocation(this.preblurProgram, "u_weights[0]");
 
-    // 缓存所有 uniform 位置，渲染热路径零字符串查找
     this.uMeshMorph = gl.getUniformLocation(this.meshProgram, "u_morph");
     this.uMeshTime = gl.getUniformLocation(this.meshProgram, "u_time");
     this.uMeshScale = gl.getUniformLocation(this.meshProgram, "u_scale");
@@ -171,38 +160,26 @@ export class BackgroundGpu {
     this.uMeshCurrCover = gl.getUniformLocation(this.meshProgram, "u_currCover");
     this.uMeshCoverMix = gl.getUniformLocation(this.meshProgram, "u_coverMix");
     this.uMeshBeat = gl.getUniformLocation(this.meshProgram, "u_beat");
+    this.uMeshMono = gl.getUniformLocation(this.meshProgram, "u_monochromeMix");
+    this.uMeshAvgLuma = gl.getUniformLocation(this.meshProgram, "u_avgLuma");
+    this.uMeshLight = gl.getUniformLocation(this.meshProgram, "u_light");
 
-    this.uBlurSource = gl.getUniformLocation(this.blurProgram, "u_source");
-    this.uBlurStep = gl.getUniformLocation(this.blurProgram, "u_step");
-    this.uBlurCenterWeight = gl.getUniformLocation(this.blurProgram, "u_centerWeight");
-    this.uBlurTapCount = gl.getUniformLocation(this.blurProgram, "u_tapCount");
-    this.uBlurOffsets = gl.getUniformLocation(this.blurProgram, "u_offsets[0]");
-    this.uBlurWeights = gl.getUniformLocation(this.blurProgram, "u_weights[0]");
-
-    this.uCompBlurred = gl.getUniformLocation(this.compositeProgram, "u_blurred");
-    this.uCompMono = gl.getUniformLocation(this.compositeProgram, "u_monochromeMix");
-    this.uCompBeat = gl.getUniformLocation(this.compositeProgram, "u_beat");
-    this.uCompLyricsMix = gl.getUniformLocation(this.compositeProgram, "u_lyricsMix");
-    this.uCompLight = gl.getUniformLocation(this.compositeProgram, "u_light");
-
-    // 一次性绑定静态模糊核 uniform
-    gl.useProgram(this.blurProgram);
-    if (this.uBlurSource) gl.uniform1i(this.uBlurSource, 0);
-    if (this.uBlurCenterWeight) gl.uniform1f(this.uBlurCenterWeight, this.blurKernel.centerWeight);
-    if (this.uBlurTapCount) gl.uniform1i(this.uBlurTapCount, this.blurKernel.tapCount);
-    if (this.uBlurOffsets) gl.uniform1fv(this.uBlurOffsets, this.blurKernel.offsets);
-    if (this.uBlurWeights) gl.uniform1fv(this.uBlurWeights, this.blurKernel.weights);
+    // 一次性绑定静态 uniform
+    gl.useProgram(this.preblurProgram);
+    if (this.uPreSource) gl.uniform1i(this.uPreSource, 0);
+    if (this.uPreCenterWeight) gl.uniform1f(this.uPreCenterWeight, kernel.centerWeight);
+    if (this.uPreTapCount) gl.uniform1i(this.uPreTapCount, kernel.tapCount);
+    if (this.uPreOffsets) gl.uniform1fv(this.uPreOffsets, kernel.offsets);
+    if (this.uPreWeights) gl.uniform1fv(this.uPreWeights, kernel.weights);
 
     gl.useProgram(this.meshProgram);
     if (this.uMeshPrevCover) gl.uniform1i(this.uMeshPrevCover, 0);
     if (this.uMeshCurrCover) gl.uniform1i(this.uMeshCurrCover, 1);
 
-    gl.useProgram(this.compositeProgram);
-    if (this.uCompBlurred) gl.uniform1i(this.uCompBlurred, 0);
-
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
+    gl.viewport(0, 0, this.outWidth, this.outHeight);
   }
 
   private createProgram(vertex: string, fragment: string): WebGLProgram {
@@ -236,10 +213,10 @@ export class BackgroundGpu {
     return program;
   }
 
-  private createCoverTexture(): WebGLTexture {
+  private createTexture(): WebGLTexture {
     const gl = this.gl;
     const tex = gl.createTexture();
-    if (!tex) throw new Error("WebGL2 封面纹理创建失败");
+    if (!tex) throw new Error("WebGL2 纹理创建失败");
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -254,7 +231,7 @@ export class BackgroundGpu {
       0,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      new Uint8Array([28, 30, 36, 255]),
+      new Uint8Array([24, 26, 32, 255]),
     );
     return tex;
   }
@@ -291,7 +268,6 @@ export class BackgroundGpu {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
 
-    // 交错布局：(from.xy, to.xy, uv.xy) -> stride = 24 bytes
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1);
@@ -310,8 +286,37 @@ export class BackgroundGpu {
     gl.deleteVertexArray(mesh.vao);
   }
 
+  /** 对刚上传的原始封面执行一次性 2-Pass 分离高斯模糊并缓存至目标 FBO */
+  private bakeBlurredCover(target: FboTarget): void {
+    const gl = this.gl;
+    const step = 1.0 / PREBLUR_SIZE;
+
+    gl.useProgram(this.preblurProgram);
+    gl.bindVertexArray(this.quadVao);
+    gl.viewport(0, 0, PREBLUR_SIZE, PREBLUR_SIZE);
+    gl.activeTexture(gl.TEXTURE0);
+
+    // Pass H: 裁切 8% 白边（crop = 0.84）+ 水平模糊 -> scratchFbo
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFbo.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, this.rawCoverTex);
+    if (this.uPreCrop) gl.uniform1f(this.uPreCrop, 0.84);
+    if (this.uPreStep) gl.uniform2f(this.uPreStep, step, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // Pass V: 垂直模糊 -> target（已模糊完成，后续每帧直接零开销采样）
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, this.scratchFbo.tex);
+    if (this.uPreCrop) gl.uniform1f(this.uPreCrop, 1.0);
+    if (this.uPreStep) gl.uniform2f(this.uPreStep, 0, step);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // 恢复默认帧缓冲与视口
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.outWidth, this.outHeight);
+  }
+
   /**
-   * 按视口宽高比更新轻量化输出画布尺寸（最长边上限 256px，确保稳跑 60/120 FPS）
+   * 按视口宽高比更新极轻量级输出画布尺寸（最长边上限 128px，不乘 DPR）
    * @param width - 容器 CSS 宽度
    * @param height - 容器 CSS 高度
    */
@@ -326,35 +331,35 @@ export class BackgroundGpu {
       this.canvas.height = targetH;
       this.outWidth = targetW;
       this.outHeight = targetH;
+      this.gl.viewport(0, 0, targetW, targetH);
     }
   }
 
   /**
-   * 上传新封面缩略图至 GPU，并与上一张封面保留双纹理供交叉淡入
+   * 上传新封面缩略图并一次性烘焙高斯模糊缓存纹理
    * @param source - 经色彩谐和后的封面缩略图画布
    */
   setCover(source: HTMLCanvasElement): void {
     const gl = this.gl;
     if (this.hasCover) {
-      // 交换双缓冲纹理，避免整张纹理拷贝开销
-      const tmp = this.prevCoverTex;
-      this.prevCoverTex = this.currCoverTex;
-      this.currCoverTex = tmp;
+      const tmp = this.prevBlurred;
+      this.prevBlurred = this.currBlurred;
+      this.currBlurred = tmp;
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.currCoverTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.rawCoverTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    this.bakeBlurredCover(this.currBlurred);
     if (!this.hasCover) {
-      gl.bindTexture(gl.TEXTURE_2D, this.prevCoverTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      this.bakeBlurredCover(this.prevBlurred);
       this.hasCover = true;
     }
   }
 
-  /** 切歌过渡结束后无需继续采样旧封面，直接保持单纹理采样路径 */
+  /** 切歌过渡结束后无需继续采样旧封面 */
   finishCoverTransition(): void {}
 
   /**
-   * 执行 4-Pass 极轻量级 Apple Music 流体背景渲染
+   * 每帧仅 1 个 DrawCall、0 次 FBO 切换的 Apple Music 流体渲染
    * @param frame - 当前帧参数
    */
   render(frame: Frame): void {
@@ -372,54 +377,28 @@ export class BackgroundGpu {
       : 1;
     const beat = Number.isFinite(frame.beat) ? Math.min(1, Math.max(0, frame.beat)) : 0;
     const imageScale = Number.isFinite(frame.imageScale) ? frame.imageScale : 1;
-    const morph = 0.5 - 0.5 * Math.cos(timeSec * 0.24);
+    const morph = 0.5 - 0.5 * Math.cos(timeSec * 0.22);
 
-    // Pass 1: Catmull-Clark 流体网格 -> FBO A (128×128 或 160×160)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA.fbo);
-    gl.viewport(0, 0, this.fboSize, this.fboSize);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(this.meshProgram);
     gl.bindVertexArray(this.mesh.vao);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.prevCoverTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.prevBlurred.tex);
     gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.currCoverTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.currBlurred.tex);
 
     if (this.uMeshMorph) gl.uniform1f(this.uMeshMorph, morph);
     if (this.uMeshTime) gl.uniform1f(this.uMeshTime, timeSec);
-    if (this.uMeshScale) gl.uniform1f(this.uMeshScale, imageScale * (1.0 + beat * 0.045));
+    if (this.uMeshScale) gl.uniform1f(this.uMeshScale, imageScale * (1.0 + beat * 0.04));
     if (this.uMeshLyricsMix) gl.uniform1f(this.uMeshLyricsMix, lyricsMix);
     if (this.uMeshCoverMix) gl.uniform1f(this.uMeshCoverMix, coverMix);
     if (this.uMeshBeat) gl.uniform1f(this.uMeshBeat, beat);
+    if (this.uMeshMono) gl.uniform1f(this.uMeshMono, frame.monochromeMix);
+    if (this.uMeshAvgLuma) gl.uniform1f(this.uMeshAvgLuma, frame.avgLuma);
+    if (this.uMeshLight) gl.uniform1f(this.uMeshLight, frame.light ? 1 : 0);
 
     gl.drawElements(gl.TRIANGLES, this.mesh.indexCount, gl.UNSIGNED_SHORT, 0);
-
-    // Pass 2: 水平分离高斯模糊 (FBO A -> FBO B)
-    const texelStep = 1.0 / this.fboSize;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboB.fbo);
-    gl.useProgram(this.blurProgram);
-    gl.bindVertexArray(this.quadVao);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.fboA.tex);
-    if (this.uBlurStep) gl.uniform2f(this.uBlurStep, texelStep, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    // Pass 3: 垂直分离高斯模糊 (FBO B -> FBO A)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboA.fbo);
-    gl.bindTexture(gl.TEXTURE_2D, this.fboB.tex);
-    if (this.uBlurStep) gl.uniform2f(this.uBlurStep, 0, texelStep);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-    // Pass 4: Apple Music 鲜艳度与明暗雕塑输出到默认画布
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.outWidth, this.outHeight);
-    gl.useProgram(this.compositeProgram);
-    gl.bindTexture(gl.TEXTURE_2D, this.fboA.tex);
-    if (this.uCompMono) gl.uniform1f(this.uCompMono, frame.monochromeMix);
-    if (this.uCompBeat) gl.uniform1f(this.uCompBeat, beat);
-    if (this.uCompLyricsMix) gl.uniform1f(this.uCompLyricsMix, lyricsMix);
-    if (this.uCompLight) gl.uniform1f(this.uCompLight, frame.light ? 1 : 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /** 释放所有 WebGL 程序、帧缓冲、网格与纹理资源 */
@@ -430,14 +409,14 @@ export class BackgroundGpu {
     this.disposeMesh(this.mesh);
     gl.deleteBuffer(this.quadVbo);
     gl.deleteVertexArray(this.quadVao);
-    gl.deleteFramebuffer(this.fboA.fbo);
-    gl.deleteTexture(this.fboA.tex);
-    gl.deleteFramebuffer(this.fboB.fbo);
-    gl.deleteTexture(this.fboB.tex);
-    gl.deleteTexture(this.prevCoverTex);
-    gl.deleteTexture(this.currCoverTex);
+    gl.deleteTexture(this.rawCoverTex);
+    gl.deleteFramebuffer(this.scratchFbo.fbo);
+    gl.deleteTexture(this.scratchFbo.tex);
+    gl.deleteFramebuffer(this.prevBlurred.fbo);
+    gl.deleteTexture(this.prevBlurred.tex);
+    gl.deleteFramebuffer(this.currBlurred.fbo);
+    gl.deleteTexture(this.currBlurred.tex);
+    gl.deleteProgram(this.preblurProgram);
     gl.deleteProgram(this.meshProgram);
-    gl.deleteProgram(this.blurProgram);
-    gl.deleteProgram(this.compositeProgram);
   }
 }

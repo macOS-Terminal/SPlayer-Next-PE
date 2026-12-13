@@ -66,7 +66,7 @@ function syncState(): void {
     visible,
     playing: props.playing,
     hasLyrics: props.hasLyric,
-    fps: Math.max(60, props.fps),
+    fps: props.fps > 0 ? props.fps : 60,
     flowSpeed: props.flowSpeed,
     renderScale: props.renderScale,
     // 全屏播放器使用白色歌词与暗色材质，不跟随设置页面的明暗主题
@@ -117,6 +117,7 @@ onBeforeUnmount(() => {
   <div
     ref="wrapper"
     class="absolute inset-0 overflow-hidden pointer-events-none"
+    style="contain: strict; will-change: transform; transform: translateZ(0)"
     aria-hidden="true"
   />
 </template>
