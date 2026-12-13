@@ -12,7 +12,6 @@ const DEFAULT_GUIDE_VOCAL_GAIN = 0.12;
 interface VocalIpcPayload {
   enabled: boolean;
   vocalGain: number;
-  accompanimentGain: number;
 }
 
 /**
@@ -59,14 +58,10 @@ export const useKaraokeVocal = () => {
       while (pendingPayload) {
         const next = pendingPayload;
         pendingPayload = null;
-        const key = `${next.enabled ? 1 : 0}:${next.vocalGain.toFixed(5)}:${next.accompanimentGain.toFixed(3)}`;
+        const key = `${next.enabled ? 1 : 0}:${next.vocalGain.toFixed(5)}`;
         if (key === lastSentKey) continue;
         try {
-          await window.api.player.setVocalIsolation(
-            next.enabled,
-            next.vocalGain,
-            next.accompanimentGain,
-          );
+          await window.api.player.setVocalIsolation(next.enabled, next.vocalGain);
           lastSentKey = key;
         } catch {
           /* 引擎未就绪时清空缓存键，下一次设置会重试 */
@@ -84,7 +79,6 @@ export const useKaraokeVocal = () => {
     pendingPayload = {
       enabled: enabled.value,
       vocalGain: perceivedGain,
-      accompanimentGain: 1,
     };
     await flushIpc();
   };

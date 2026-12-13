@@ -1008,18 +1008,15 @@ export const registerPlayerIpc = (): void => {
     }
   });
 
-  // 设置人声分离（K歌）：人声 / 伴奏增益 0..1
-  ipcMain.handle(
-    "player:setVocalIsolation",
-    (_event, enabled: boolean, vocalGain: number, accompanimentGain: number) => {
-      try {
-        getPlayer().setVocalIsolation(enabled, vocalGain, accompanimentGain);
-        return { success: true };
-      } catch (error) {
-        return fail(ErrorCode.UNKNOWN, error);
-      }
-    },
-  );
+  // 设置人声分离（K歌）：原唱人声增益 0..1
+  ipcMain.handle("player:setVocalIsolation", (_event, enabled: boolean, vocalGain: number) => {
+    try {
+      getPlayer().setVocalIsolation(enabled, vocalGain);
+      return { success: true };
+    } catch (error) {
+      return fail(ErrorCode.UNKNOWN, error);
+    }
+  });
 
   // 设置前级增益（dB）
   ipcMain.handle("player:setPreampGain", (_event, preampDb: number) => {

@@ -224,9 +224,9 @@ const api = {
     // 更新均衡器各频段增益（dB 数组，长度 10）
     setEqualizerBands: (gainsDb: number[]) =>
       ipcRenderer.invoke("player:setEqualizerBands", gainsDb),
-    // 设置人声分离（K歌）：人声 / 伴奏增益 0..1
-    setVocalIsolation: (enabled: boolean, vocalGain: number, accompanimentGain: number) =>
-      ipcRenderer.invoke("player:setVocalIsolation", enabled, vocalGain, accompanimentGain),
+    // 设置人声分离（K歌）：原唱人声增益 0..1
+    setVocalIsolation: (enabled: boolean, vocalGain: number) =>
+      ipcRenderer.invoke("player:setVocalIsolation", enabled, vocalGain),
     // 设置前级增益（dB）
     setPreampGain: (preampDb: number) => ipcRenderer.invoke("player:setPreampGain", preampDb),
     // 设置播放速度（0.5 ~ 2.0），引擎侧自动 clamp

@@ -479,12 +479,8 @@ export interface PlayerApi {
   setEqualizerEnabled: (enabled: boolean) => Promise<IpcResponse>;
   /** 更新均衡器各频段增益（dB 数组，长度 10） */
   setEqualizerBands: (gainsDb: number[]) => Promise<IpcResponse>;
-  /** 设置人声分离（K歌）：人声 / 伴奏增益 0..1 */
-  setVocalIsolation: (
-    enabled: boolean,
-    vocalGain: number,
-    accompanimentGain: number,
-  ) => Promise<IpcResponse>;
+  /** 设置人声分离（K歌）：原唱人声增益 0..1 */
+  setVocalIsolation: (enabled: boolean, vocalGain: number) => Promise<IpcResponse>;
   /** 设置前级增益（dB） */
   setPreampGain: (preampDb: number) => Promise<IpcResponse>;
   /** 设置播放速度（0.5 ~ 2.0） */

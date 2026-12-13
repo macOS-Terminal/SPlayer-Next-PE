@@ -1,4 +1,4 @@
-//! 实时人声 / 伴奏分离 DSP（基于复数相干性 ITD 相位对齐、双支路逐采样平滑与空间混响抑制的 STFT 处理）
+//! 实时 K 歌人声消除 / 衰减 DSP（基于复数相干性 ITD 相位对齐、逐采样平滑与空间混响抑制的 STFT 处理）
 
 use parking_lot::Mutex;
 use rustfft::num_complex::Complex32;
@@ -18,7 +18,7 @@ const DELAY_LEN: usize = FFT_SIZE - HOP_SIZE;
 const BYPASS_RING_LEN: usize = DELAY_LEN + 3 * HOP_SIZE;
 /// 有效正频率 bin 数量（含 DC 与 Nyquist）
 const BINS: usize = FFT_SIZE / 2 + 1;
-/// 人声/伴奏增益二级平滑时间常数（秒，45ms 临界阻尼感，兼顾跟手与无阶梯感）
+/// 人声增益二级平滑时间常数（秒，45ms 临界阻尼感，兼顾跟手与无阶梯感）
 const GAIN_SMOOTH_SECONDS: f32 = 0.045;
 /// 启停干湿跨接淡入淡出时间常数（秒）
 const MIX_SMOOTH_SECONDS: f32 = 0.020;
@@ -39,7 +39,6 @@ const VOCAL_SUBBANDS_HZ: [(f32, f32); 5] = [
 pub struct VocalSettings {
     enabled: AtomicBool,
     vocal_gain: AtomicU32,
-    accompaniment_gain: AtomicU32,
 }
 
 impl Default for VocalSettings {
@@ -47,7 +46,6 @@ impl Default for VocalSettings {
         Self {
             enabled: AtomicBool::new(false),
             vocal_gain: AtomicU32::new(1.0_f32.to_bits()),
-            accompaniment_gain: AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 }
@@ -58,24 +56,16 @@ impl VocalSettings {
         Self::default()
     }
 
-    /// 更新开关与人声/伴奏增益
-    /// @param enabled - 是否启用 K 歌分离（开启期间拖动滑块到 1.0 亦保持管线预热，杜绝重置咔哒声）
-    /// @param vocal_gain - 人声增益（0.0..=1.0）
-    /// @param accompaniment_gain - 伴奏增益（0.0..=1.0）
-    pub fn set(&self, enabled: bool, vocal_gain: f32, accompaniment_gain: f32) {
+    /// 更新开关与原唱人声增益
+    /// @param enabled - 是否启用 K 歌管线（开启期间拖动滑块到 1.0 亦保持管线预热，杜绝重置咔哒声）
+    /// @param vocal_gain - 原唱人声增益（0.0..=1.0）
+    pub fn set(&self, enabled: bool, vocal_gain: f32) {
         let vocal = if vocal_gain.is_finite() {
             vocal_gain.clamp(0.0, 1.0)
         } else {
             1.0
         };
-        let accompaniment = if accompaniment_gain.is_finite() {
-            accompaniment_gain.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
         self.vocal_gain.store(vocal.to_bits(), Ordering::Relaxed);
-        self.accompaniment_gain
-            .store(accompaniment.to_bits(), Ordering::Relaxed);
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
@@ -84,15 +74,12 @@ impl VocalSettings {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    /// 读取当前有效增益（旁路状态下统一返回 `(1.0, 1.0)`）
-    pub fn gains(&self) -> (f32, f32) {
+    /// 读取当前有效原唱人声增益（旁路状态下统一返回 `1.0`）
+    pub fn vocal_gain(&self) -> f32 {
         if !self.is_active() {
-            return (1.0, 1.0);
+            return 1.0;
         }
-        (
-            f32::from_bits(self.vocal_gain.load(Ordering::Relaxed)),
-            f32::from_bits(self.accompaniment_gain.load(Ordering::Relaxed)),
-        )
+        f32::from_bits(self.vocal_gain.load(Ordering::Relaxed))
     }
 }
 
@@ -169,11 +156,9 @@ pub struct VocalSeparator {
     spatial_detect: f32,
     perc_guard_smooth: f32,
     inst_guard_smooth: f32,
-    /// 二级平滑人声/伴奏增益（S 曲线逐采样过渡，消除阶梯与拉链声）
+    /// 二级平滑人声增益（S 曲线逐采样过渡，消除阶梯与拉链声）
     v_gain_stage1: f32,
     v_gain_stage2: f32,
-    a_gain_stage1: f32,
-    a_gain_stage2: f32,
     wet_mix: f32,
 }
 
@@ -291,8 +276,6 @@ impl VocalSeparator {
             inst_guard_smooth: 1.0,
             v_gain_stage1: 1.0,
             v_gain_stage2: 1.0,
-            a_gain_stage1: 1.0,
-            a_gain_stage2: 1.0,
             wet_mix: 0.0,
         }
     }
@@ -300,25 +283,17 @@ impl VocalSeparator {
     /// 原地处理交错 PCM 采样块（标准立体声兼容接口）
     /// @param samples - 交错音频样本缓冲区
     /// @param channels - 实际交错声道数
-    /// @param vocal_gain - 目标人声增益（0.0..=1.0）
-    /// @param accompaniment_gain - 目标伴奏增益（0.0..=1.0）
-    pub fn process(
-        &mut self,
-        samples: &mut [f32],
-        channels: u16,
-        vocal_gain: f32,
-        accompaniment_gain: f32,
-    ) {
-        let enabled = vocal_gain < 0.999 || accompaniment_gain < 0.999;
-        self.process_with_options(samples, channels, enabled, vocal_gain, accompaniment_gain, false);
+    /// @param vocal_gain - 目标原唱人声增益（0.0..=1.0）
+    pub fn process(&mut self, samples: &mut [f32], channels: u16, vocal_gain: f32) {
+        let enabled = vocal_gain < 0.999;
+        self.process_with_options(samples, channels, enabled, vocal_gain, false);
     }
 
     /// 原地处理交错 PCM 采样块（支持显式启停态与 Dolby Atmos 空间音频提示）
     /// @param samples - 交错音频样本缓冲区
     /// @param channels - 实际交错声道数
     /// @param enabled - K 歌管线是否处于启用状态
-    /// @param vocal_gain - 目标人声增益（0.0..=1.0）
-    /// @param accompaniment_gain - 目标伴奏增益（0.0..=1.0）
+    /// @param vocal_gain - 目标原唱人声增益（0.0..=1.0）
     /// @param is_spatial - 当前是否处于 Dolby Atmos JOC 空间双耳渲染
     pub fn process_with_options(
         &mut self,
@@ -326,7 +301,6 @@ impl VocalSeparator {
         channels: u16,
         enabled: bool,
         vocal_gain: f32,
-        accompaniment_gain: f32,
         is_spatial: bool,
     ) {
         if samples.is_empty() || channels == 0 {
@@ -338,19 +312,14 @@ impl VocalSeparator {
         } else {
             1.0
         };
-        let target_a = if enabled && accompaniment_gain.is_finite() {
-            accompaniment_gain.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
 
         // 单声道没有立体声方位信息，只做平滑增益调节，避免破坏音色
         if channels == 1 {
-            let active = enabled && (target_v < 0.999 || target_a < 0.999);
+            let active = enabled && target_v < 0.999;
             if !active && self.wet_mix <= 1e-4 {
                 return;
             }
-            let mono_gain = 0.5 * (target_v + target_a);
+            let mono_gain = 0.5 * (target_v + 1.0);
             let coeff = smooth_coeff(self.sample_rate, GAIN_SMOOTH_SECONDS);
             let target_mix = if active { 1.0 } else { 0.0 };
             for sample in samples.iter_mut() {
@@ -379,8 +348,6 @@ impl VocalSeparator {
             }
             self.v_gain_stage1 = 1.0;
             self.v_gain_stage2 = 1.0;
-            self.a_gain_stage1 = 1.0;
-            self.a_gain_stage2 = 1.0;
             return;
         }
 
@@ -409,8 +376,6 @@ impl VocalSeparator {
             // 二级级联指数平滑（临界阻尼 S 曲线手感），逐采样推进无任何 HOP 量化阶梯
             self.v_gain_stage1 += (target_v - self.v_gain_stage1) * gain_coeff;
             self.v_gain_stage2 += (self.v_gain_stage1 - self.v_gain_stage2) * gain_coeff;
-            self.a_gain_stage1 += (target_a - self.a_gain_stage1) * gain_coeff;
-            self.a_gain_stage2 += (self.a_gain_stage1 - self.a_gain_stage2) * gain_coeff;
 
             self.in_pending_l.push_back(dry_l);
             self.in_pending_r.push_back(dry_r);
@@ -427,13 +392,11 @@ impl VocalSeparator {
                 let aligned_dry_l = self.dry_delay_l.pop_front().unwrap_or(dry_l);
                 let aligned_dry_r = self.dry_delay_r.pop_front().unwrap_or(dry_r);
 
-                // 时域双支路逐采样混合：out = aligned_dry * g_acc + voc * (g_voc - g_acc)
-                // 当 g_voc = g_acc = 1.0 时数学恒等于 aligned_dry（零染色、零相位畸变）
-                let g_v = self.v_gain_stage2;
-                let g_a = self.a_gain_stage2;
-                let diff_g = g_v - g_a;
-                let wet_l = aligned_dry_l * g_a + voc_l * diff_g;
-                let wet_r = aligned_dry_r * g_a + voc_r * diff_g;
+                // 时域逐采样衰减原唱支路：out = aligned_dry - voc * (1.0 - g_voc)
+                // 当 g_voc = 1.0 时数学恒等于 aligned_dry（零染色、零相位畸变）
+                let atten = 1.0 - self.v_gain_stage2;
+                let wet_l = aligned_dry_l - voc_l * atten;
+                let wet_r = aligned_dry_r - voc_r * atten;
 
                 samples[base] = dry_l + (wet_l - dry_l) * self.wet_mix;
                 samples[base + 1] = dry_r + (wet_r - dry_r) * self.wet_mix;
@@ -518,8 +481,6 @@ impl VocalSeparator {
         self.inst_guard_smooth = 1.0;
         self.v_gain_stage1 = 1.0;
         self.v_gain_stage2 = 1.0;
-        self.a_gain_stage1 = 1.0;
-        self.a_gain_stage2 = 1.0;
         self.wet_mix = 0.0;
     }
 
@@ -1036,15 +997,8 @@ impl VocalChain {
             return;
         };
         let enabled = self.settings.is_active();
-        let (vocal, accompaniment) = self.settings.gains();
-        separator.process_with_options(
-            samples,
-            self.channels,
-            enabled,
-            vocal,
-            accompaniment,
-            is_spatial,
-        );
+        let vocal = self.settings.vocal_gain();
+        separator.process_with_options(samples, self.channels, enabled, vocal, is_spatial);
     }
 }
 
@@ -1097,11 +1051,10 @@ mod tests {
         stereo: &mut [f32],
         chunk_frames: usize,
         vocal_gain: f32,
-        acc_gain: f32,
     ) {
         let step = chunk_frames * 2;
         for chunk in stereo.chunks_mut(step) {
-            separator.process(chunk, 2, vocal_gain, acc_gain);
+            separator.process(chunk, 2, vocal_gain);
         }
     }
 
@@ -1119,7 +1072,7 @@ mod tests {
             samples.push(r);
         }
 
-        feed_stereo_chunks(&mut separator, &mut samples, 333, 0.99, 0.99);
+        feed_stereo_chunks(&mut separator, &mut samples, 333, 0.99);
 
         let skip = rate as usize / 2 * 2;
         let mut max_err = 0.0_f32;
@@ -1143,7 +1096,7 @@ mod tests {
             samples.push(v);
         }
 
-        feed_stereo_chunks(&mut separator, &mut samples, 777, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 777, 0.0);
         let tail = &samples[frames..];
         assert!(
             rms(tail) < 0.04,
@@ -1157,7 +1110,7 @@ mod tests {
         let rate = 48_000;
         let mut separator = VocalSeparator::new(rate, 2);
         let frames = rate as usize * 2;
-        let mut vocal_only = Vec::with_capacity(frames * 2);
+        let mut vocal_ref = Vec::with_capacity(frames * 2);
         let mut acc_only = Vec::with_capacity(frames * 2);
         let mut mix = Vec::with_capacity(frames * 2);
         for i in 0..frames {
@@ -1166,8 +1119,8 @@ mod tests {
             let v_reverb = (TAU * 440.0 * (t - 0.0002)).sin() * 0.04;
             let vl = v_core + v_reverb;
             let vr = v_core - v_reverb;
-            vocal_only.push(vl);
-            vocal_only.push(vr);
+            vocal_ref.push(vl);
+            vocal_ref.push(vr);
 
             let bass = (TAU * 65.0 * t).sin() * 0.35;
             let side = (TAU * 900.0 * t).sin() * 0.32;
@@ -1180,10 +1133,10 @@ mod tests {
             mix.push(vr + ar);
         }
 
-        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0);
         let mut acc_separator = VocalSeparator::new(rate, 2);
         let mut acc_processed = acc_only.clone();
-        feed_stereo_chunks(&mut acc_separator, &mut acc_processed, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut acc_separator, &mut acc_processed, 512, 0.0);
 
         let tail_start = frames;
         let diff: Vec<f32> = mix[tail_start..]
@@ -1191,7 +1144,7 @@ mod tests {
             .zip(&acc_processed[tail_start..])
             .map(|(y, a)| y - a)
             .collect();
-        let vocal_in_rms = rms(&vocal_only[tail_start..]);
+        let vocal_in_rms = rms(&vocal_ref[tail_start..]);
         let residual_ratio = rms(&diff) / vocal_in_rms.max(1e-6);
         assert!(
             residual_ratio <= 0.10,
@@ -1213,56 +1166,12 @@ mod tests {
             samples.push(bass - side);
         }
 
-        feed_stereo_chunks(&mut separator, &mut samples, 513, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 513, 0.0);
         let tail = &samples[frames..];
         let level = rms(tail);
         assert!(
             level > 0.38,
             "bass + side accompaniment was attenuated: {level}"
-        );
-    }
-
-    #[test]
-    fn vocal_only_removes_side_signal() {
-        let rate = 48_000;
-        let mut separator = VocalSeparator::new(rate, 2);
-        let frames = rate as usize * 2;
-        let mut samples = Vec::with_capacity(frames * 2);
-        for i in 0..frames {
-            let t = i as f32 / rate as f32;
-            let side = (TAU * 1000.0 * t).sin() * 0.6;
-            samples.push(side);
-            samples.push(-side);
-        }
-
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 1.0, 0.0);
-        let tail = &samples[frames..];
-        assert!(
-            rms(tail) < 0.05,
-            "side signal leaked into vocal-only output: {}",
-            rms(tail)
-        );
-    }
-
-    #[test]
-    fn vocal_only_keeps_center_vocal() {
-        let rate = 48_000;
-        let mut separator = VocalSeparator::new(rate, 2);
-        let frames = rate as usize * 2;
-        let mut samples = Vec::with_capacity(frames * 2);
-        for i in 0..frames {
-            let t = i as f32 / rate as f32;
-            let center = (TAU * 1200.0 * t).sin() * 0.6;
-            samples.push(center);
-            samples.push(center);
-        }
-
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 1.0, 0.0);
-        let tail = &samples[frames..];
-        assert!(
-            rms(tail) > 0.35,
-            "center vocal attenuated too much: {}",
-            rms(tail)
         );
     }
 
@@ -1280,7 +1189,7 @@ mod tests {
             samples.push(v);
         }
 
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
         let tail = &samples[frames..];
         assert!(
             rms(tail) < 0.025,
@@ -1312,7 +1221,7 @@ mod tests {
             mix.push(v + ar);
         }
 
-        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0);
         let tail = &mix[frames..];
         let acc_tail = &acc_only[frames..];
         let preservation = rms(tail) / rms(acc_tail).max(1e-6);
@@ -1335,7 +1244,7 @@ mod tests {
                 samples.push(s);
                 samples.push(s);
             }
-            feed_stereo_chunks(&mut separator, &mut samples, 512, 0.3, 1.0);
+            feed_stereo_chunks(&mut separator, &mut samples, 512, 0.3);
             rms(&samples[frames..]) / rms(&vec![0.5_f32; 2])
         };
 
@@ -1363,7 +1272,7 @@ mod tests {
             ref_side.push(side_bgm);
         }
 
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
         let tail = &samples[frames..];
         let out_side: Vec<f32> = tail
             .chunks_exact(2)
@@ -1395,7 +1304,7 @@ mod tests {
             mix.push(v + piano_r);
         }
 
-        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.1, 1.0);
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.1);
         let tail = &mix[frames..];
         let acc_tail = &acc_only[frames..];
         let preservation = rms(tail) / rms(acc_tail).max(1e-6);
@@ -1410,7 +1319,7 @@ mod tests {
         let rate = 48_000;
         let mut separator = VocalSeparator::new(rate, 2);
         let frames = rate as usize * 2;
-        let mut vocal_only = Vec::with_capacity(frames * 2);
+        let mut vocal_ref = Vec::with_capacity(frames * 2);
         let mut acc_only = Vec::with_capacity(frames * 2);
         let mut mix = Vec::with_capacity(frames * 2);
         for i in 0..frames {
@@ -1419,8 +1328,8 @@ mod tests {
             let v_rev = (TAU * 330.0 * t).cos() * 0.08 + (TAU * 1980.0 * t).cos() * 0.05;
             let vl = v_dry + v_rev;
             let vr = v_dry - v_rev;
-            vocal_only.push(vl);
-            vocal_only.push(vr);
+            vocal_ref.push(vl);
+            vocal_ref.push(vr);
 
             let bass = (TAU * 75.0 * t).sin() * 0.30;
             let piano_l = (TAU * 710.0 * t).sin() * 0.26;
@@ -1435,10 +1344,10 @@ mod tests {
             mix.push(vr + ar);
         }
 
-        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut mix, 512, 0.0);
         let mut acc_sep = VocalSeparator::new(rate, 2);
         let mut acc_proc = acc_only.clone();
-        feed_stereo_chunks(&mut acc_sep, &mut acc_proc, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut acc_sep, &mut acc_proc, 512, 0.0);
 
         let tail_start = frames;
         let residual: Vec<f32> = mix[tail_start..]
@@ -1446,7 +1355,7 @@ mod tests {
             .zip(&acc_proc[tail_start..])
             .map(|(y, a)| y - a)
             .collect();
-        let residual_ratio = rms(&residual) / rms(&vocal_only[tail_start..]).max(1e-6);
+        let residual_ratio = rms(&residual) / rms(&vocal_ref[tail_start..]).max(1e-6);
         assert!(
             residual_ratio <= 0.10,
             "expected dense-chorus vocal + reverb residual <= 10%, got {residual_ratio:.4}"
@@ -1463,22 +1372,20 @@ mod tests {
     fn vocal_settings_toggles_and_gains_work() {
         let settings = VocalSettings::new();
         assert!(!settings.is_active());
-        assert_eq!(settings.gains(), (1.0, 1.0));
+        assert_eq!(settings.vocal_gain(), 1.0);
 
-        settings.set(true, 0.0, 1.0);
+        settings.set(true, 0.0);
         assert!(settings.is_active());
-        let (vocal, accompaniment) = settings.gains();
-        assert_eq!(vocal, 0.0);
-        assert_eq!(accompaniment, 1.0);
+        assert_eq!(settings.vocal_gain(), 0.0);
 
         // 开启态拉回 1.0 仍保持管线活跃，避免滑块拉顶反复复位产生咔哒声
-        settings.set(true, 1.0, 1.0);
+        settings.set(true, 1.0);
         assert!(settings.is_active());
-        assert_eq!(settings.gains(), (1.0, 1.0));
+        assert_eq!(settings.vocal_gain(), 1.0);
 
-        settings.set(false, 0.0, 0.0);
+        settings.set(false, 0.0);
         assert!(!settings.is_active());
-        assert_eq!(settings.gains(), (1.0, 1.0));
+        assert_eq!(settings.vocal_gain(), 1.0);
     }
 
     #[test]
@@ -1499,7 +1406,7 @@ mod tests {
             samples.push(r);
         }
         let original_tail_rms = rms(&samples[frames..]);
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
         let tail = &samples[frames..];
         let preservation = rms(tail) / original_tail_rms.max(1e-6);
         assert!(
@@ -1529,7 +1436,7 @@ mod tests {
             samples.push(v_mid + v_side + bgm_mid + bgm_side);
             samples.push(v_mid - v_side + bgm_mid - bgm_side);
         }
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
         let corr = stereo_corr(&samples[frames..]);
         assert!(
             corr >= -0.15,
@@ -1575,7 +1482,7 @@ mod tests {
         let in_rms = rms(&voc_samples[frames..]);
         let mut sep_voc = VocalSeparator::new(rate, 2);
         for chunk in voc_samples.chunks_mut(512 * 2) {
-            sep_voc.process_with_options(chunk, 2, true, 0.0, 1.0, true);
+            sep_voc.process_with_options(chunk, 2, true, 0.0, true);
         }
         let residual = rms(&voc_samples[frames..]) / in_rms.max(1e-6);
         assert!(
@@ -1585,7 +1492,7 @@ mod tests {
 
         let mut sep_mix = VocalSeparator::new(rate, 2);
         for chunk in mix_samples.chunks_mut(512 * 2) {
-            sep_mix.process_with_options(chunk, 2, true, 0.0, 1.0, true);
+            sep_mix.process_with_options(chunk, 2, true, 0.0, true);
         }
         let corr = stereo_corr(&mix_samples[frames..]);
         assert!(
@@ -1611,7 +1518,7 @@ mod tests {
             samples.push(chord);
         }
         let in_rms = rms(&samples[frames..]);
-        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0, 1.0);
+        feed_stereo_chunks(&mut separator, &mut samples, 512, 0.0);
         let preservation = rms(&samples[frames..]) / in_rms.max(1e-6);
         assert!(
             preservation >= 0.85,
@@ -1637,10 +1544,10 @@ mod tests {
         for (idx, chunk) in samples.chunks_mut(256 * 2).enumerate() {
             let t_sec = (idx * 256) as f32 / rate as f32;
             if t_sec < 0.5 {
-                separator.process_with_options(chunk, 2, false, 1.0, 1.0, false);
+                separator.process_with_options(chunk, 2, false, 1.0, false);
             } else {
                 let sweep = (1.0 - ((t_sec - 0.5) * 1.3).min(1.0)).max(0.0);
-                separator.process_with_options(chunk, 2, true, sweep, 1.0, false);
+                separator.process_with_options(chunk, 2, true, sweep, false);
             }
         }
 

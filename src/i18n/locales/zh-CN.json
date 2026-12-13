@@ -638,8 +638,6 @@
     "hideRuby": "隐藏 Ruby 注音",
     "showPinyin": "显示拼音",
     "hidePinyin": "隐藏拼音",
-    "vocalOnly": "仅人声",
-    "accompanimentOff": "伴奏已消除",
     "karaokeHint": "上下拖动调节原唱音量",
     "lyric": "歌词"
   },

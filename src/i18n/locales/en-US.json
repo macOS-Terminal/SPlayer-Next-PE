@@ -638,8 +638,6 @@
     "hideRuby": "Hide Ruby",
     "showPinyin": "Show Pinyin",
     "hidePinyin": "Hide Pinyin",
-    "vocalOnly": "Vocals only",
-    "accompanimentOff": "Backing removed",
     "karaokeHint": "Drag to adjust the original vocal level",
     "lyric": "Lyrics"
   },

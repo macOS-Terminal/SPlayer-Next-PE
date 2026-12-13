@@ -134,13 +134,10 @@ impl AudioPlayer {
         self.inner.lock().set_equalizer_bands(&bands);
     }
 
-    /// 设置人声分离（K歌「可调整人声」）
-    ///
-    /// vocal_gain = 1 / accompaniment_gain = 1 时完全旁路；
-    /// vocal_gain = 0 得到纯伴奏（消除人声），accompaniment_gain = 0 得到纯人声（消除 BGM）。
+    /// 设置人声分离（K歌「可调整人声」，0.0 = 尽量消除原唱，1.0 = 保留原曲）
     #[napi]
-    pub fn set_vocal_isolation(&self, enabled: bool, vocal_gain: f64, accompaniment_gain: f64) {
-        crate::dsp::vocal::settings().set(enabled, vocal_gain as f32, accompaniment_gain as f32);
+    pub fn set_vocal_isolation(&self, enabled: bool, vocal_gain: f64) {
+        crate::dsp::vocal::settings().set(enabled, vocal_gain as f32);
     }
 
     /// 获取均衡器各频段当前增益（dB）
