@@ -280,10 +280,11 @@ impl VocalSeparator {
         }
     }
 
-    /// 原地处理交错 PCM 采样块（标准立体声兼容接口）
+    /// 原地处理交错 PCM 采样块（仅测试使用的便捷入口，生产路径统一走 `process_with_options`）
     /// @param samples - 交错音频样本缓冲区
     /// @param channels - 实际交错声道数
     /// @param vocal_gain - 目标原唱人声增益（0.0..=1.0）
+    #[cfg(test)]
     pub fn process(&mut self, samples: &mut [f32], channels: u16, vocal_gain: f32) {
         let enabled = vocal_gain < 0.999;
         self.process_with_options(samples, channels, enabled, vocal_gain, false);
@@ -790,8 +791,7 @@ impl VocalSeparator {
             let b_0 = self.mask_raw[bin];
             let b_p1 = self.mask_raw[(bin + 1).min(BINS - 1)];
             let b_p2 = self.mask_raw[(bin + 2).min(BINS - 1)];
-            let spectral =
-                0.08 * b_m2 + 0.20 * b_m1 + 0.44 * b_0 + 0.20 * b_p1 + 0.08 * b_p2;
+            let spectral = 0.08 * b_m2 + 0.20 * b_m1 + 0.44 * b_0 + 0.20 * b_p1 + 0.08 * b_p2;
 
             let prev = self.mask_smoothed[bin];
             let alpha = if spectral > prev { 0.76 } else { 0.25 };
@@ -844,13 +844,17 @@ impl VocalSeparator {
 
             let eff_mid_mask = mask.max(tail_suppress);
             let mid_dom = (e_pm / (e_pm + e_ps + EPS)).clamp(0.0, 1.0);
-            let direct_side_rem =
-                reverb_strength * mask * smoothstep(dom_lo, dom_hi, mid_dom) * self.band_weights[bin];
+            let direct_side_rem = reverb_strength
+                * mask
+                * smoothstep(dom_lo, dom_hi, mid_dom)
+                * self.band_weights[bin];
             let tail_side_rem = tail_suppress * smoothstep(0.40, 0.75, balance);
             let side_remove = direct_side_rem.max(tail_side_rem).clamp(0.0, 0.96);
 
-            let voc_lp = self.bin_v_cand_l[bin] * eff_mid_mask + self.bin_s_orth_l[bin] * side_remove;
-            let voc_rp = self.bin_v_cand_r[bin] * eff_mid_mask + self.bin_s_orth_r[bin] * side_remove;
+            let voc_lp =
+                self.bin_v_cand_l[bin] * eff_mid_mask + self.bin_s_orth_l[bin] * side_remove;
+            let voc_rp =
+                self.bin_v_cand_r[bin] * eff_mid_mask + self.bin_s_orth_r[bin] * side_remove;
 
             let lp = self.buf_l[bin];
             let rp = self.buf_r[bin];
@@ -980,12 +984,6 @@ impl VocalChain {
         }
     }
 
-    /// 处理一段解码后的 PCM 缓冲（标准立体声入口）
-    /// @param samples - 待修改的交错音频采样切片
-    pub fn process(&self, samples: &mut [f32]) {
-        self.process_with_spatial(samples, false);
-    }
-
     /// 处理一段解码后的 PCM 缓冲，并传入当前是否处于 Dolby Atmos JOC 空间双耳渲染
     /// @param samples - 待修改的交错音频采样切片
     /// @param is_spatial - 是否正在运行 Dolby Atmos JOC 渲染
@@ -1080,7 +1078,10 @@ mod tests {
             let diff = (samples[i] - samples[i - 2]).abs();
             max_err = max_err.max(diff);
         }
-        assert!(max_err < 0.25, "adjacent delta too large (click?): {max_err}");
+        assert!(
+            max_err < 0.25,
+            "adjacent delta too large (click?): {max_err}"
+        );
     }
 
     #[test]
@@ -1183,8 +1184,7 @@ mod tests {
         let mut samples = Vec::with_capacity(frames * 2);
         for i in 0..frames {
             let t = i as f32 / rate as f32;
-            let v =
-                (TAU * 3200.0 * t).sin() * 0.5 + (TAU * 3200.0 * (t - 0.00015)).sin() * 0.05;
+            let v = (TAU * 3200.0 * t).sin() * 0.5 + (TAU * 3200.0 * (t - 0.00015)).sin() * 0.05;
             samples.push(v);
             samples.push(v);
         }
@@ -1463,10 +1463,8 @@ mod tests {
             let t = i as f32 / rate as f32;
             let vl = voc_fn(t);
             let vr = voc_fn((t - itd).max(0.0));
-            let rev_l =
-                0.10 * voc_fn((t - 0.019).max(0.0)) + 0.07 * voc_fn((t - 0.037).max(0.0));
-            let rev_r =
-                0.10 * voc_fn((t - 0.027).max(0.0)) - 0.07 * voc_fn((t - 0.043).max(0.0));
+            let rev_l = 0.10 * voc_fn((t - 0.019).max(0.0)) + 0.07 * voc_fn((t - 0.037).max(0.0));
+            let rev_r = 0.10 * voc_fn((t - 0.027).max(0.0)) - 0.07 * voc_fn((t - 0.043).max(0.0));
             let l = vl + rev_l;
             let r = vr + rev_r;
             voc_samples.push(l);
@@ -1564,7 +1562,8 @@ mod tests {
             "enabling or sweeping vocal gain caused a click/jump: max_delta={max_delta:.4}"
         );
         // 确认开启后的 32ms 窗口内音频能量连续，没有 0 填充断层
-        let post_enable_rms = rms(&samples[(rate as usize / 2 * 2)..(rate as usize / 2 + 1536) * 2]);
+        let post_enable_rms =
+            rms(&samples[(rate as usize / 2 * 2)..(rate as usize / 2 + 1536) * 2]);
         assert!(
             post_enable_rms > 0.20,
             "enabling karaoke caused a silence dropout: rms={post_enable_rms:.4}"
