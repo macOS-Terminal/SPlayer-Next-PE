@@ -36,6 +36,8 @@ pub struct Shared {
     decoded_buffer: Mutex<VecDeque<AudioChunk>>,
     decoded_capacity: AtomicUsize,
     preloading: AtomicBool,
+    /// 当前音轨是否正在进行 Dolby Atmos / JOC 对象渲染
+    joc_active: AtomicBool,
     decoded_condvar: Condvar,
     output_buffer: ArrayQueue<AudioChunk>,
     output_wait: Mutex<()>,
@@ -95,6 +97,7 @@ impl Shared {
     /// 根据对象渲染状态限制解码超前量，预载容量仍优先
     /// @param active - 是否正在对象渲染
     pub fn set_joc_active(&self, active: bool) {
+        self.joc_active.store(active, Ordering::Release);
         self.decoded_capacity.store(
             if active || self.preloading.load(Ordering::Acquire) {
                 2
@@ -104,6 +107,12 @@ impl Shared {
             Ordering::Relaxed,
         );
         self.decoded_condvar.notify_all();
+    }
+
+    /// 当前解码会话是否处于 Dolby Atmos / JOC 对象渲染状态
+    /// @returns 是否为空间音频对象渲染
+    pub fn is_joc_active(&self) -> bool {
+        self.joc_active.load(Ordering::Acquire)
     }
 
     /// 是否为尚未提交的备用解码链
@@ -126,6 +135,7 @@ impl Shared {
             decoded_buffer: Mutex::new(VecDeque::with_capacity(FRAME_BUFFER_CAPACITY)),
             decoded_capacity: AtomicUsize::new(FRAME_BUFFER_CAPACITY),
             preloading: AtomicBool::new(false),
+            joc_active: AtomicBool::new(false),
             decoded_condvar: Condvar::new(),
             output_buffer: ArrayQueue::new(OUTPUT_BUFFER_CAPACITY),
             output_wait: Mutex::new(()),

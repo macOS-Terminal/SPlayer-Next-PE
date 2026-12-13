@@ -9,6 +9,8 @@ struct DspState {
     stems: Option<StemProcessors>,
     /// K歌人声分离（仅在启用时消耗 CPU）
     vocal: Option<VocalChain>,
+    /// 当前音频是否处于 Dolby Atmos / JOC 空间音频双耳渲染
+    is_spatial: bool,
 }
 
 impl DspState {
@@ -20,6 +22,7 @@ impl DspState {
             scratch,
             stems: None,
             vocal: None,
+            is_spatial: false,
         }
     }
 }
@@ -73,7 +76,7 @@ fn process_audio_chunk(
 
         // 人声分离放在均衡器之后、变速之前：掩码按当前音色估计，变速不会破坏相位关系
         if let Some(vocal) = &state.vocal {
-            vocal.process(&mut chunk.player_samples);
+            vocal.process_with_spatial(&mut chunk.player_samples, state.is_spatial);
         }
 
         if stretched {
@@ -140,6 +143,7 @@ fn run_dsp_loop(
         } else if state.stems.is_none() {
             state.stems = Some(StemProcessors::new(shared.sample_rate(), shared.channels()));
         }
+        state.is_spatial = shared.is_joc_active();
         let chunk = process_audio_chunk(
             chunk,
             equalizer,

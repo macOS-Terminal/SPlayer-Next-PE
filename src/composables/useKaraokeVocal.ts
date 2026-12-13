@@ -3,8 +3,31 @@ import { useSettingsStore } from "@/stores/settings";
 /** K歌模式下最小人声增益（0% 即尽量消除中置人声） */
 const MIN_VOCAL_GAIN = 0;
 
+/** 滑块底部严格静音死区（在此之上连续 C1 过渡，消除跳变） */
+const SILENCE_DEADBAND = 0.015;
+
 /** K歌开启时的默认导唱滑块位置 */
 const DEFAULT_GUIDE_VOCAL_GAIN = 0.12;
+
+interface VocalIpcPayload {
+  enabled: boolean;
+  vocalGain: number;
+  accompanimentGain: number;
+}
+
+/**
+ * 将滑块位置映射为连续感知人声增益（底部死区严格静音，过渡无阶跃）
+ * @param enabled - 是否处于 K歌模式
+ * @param slider - 滑块位置（0..1）
+ * @returns 线性人声增益（0..1）
+ */
+export const mapKaraokeSliderToGain = (enabled: boolean, slider: number): number => {
+  if (!enabled) return 1;
+  const clamped = Math.min(1, Math.max(MIN_VOCAL_GAIN, slider));
+  if (clamped <= SILENCE_DEADBAND) return 0;
+  const normalized = (clamped - SILENCE_DEADBAND) / (1 - SILENCE_DEADBAND);
+  return Math.pow(normalized, 1.8);
+};
 
 /**
  * K歌人声分离控制（Apple Music Sing 风格：保留伴奏，实时将原唱从 0% 调至 100%）
@@ -24,21 +47,49 @@ export const useKaraokeVocal = () => {
   /** 是否真的在改变声音（按钮高亮依据） */
   const active = computed(() => enabled.value && sliderValue.value < 0.999);
 
-  /** 推送人声分离增益到音频引擎（低位滑块平滑收敛至严格静音并保持清晰人声频响） */
-  const applyToEngine = async (): Promise<void> => {
-    const perceivedGain = !enabled.value
-      ? 1
-      : sliderValue.value <= 0.02
-        ? 0
-        : Math.pow(sliderValue.value, 1.8);
+  /** IPC 串行合并队列：快速拖动时只保留最新目标值，避免并发乱序与主进程积压 */
+  let ipcInFlight = false;
+  let pendingPayload: VocalIpcPayload | null = null;
+  let lastSentKey = "";
+
+  const flushIpc = async (): Promise<void> => {
+    if (ipcInFlight) return;
+    ipcInFlight = true;
     try {
-      await window.api.player.setVocalIsolation(enabled.value && active.value, perceivedGain, 1);
-    } catch {
-      /* 引擎未就绪时忽略，下一次设置会重试 */
+      while (pendingPayload) {
+        const next = pendingPayload;
+        pendingPayload = null;
+        const key = `${next.enabled ? 1 : 0}:${next.vocalGain.toFixed(5)}:${next.accompanimentGain.toFixed(3)}`;
+        if (key === lastSentKey) continue;
+        try {
+          await window.api.player.setVocalIsolation(
+            next.enabled,
+            next.vocalGain,
+            next.accompanimentGain,
+          );
+          lastSentKey = key;
+        } catch {
+          /* 引擎未就绪时清空缓存键，下一次设置会重试 */
+          lastSentKey = "";
+        }
+      }
+    } finally {
+      ipcInFlight = false;
     }
   };
 
-  watch([enabled, active, sliderValue], () => void applyToEngine(), { immediate: true });
+  /** 推送人声分离增益到音频引擎（保持 K歌管线常热，拖到 100% 不重置 STFT） */
+  const applyToEngine = async (): Promise<void> => {
+    const perceivedGain = mapKaraokeSliderToGain(enabled.value, sliderValue.value);
+    pendingPayload = {
+      enabled: enabled.value,
+      vocalGain: perceivedGain,
+      accompanimentGain: 1,
+    };
+    await flushIpc();
+  };
+
+  watch([enabled, sliderValue], () => void applyToEngine(), { immediate: true });
 
   /**
    * 调整人声保留比例
