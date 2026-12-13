@@ -6,8 +6,8 @@ const MAX_OUTPUT_SIZE = 240;
 /** Apple Music 新版（modern）切歌预模糊封面纹理尺寸（64×64 RGBA8 = 16KB，常驻 GPU L1 缓存） */
 const PREBLUR_SIZE = 64;
 /** 预模糊高斯核半径与标准差（匹配正版 Apple Music 柔雾质感，消除封面锐边） */
-const BLUR_RADIUS = 10;
-const BLUR_SIGMA = 4.5;
+const BLUR_RADIUS = 8;
+const BLUR_SIGMA = 3.4;
 /** Apple Music 经典版（classic）固定绘制缓冲边长（256×256，与旧版源码一致） */
 const CLASSIC_BUFFER_SIZE = 256;
 

@@ -2,11 +2,12 @@
  * Apple Music 动态背景着色器集合（GLSL ES 3.00）
  *
  * 1. meshVertex / meshFragment（Apple Music 新版 modern）：
- *    1:1 复刻正版 Apple Music 4 层独立旋转预模糊封面多流线引擎：
- *    - 切歌时 CPU 一次性生成 64×64 超柔高斯预模糊封面纹理（仅 16KB，常驻 GPU L1 纹理缓存）；
+ *    1:1 复刻正版 Apple Music 4 层独立旋转预模糊封面多流线引擎（V11.3 实拍取色校准版）：
+ *    - 切歌时 CPU 一次性生成 64×64 柔雾高斯预模糊封面纹理（仅 16KB，常驻 GPU L1 纹理缓存，保留暗饱和点缀色不糊成灰）；
  *    - 零 FBO、单帧 1 次 DrawCall（240px 内部分辨率）稳跑 60/120 FPS，零颗粒噪点；
- *    - 多根随时间演变的双向流体波浪 + 4 层反向独立旋转缩放封面叠加，色彩随时间自然演变，
- *      保留《Divide》两处深黑坨坨透过半透明青蓝玻璃遮罩的真实质感，并对局部过浅高光与过深暗部做温和柔化。
+ *    - 4 层四象限分离锚定 + 反向公转缩放 + 多根随时间演变流体波浪，使暗部团块与点缀色自然分布于全屏多处而非集中单角；
+ *    - 基于 HSV 饱和度与主色色相距的局部权重提升，确保《We Don't Talk Anymore》暗绿外套等暗饱和区域清晰呈现；
+ *    - 相对封面均亮度的多区域暗部保留 + 实拍取色校准的深邃亮度曲线，兼顾高对比白色歌词与正版通透玻璃质感。
  *
  * 2. fluidVertex / fluidFragment（Apple Music 经典 classic）：
  *    完整保留旧版源码（SPlayer-Next-PE-source.zip）的 4 色单 Pass 域扭曲流体着色器，不做修改。
@@ -48,6 +49,23 @@ float lumaRgb(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+float hsvSat(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b));
+  float mn = min(c.r, min(c.g, c.b));
+  return (mx - mn) / max(mx, 0.08);
+}
+
+vec3 normDir(vec3 c) {
+  vec3 v = c + vec3(0.04);
+  return v / max(length(v), 1e-4);
+}
+
+float accentBoost(vec3 c, vec3 domDir) {
+  float s = hsvSat(c);
+  float hd = length(normDir(c) - domDir);
+  return 1.0 + 1.55 * s + 3.4 * hd * smoothstep(0.08, 0.32, s);
+}
+
 vec2 rotUv(vec2 p, float angle, float scale, vec2 offset) {
   float ca = cos(angle);
   float sa = sin(angle);
@@ -69,6 +87,7 @@ void main() {
   vec4 meta = mix(u_prevMeta, u_currMeta, u_coverMix);
   vec3 domRgb = meta.rgb;
   float avgLuma = meta.a;
+  vec3 domDir = normDir(domRgb);
 
   // 呼吸缩放（响应外部布局缩放与鼓点轻微向外脉动）
   float zoom = 1.0 / (safeScale * (1.0 + beat * 0.04));
@@ -76,57 +95,65 @@ void main() {
   p.x *= max(0.75, u_aspect / 1.45);
 
   // 多根随时间不断演变的双向流体波浪（非单一固定线条，节拍实时增强流动振幅）
-  float warpAmp = 1.0 + 0.12 * u_lyricsMix + beat * 0.22;
+  float warpAmp = 1.0 + 0.10 * u_lyricsMix + beat * 0.22;
   vec2 w1 = vec2(
-    0.14 * sin(p.y * 3.1 + t * 0.34) + 0.09 * cos((p.x + p.y) * 2.4 - t * 0.23),
-    0.14 * cos(p.x * 2.9 - t * 0.29) + 0.09 * sin((p.x - p.y) * 2.6 + t * 0.26)
+    0.13 * sin(p.y * 2.8 + t * 0.34) + 0.08 * cos((p.x + p.y) * 2.2 - t * 0.23),
+    0.13 * cos(p.x * 2.6 - t * 0.29) + 0.08 * sin((p.x - p.y) * 2.4 + t * 0.26)
   );
   vec2 w2 = vec2(
-    0.08 * sin(p.y * 4.2 - p.x * 1.9 - t * 0.21),
-    0.08 * cos(p.x * 4.0 + p.y * 2.1 + t * 0.19)
+    0.07 * sin(p.y * 3.8 - p.x * 1.7 - t * 0.21),
+    0.07 * cos(p.x * 3.6 + p.y * 1.9 + t * 0.19)
   );
   vec2 wp = p + (w1 + w2) * warpAmp;
 
-  // 4 层不同转速、反向公转与不同缩放的预模糊封面采样：色彩随时间持续交错演变
-  vec2 uv0 = rotUv(wp,  0.35 + t * 0.11, 1.28 * (1.0 + beat * 0.05), vec2(0.10 * sin(t * 0.13), 0.08 * cos(t * 0.11)));
-  vec2 uv1 = rotUv(wp, -1.25 - t * 0.09, 1.55 * (1.0 + beat * 0.06), vec2(0.14 * cos(t * 0.15 + 1.2), 0.12 * sin(t * 0.14 + 0.7)));
-  vec2 uv2 = rotUv(wp,  2.10 + t * 0.14, 1.85,                        vec2(0.16 * sin(t * 0.12 + 2.5), 0.14 * cos(t * 0.16 + 1.9)));
-  vec2 uv3 = rotUv(wp, -2.60 - t * 0.07, 1.42,                        vec2(0.12 * cos(t * 0.17 + 3.8), 0.15 * sin(t * 0.13 + 3.1)));
+  // 4 层四象限分离锚定 + 反向独立旋转缩放：让暗部团块与点缀色分布到全屏多处而非集中单角
+  vec2 uv0 = rotUv(wp,  0.35 + t * 0.11, 1.12 * (1.0 + beat * 0.05), vec2(-0.34 + 0.15 * sin(t * 0.13),       -0.22 + 0.13 * cos(t * 0.11)));
+  vec2 uv1 = rotUv(wp, -1.25 - t * 0.09, 1.24 * (1.0 + beat * 0.06), vec2( 0.38 + 0.16 * cos(t * 0.15 + 1.2),  0.24 + 0.14 * sin(t * 0.14 + 0.7)));
+  vec2 uv2 = rotUv(wp,  2.10 + t * 0.14, 1.36,                        vec2( 0.30 + 0.15 * sin(t * 0.12 + 2.5), -0.30 + 0.14 * cos(t * 0.16 + 1.9)));
+  vec2 uv3 = rotUv(wp, -2.60 - t * 0.07, 1.18,                        vec2(-0.32 + 0.14 * cos(t * 0.17 + 3.8),  0.28 + 0.15 * sin(t * 0.13 + 3.1)));
 
   vec3 c0 = sampleCover(uv0);
   vec3 c1 = sampleCover(uv1);
   vec3 c2 = sampleCover(uv2);
   vec3 c3 = sampleCover(uv3);
 
-  // 随时间流动的有机空间遮罩，让 4 层旋转封面在不同区域动态显隐、持续演化新色阶
-  float m1 = 0.5 + 0.5 * sin(wp.x * 2.2 - wp.y * 1.8 + t * 0.25);
-  float m2 = 0.5 + 0.5 * cos(wp.x * 1.9 + wp.y * 2.5 - t * 0.21);
+  // 随时间演变的有机空间主导场 + HSV 饱和度/色相距提权（暗饱和点缀色如绿外套不再被平均吞没）
+  float f0 = 1.05 * sin(wp.x * 2.1 - wp.y * 1.6 + t * 0.25) + 0.45 * cos(wp.y * 2.8 - t * 0.18);
+  float f1 = 1.05 * cos(wp.x * 1.9 + wp.y * 2.2 - t * 0.22) + 0.45 * sin(wp.x * 2.5 + t * 0.16);
+  float f2 = 1.05 * sin(-wp.x * 1.8 + wp.y * 2.4 + t * 0.27) + 0.45 * cos((wp.x + wp.y) * 2.0 - t * 0.20);
+  float f3 = 1.05 * cos(-wp.x * 2.3 - wp.y * 1.7 - t * 0.21) + 0.45 * sin((wp.x - wp.y) * 2.2 + t * 0.19);
 
-  vec3 col =
-    c0 * (0.40 + 0.14 * m1) +
-    c1 * (0.30 + 0.12 * (1.0 - m1)) +
-    c2 * (0.16 + 0.08 * m2) +
-    c3 * (0.14 - 0.08 * m2);
+  float w0 = exp(f0 * 1.15) * accentBoost(c0, domDir);
+  float w1 = exp(f1 * 1.15) * accentBoost(c1, domDir);
+  float w2 = exp(f2 * 1.15) * accentBoost(c2, domDir);
+  float w3 = exp(f3 * 1.15) * accentBoost(c3, domDir);
+  float wSum = max(w0 + w1 + w2 + w3, 1e-4);
 
-  // 保留封面真实暗部团块（如《Divide》两处黑色坨坨），并叠加半透明主色氛围遮罩呈现通透玻璃质感
-  float minBlobL = min(lumaRgb(c0), lumaRgb(c1));
-  float darkBlobDepth = 0.58 + 0.42 * smoothstep(0.03, 0.28, minBlobL);
+  vec3 col = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) / wSum;
+
+  // 相对封面均亮度的多区域暗部团块保留：
+  // 亮封面（如《Divide》）在多处呈现清晰暗坨坨；暗封面（如《那天雨下了》）不误压死黑
+  float darkPool = min(min(lumaRgb(c0), lumaRgb(c1)), min(lumaRgb(c2), lumaRgb(c3)));
+  float relDark = darkPool / max(avgLuma, 0.24);
+  float darkBlobDepth = 0.46 + 0.54 * smoothstep(0.14, 0.64, relDark);
   col *= darkBlobDepth;
-  col = mix(col, domRgb, 0.13);
 
-  // 自然饱满的 Apple Music 色彩活力
+  // 轻柔半透明主色玻璃遮罩，保留暗部层次与通透氛围
+  col = mix(col, domRgb, 0.10);
+
+  // 感知色彩深度与饱满度（贴近正版 Apple Music 深邃通透色阶）
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.12));
   float lSat = lumaRgb(col);
-  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.34, 0.0, 1.0);
+  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.44, 0.0, 1.0);
 
-  // 温和均衡的亮度曲线：柔压局部过浅高光、温和托起暗部，绝不刺眼也不死黑
+  // 实拍取色校准的 Apple Music 深邃亮度曲线：
+  // 整体比旧版更沉稳深邃（L 上限 0.46），暗封面保持温润可读，纯白封面呈现柔和中灰托底白色歌词
   float lCur = max(lumaRgb(col), 1e-4);
-  float lSoft = lCur > 0.50
-    ? 0.50 + (lCur - 0.50) * 0.30
-    : lCur * 0.84 + 0.08;
-  float whiteLift = 0.06 * smoothstep(0.70, 0.92, avgLuma);
-  float lTarget = clamp(lSoft + whiteLift, 0.08, 0.68);
+  float lBase = pow(lCur, 0.88) * 0.46 + 0.055;
+  float whiteLift = 0.04 * smoothstep(0.70, 0.92, avgLuma);
+  float lTarget = clamp(lBase + whiteLift, 0.075, 0.46);
 
-  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.86);
+  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.74);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
