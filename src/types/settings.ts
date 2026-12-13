@@ -10,7 +10,14 @@ import type { QualityLevel } from "@/utils/quality";
 import type { LyricAlignment } from "lyric-dom";
 
 /** 播放器背景类型 */
-export type PlayerBgType = "blur" | "solid" | "animation" | "apple-music" | "apple-music-classic";
+export type PlayerBgType =
+  | "blur"
+  | "solid"
+  | "animation"
+  | "apple-music"
+  | "apple-music-classic"
+  | "apple-music-reverse"
+  | "apple-music-web";
 /** 界面材质风格 */
 export type UiStyle = "native" | "liquidGlass";
 /** 流体背景渲染引擎 */

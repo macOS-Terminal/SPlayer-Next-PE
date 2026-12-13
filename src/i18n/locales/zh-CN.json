@@ -1804,8 +1804,10 @@
       "blur": "模糊",
       "solid": "纯色",
       "animation": "流体",
-      "appleMusic": "Apple Music",
-      "appleMusicClassic": "Apple Music 经典"
+      "appleMusic": "Apple Music(Leaving soon)",
+      "appleMusicClassic": "Apple Music 经典",
+      "appleMusicReverse": "Apple Music(逆向)",
+      "appleMusicWeb": "Apple Music网页版"
     },
     "playerBgRenderer": {
       "label": "渲染引擎",

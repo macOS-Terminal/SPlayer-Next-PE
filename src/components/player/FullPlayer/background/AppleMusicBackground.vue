@@ -11,6 +11,8 @@ const props = defineProps<{
   playing: boolean;
   audioPlaying: boolean;
   hasLyric: boolean;
+  /** 当前激活歌词行索引，切换时触发 AMLL 背景跳动脉冲 */
+  lyricIndex?: number;
   fps: number;
   flowSpeed: number;
   renderScale: number;
@@ -87,6 +89,24 @@ watch(
   () => props.album,
   (album) => {
     void renderer?.setAlbum(album);
+  },
+);
+watch(
+  () => props.lyricIndex,
+  (nextIndex, prevIndex) => {
+    if (
+      nextIndex === undefined ||
+      nextIndex < 0 ||
+      nextIndex === prevIndex ||
+      !props.enableBeat ||
+      !props.playing ||
+      !props.audioPlaying ||
+      !props.visible ||
+      pageVisible.value !== "visible"
+    ) {
+      return;
+    }
+    renderer?.pulse(0.68);
   },
 );
 watch(

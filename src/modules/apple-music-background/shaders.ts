@@ -321,3 +321,443 @@ void main() {
 
   fragColor = vec4(col, 1.0);
 }`;
+
+/** 逆向版与网页版共用的 σ=42.5 77 对双线性高斯核常量及零边框采样工具 */
+const AM_REVERSE_BLUR_KERNEL = `
+const float BLUR_CENTER_WEIGHT = 0.009389731878;
+
+const float BLUR_OFFSETS[77] = float[77](
+  1.499792388, 3.499515571, 5.499238755, 7.498961939,
+  9.498685124, 11.49840831, 13.498131497, 15.497854684,
+  17.497577874, 19.497301064, 21.497024257, 23.496747451,
+  25.496470647, 27.496193845, 29.495917046, 31.495640249,
+  33.495363455, 35.495086663, 37.494809875, 39.49453309,
+  41.494256308, 43.49397953, 45.493702755, 47.493425984,
+  49.493149218, 51.492872455, 53.492595697, 55.492318943,
+  57.492042195, 59.49176545, 61.491488712, 63.491211978,
+  65.490935249, 67.490658527, 69.490381809, 71.490105098,
+  73.489828393, 75.489551694, 77.489275002, 79.488998316,
+  81.488721637, 83.488444964, 85.488168299, 87.487891641,
+  89.487614991, 91.487338348, 93.487061713, 95.486785085,
+  97.486508466, 99.486231855, 101.485955253, 103.485678659,
+  105.485402074, 107.485125498, 109.484848931, 111.484572373,
+  113.484295824, 115.484019286, 117.483742757, 119.483466238,
+  121.483189729, 123.482913231, 125.482636742, 127.482360265,
+  129.482083798, 131.481807343, 133.481530898, 135.481254465,
+  137.480978043, 139.480701633, 141.480425235, 143.480148848,
+  145.479872474, 147.479596112, 149.479319763, 151.479043426,
+  153.0
+);
+
+const float BLUR_WEIGHTS[77] = float[77](
+  0.0187664737, 0.01871460399, 0.01862159953, 0.01848807512,
+  0.01831490985, 0.01810323743, 0.01785443382, 0.01757010239,
+  0.01725205665, 0.01690230103, 0.01652300989, 0.01611650499,
+  0.01568523193, 0.01523173574, 0.01475863601, 0.01426860189,
+  0.01376432738, 0.01324850701, 0.01272381248, 0.01219287029,
+  0.0116582408, 0.01112239879, 0.01058771585, 0.01005644461,
+  0.00953070502, 0.00901247274, 0.00850356966, 0.0080056566,
+  0.00752022811, 0.0070486094, 0.00659195523, 0.00615125069,
+  0.0057273138, 0.00532079962, 0.00493220595, 0.0045618802,
+  0.0042100274, 0.00387671917, 0.00356190339, 0.00326541439,
+  0.00298698364, 0.0027262505, 0.00248277319, 0.00225603955,
+  0.00204547767, 0.00185046618, 0.00167034405, 0.00150441998,
+  0.0013519811, 0.00121230117, 0.00108464796, 0.00096829001,
+  0.00086250273, 0.00076657363, 0.00067980702, 0.00060152792,
+  0.00053108534, 0.00046785492, 0.00041124106, 0.00036067838,
+  0.0003156328, 0.00027560209, 0.00024011609, 0.0002087365,
+  0.00018105641, 0.00015669956, 0.00013531939, 0.00011659788,
+  0.0001002443, 0.00008599378, 0.00007360593, 0.00006286326,
+  0.00005356972, 0.00004554915, 0.00003864377, 0.00003271276,
+  0.00001440207
+);
+
+vec4 sampleZeroBorder(sampler2D tex, vec2 uv) {
+  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
+  return texture(tex, clamp(uv, 0.0, 1.0)) * (inside.x * inside.y);
+}
+`;
+
+/** 逆向版与网页版共用的 Rec.709 饱和度矩阵与二维逆时针旋转函数 */
+const AM_REVERSE_COMMON_MATH = `
+vec2 rotateCcw(vec2 value, float angle) {
+  float s = sin(angle);
+  float c = cos(angle);
+  return vec2(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+vec3 applySaturation(vec3 color, float saturation) {
+  vec3 redCol = vec3(
+    0.2126 + 0.7873 * saturation,
+    0.2126 - 0.2126 * saturation,
+    0.2126 - 0.2126 * saturation
+  );
+  vec3 greenCol = vec3(
+    0.7152 - 0.7152 * saturation,
+    0.7152 + 0.2848 * saturation,
+    0.7152 - 0.7152 * saturation
+  );
+  vec3 blueCol = vec3(
+    0.0722 - 0.0722 * saturation,
+    0.0722 - 0.0722 * saturation,
+    0.0722 + 0.9278 * saturation
+  );
+  return redCol * color.r + greenCol * color.g + blueCol * color.b;
+}
+`;
+
+/** Apple Music(逆向) 底层满视口铺底顶点着色器 */
+export const reverseArtworkFillVertex = `#version 300 es
+precision highp float;
+
+uniform vec2 u_viewScale;
+
+out vec2 v_uv;
+
+void main() {
+  int id = gl_VertexID;
+  float fx = (id == 2 || id == 4 || id == 5) ? 1.0 : -1.0;
+  float fy = (id == 1 || id == 2 || id == 4) ? 1.0 : -1.0;
+  gl_Position = vec4(fx, fy, 0.0, 1.0);
+  vec2 uv = vec2(fx, fy) * 0.5 + 0.5;
+  v_uv = (uv - 0.5) / max(u_viewScale, vec2(1e-4)) + 0.5;
+}`;
+
+/** Apple Music(逆向) 三层旋转封面实例顶点着色器 */
+export const reverseRotationVertex = `#version 300 es
+precision highp float;
+
+uniform float u_time;
+uniform float u_rotationScale;
+uniform vec2 u_viewScale;
+uniform float u_imageScale;
+
+out vec2 v_uv;
+
+vec2 rotateCcw(vec2 value, float angle) {
+  float s = sin(angle);
+  float c = cos(angle);
+  return vec2(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+vec2 modelTranslation(int instanceId) {
+  if (instanceId == 1) return vec2(-0.25, 0.15);
+  if (instanceId == 2) return vec2(0.7, 0.7);
+  return vec2(0.0, 0.0);
+}
+
+float modelScale(int instanceId) {
+  return instanceId == 0 ? 1.4 : 0.7;
+}
+
+float rotationTimeScale(int instanceId) {
+  if (instanceId == 1) return 70.0;
+  if (instanceId == 2) return 90.0;
+  return 120.0;
+}
+
+void main() {
+  int vid = gl_VertexID;
+  float fx = (vid == 2 || vid == 4 || vid == 5) ? 1.0 : -1.0;
+  float fy = (vid == 1 || vid == 2 || vid == 4) ? 1.0 : -1.0;
+  vec2 quad = vec2(fx, fy);
+
+  int iid = gl_InstanceID;
+  float twoPi = 6.283185307179586;
+  float angle = u_time * u_rotationScale * twoPi / rotationTimeScale(iid);
+
+  vec2 pos = rotateCcw(quad, angle);
+  pos *= modelScale(iid);
+  pos += modelTranslation(iid);
+  pos *= u_viewScale;
+  if (iid == 2) {
+    float parentAngle = u_time * u_rotationScale * twoPi / 120.0;
+    pos = rotateCcw(pos, parentAngle);
+  }
+  pos *= u_imageScale;
+
+  gl_Position = vec4(pos, 0.0, 1.0);
+  v_uv = quad * 0.5 + 0.5;
+}`;
+
+/** Apple Music(逆向) 与 Apple Music网页版 共用的封面双缓冲交叉淡入片元着色器 */
+export const reverseRotationFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_artCurr;
+uniform sampler2D u_artPrev;
+uniform float u_coverMix;
+uniform float u_hasCover;
+
+void main() {
+  vec3 curr = texture(u_artCurr, v_uv).rgb;
+  vec3 prev = texture(u_artPrev, v_uv).rgb;
+  vec3 col = mix(prev, curr, clamp(u_coverMix, 0.0, 1.0));
+  col = mix(vec3(0.07, 0.07, 0.09), col, clamp(u_hasCover, 0.0, 1.0));
+  fragColor = vec4(col, 1.0);
+}`;
+
+/** Apple Music(逆向) 可分离高斯模糊（支持水平/垂直切换与覆盖率归一化） */
+export const reverseBlurFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform vec2 u_dir;
+uniform vec2 u_blurScale;
+uniform float u_normalize;
+${AM_REVERSE_BLUR_KERNEL}
+void main() {
+  vec2 dims = max(vec2(textureSize(u_src, 0)), vec2(1.0));
+  vec2 stepDir = (u_blurScale / dims) * u_dir;
+  vec4 color = sampleZeroBorder(u_src, v_uv) * BLUR_CENTER_WEIGHT;
+  for (int i = 0; i < 77; i++) {
+    vec2 offset = stepDir * BLUR_OFFSETS[i];
+    color += (
+      sampleZeroBorder(u_src, v_uv + offset) +
+      sampleZeroBorder(u_src, v_uv - offset)
+    ) * BLUR_WEIGHTS[i];
+  }
+  if (u_normalize > 0.5) {
+    color = vec4(color.rgb / max(color.a, 1.0 / 65535.0), 1.0);
+  }
+  fragColor = color;
+}`;
+
+/** Apple Music(逆向) Catmull-Clark 形变网格顶点着色器 */
+export const reversePinchVertex = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 a_from;
+layout(location = 1) in vec2 a_to;
+layout(location = 2) in vec2 a_uv;
+
+uniform float u_time;
+uniform vec4 u_pinchTexTransform;
+
+out vec2 v_uv;
+out vec2 v_screenUv;
+
+void main() {
+  float pi = 3.141592653589793;
+  float phase = acos(clamp(sin(u_time * pi / 5.0), -1.0, 1.0)) / pi;
+  float mixValue = phase * phase * (3.0 - 2.0 * phase);
+  vec2 warpedPos = mix(a_from, a_to, mixValue);
+
+  gl_Position = vec4(warpedPos, 0.0, 1.0);
+  vec2 glUv = vec2(a_uv.x, 1.0 - a_uv.y);
+  v_uv = glUv * u_pinchTexTransform.xy + u_pinchTexTransform.zw;
+  v_screenUv = warpedPos * 0.5 + 0.5;
+}`;
+
+/** Apple Music(逆向) 全屏基底材质输出片元着色器 */
+export const reverseMaterialFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform float u_blackScrimAlpha;
+uniform float u_ditherStrength;
+${AM_REVERSE_COMMON_MATH}
+vec3 applyTreatedMaterial(vec3 color) {
+  vec3 c = applySaturation(color, 1.4);
+  c = clamp(c, vec3(-0.752941), vec3(1.25098));
+  c = applySaturation(c, 0.70);
+  return mix(c, vec3(0.0), u_blackScrimAlpha);
+}
+
+vec4 finishMaterial(vec3 color, vec2 pixelPos) {
+  float dither = fract(
+    52.9829189 * fract(dot(pixelPos, vec2(0.06711056, 0.00583715)))
+  ) - 0.5;
+  vec3 c = color + dither * (u_ditherStrength / 255.0);
+  return vec4(clamp(c, vec3(0.07), vec3(0.97)), 1.0);
+}
+
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec3 col = applyTreatedMaterial(s.rgb / max(s.a, 1.0 / 65535.0));
+  fragColor = finishMaterial(col, gl_FragCoord.xy);
+}`;
+
+/** Apple Music(逆向) 形变网格合成输出片元着色器（支持 250ms 普通/歌词态平滑过渡） */
+export const reversePinchFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+in vec2 v_screenUv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform float u_blackScrimAlpha;
+uniform float u_ditherStrength;
+uniform float u_lyricsMix;
+${AM_REVERSE_COMMON_MATH}
+vec3 applyTreatedMaterial(vec3 color) {
+  vec3 c = applySaturation(color, 1.4);
+  c = clamp(c, vec3(-0.752941), vec3(1.25098));
+  c = applySaturation(c, 0.70);
+  return mix(c, vec3(0.0), u_blackScrimAlpha);
+}
+
+vec3 sampleTreated(vec2 uv) {
+  vec4 s = texture(u_src, uv);
+  return applyTreatedMaterial(s.rgb / max(s.a, 1.0 / 65535.0));
+}
+
+vec4 finishMaterial(vec3 color, vec2 pixelPos) {
+  float dither = fract(
+    52.9829189 * fract(dot(pixelPos, vec2(0.06711056, 0.00583715)))
+  ) - 0.5;
+  vec3 c = color + dither * (u_ditherStrength / 255.0);
+  return vec4(clamp(c, vec3(0.07), vec3(0.97)), 1.0);
+}
+
+void main() {
+  vec3 lyricCol = sampleTreated(v_uv);
+  vec3 finalCol = u_lyricsMix < 0.999
+    ? mix(sampleTreated(v_screenUv), lyricCol, clamp(u_lyricsMix, 0.0, 1.0))
+    : lyricCol;
+  fragColor = finishMaterial(finalCol, gl_FragCoord.xy);
+}`;
+
+/** Apple Music网页版 四图层旋转与绕转顶点着色器 */
+export const webRotationVertex = `#version 300 es
+precision highp float;
+
+uniform float u_time;
+uniform float u_rotationScale;
+uniform vec2 u_logicalSize;
+uniform float u_imageScale;
+
+out vec2 v_uv;
+
+vec2 rotateCcw(vec2 value, float angle) {
+  float s = sin(angle);
+  float c = cos(angle);
+  return vec2(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+float webSpriteSize(int idx) {
+  if (idx == 0) return 1.25;
+  if (idx == 1) return 0.80;
+  if (idx == 2) return 0.50;
+  return 0.25;
+}
+
+float webSpriteAngularSpeed(int idx) {
+  if (idx == 0) return 0.09;
+  if (idx == 1) return -0.24;
+  if (idx == 2) return -0.18;
+  return 0.12;
+}
+
+float webSpriteAngle(int idx) {
+  return u_time * u_rotationScale * webSpriteAngularSpeed(idx);
+}
+
+vec2 webSpriteCenter(int idx, float w, float h) {
+  vec2 center = vec2(w * 0.5, h * 0.5);
+  if (idx == 1) return vec2(w / 2.5, h / 2.5);
+  if (idx == 2 || idx == 3) {
+    float angle = webSpriteAngle(idx);
+    vec2 orbit = vec2(
+      (w * 0.25) * cos(angle * 0.75),
+      (w * 0.25) * sin(angle * 0.75)
+    );
+    if (idx == 3) return center + vec2(w * 0.1, w * 0.1) + orbit;
+    return center + orbit;
+  }
+  return center;
+}
+
+void main() {
+  int vid = gl_VertexID;
+  float fx = (vid == 2 || vid == 4 || vid == 5) ? 1.0 : -1.0;
+  float fy = (vid == 1 || vid == 2 || vid == 4) ? 1.0 : -1.0;
+  vec2 quad = vec2(fx, fy);
+
+  int iid = gl_InstanceID;
+  float w = max(u_logicalSize.x, 1.0);
+  float h = max(u_logicalSize.y, 1.0);
+  float halfSize = webSpriteSize(iid) * w * 0.5;
+
+  vec2 pixel = rotateCcw(quad * halfSize, webSpriteAngle(iid));
+  pixel += webSpriteCenter(iid, w, h);
+
+  vec2 clip = vec2(pixel.x / w * 2.0 - 1.0, 1.0 - pixel.y / h * 2.0) * u_imageScale;
+  gl_Position = vec4(clip, 0.0, 1.0);
+  v_uv = vec2(fx * 0.5 + 0.5, 0.5 - fy * 0.5);
+}`;
+
+/** Apple Music网页版 Twist 扭曲 + 水平高斯模糊片元着色器 */
+export const webBlurHFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform vec2 u_blurScale;
+uniform vec2 u_logicalSize;
+${AM_REVERSE_BLUR_KERNEL}
+vec2 rotateCcw(vec2 value, float angle) {
+  float s = sin(angle);
+  float c = cos(angle);
+  return vec2(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+vec4 webTwistedSample(vec2 uv) {
+  float w = max(u_logicalSize.x, 1.0);
+  float h = max(u_logicalSize.y, 1.0);
+  vec2 pixel = vec2(uv.x * w, (1.0 - uv.y) * h);
+  vec2 center = vec2(w * 0.5, h * 0.5);
+  vec2 delta = pixel - center;
+  float dist = length(delta);
+  float percent = clamp((900.0 - dist) / 900.0, 0.0, 1.0);
+  vec2 twisted = rotateCcw(delta, percent * -3.25) + center;
+  vec2 twistedUv = clamp(vec2(twisted.x / w, 1.0 - twisted.y / h), 0.0, 1.0);
+  return texture(u_src, twistedUv);
+}
+
+void main() {
+  vec2 dims = max(vec2(textureSize(u_src, 0)), vec2(1.0));
+  float stepX = u_blurScale.x / dims.x;
+  vec4 color = webTwistedSample(v_uv) * BLUR_CENTER_WEIGHT;
+  for (int i = 0; i < 77; i++) {
+    vec2 offset = vec2(stepX * BLUR_OFFSETS[i], 0.0);
+    color += (
+      webTwistedSample(v_uv + offset) +
+      webTwistedSample(v_uv - offset)
+    ) * BLUR_WEIGHTS[i];
+  }
+  fragColor = color;
+}`;
+
+/** Apple Music网页版 饱和度 2.75 + 半 LSB 抖动输出片元着色器 */
+export const webOutputFragment = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_src;
+uniform float u_ditherStrength;
+${AM_REVERSE_COMMON_MATH}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec3 col = s.rgb / max(s.a, 1.0 / 65535.0);
+  vec3 saturated = applySaturation(col, 2.75);
+  float dither = fract(
+    52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))
+  ) - 0.5;
+  vec3 finalCol = saturated + dither * (u_ditherStrength / 255.0);
+  fragColor = vec4(clamp(finalCol, vec3(0.0), vec3(1.0)), 1.0);
+}`;

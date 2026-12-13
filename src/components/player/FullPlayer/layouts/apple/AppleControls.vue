@@ -125,7 +125,7 @@ const {
           ? props.controlsOnly
             ? 'gap-[clamp(12px,1.8vh,20px)] text-[clamp(16px,4.2vw,20px)]'
             : 'flex-1 flex flex-col justify-evenly gap-[clamp(10px,1.4vh,18px)] text-[clamp(17px,4.4vw,22px)]'
-          : 'gap-[1.6vh] text-[max(2vh,14px)]'
+          : 'gap-[1.45vh] text-[max(2vh,14px)]'
     "
   >
     <!-- 标题与歌手 -->
@@ -141,13 +141,13 @@ const {
           :start-at="marqueeStartAt"
           :pause="APPLE_MARQUEE_PAUSE_MS"
           curve="apple"
-          class="max-w-full py-0.5 font-semibold tracking-[0.2px] leading-[1.32] text-cover/95"
+          class="max-w-full py-0.5 tracking-[0.15px]"
           :class="
             props.headerOnly
-              ? 'text-[clamp(18px,4.8vw,24px)]'
+              ? 'font-semibold leading-[1.32] text-[clamp(18px,4.8vw,24px)] text-cover/95'
               : props.portrait
-                ? 'text-[clamp(21px,5.4vw,28px)]'
-                : ''
+                ? 'font-semibold leading-[1.32] text-[clamp(21px,5.4vw,28px)] text-cover/95'
+                : 'font-medium leading-[1.26] text-[clamp(21px,2.75vh,26px)] text-white/95'
           "
         >
           {{ displayTrack?.title }}
@@ -164,13 +164,13 @@ const {
           :start-at="marqueeStartAt"
           :pause="APPLE_MARQUEE_PAUSE_MS"
           curve="apple"
-          class="w-full min-w-0 leading-[1.35] tracking-[0.2px]"
+          class="w-full min-w-0 tracking-[0.15px]"
           :class="
             props.headerOnly
-              ? 'text-[clamp(15px,4vw,20px)] text-cover/60'
+              ? 'leading-[1.35] text-[clamp(15px,4vw,20px)] text-cover/60'
               : props.portrait
-                ? 'text-[clamp(17px,4.4vw,23px)] text-cover/60'
-                : 'text-cover/55'
+                ? 'leading-[1.35] text-[clamp(17px,4.4vw,23px)] text-cover/60'
+                : 'mt-[3px] font-normal leading-[1.28] text-[clamp(19px,2.5vh,24px)] text-white/58'
           "
         >
           <template v-if="artists.length">

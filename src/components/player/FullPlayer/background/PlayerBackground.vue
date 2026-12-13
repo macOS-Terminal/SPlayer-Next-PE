@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { BackgroundVariant } from "@/modules/apple-music-background";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
@@ -21,8 +22,20 @@ const status = useStatusStore();
 
 const bgType = computed(() => settings.player.playerBgType as string);
 const isAppleBg = computed(
-  () => bgType.value === "apple-music" || bgType.value === "apple-music-classic",
+  () =>
+    bgType.value === "apple-music" ||
+    bgType.value === "apple-music-classic" ||
+    bgType.value === "apple-music-reverse" ||
+    bgType.value === "apple-music-web",
 );
+
+/** 将播放器背景类型映射为 AppleMusicBackground 渲染变体 */
+const appleBgVariant = computed<BackgroundVariant>(() => {
+  if (bgType.value === "apple-music-classic") return "classic";
+  if (bgType.value === "apple-music-reverse") return "reverse";
+  if (bgType.value === "apple-music-web") return "web";
+  return "modern";
+});
 
 const fluidReady = ref(false);
 const showBlurPreview = ref(true);
@@ -150,7 +163,7 @@ onBeforeUnmount(() => {
     >
       <AppleMusicBackground
         :key="bgType"
-        :variant="bgType === 'apple-music-classic' ? 'classic' : 'modern'"
+        :variant="appleBgVariant"
         :album="media.track?.cover || DEFAULT_COVER"
         :visible="status.isPlayerExpanded && props.visible"
         :playing="bgPlaying"
@@ -159,6 +172,7 @@ onBeforeUnmount(() => {
         :flow-speed="settings.player.playerBgFlowSpeed"
         :render-scale="settings.player.playerBgRenderScale"
         :has-lyric="media.parsedLyric.length > 0"
+        :lyric-index="media.lyricIndex"
         :enable-beat="settings.player.playerBgBeat"
       />
     </div>

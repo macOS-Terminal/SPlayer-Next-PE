@@ -404,19 +404,29 @@ const appearanceCategory: SettingCategory = {
             { value: "animation", labelKey: "settings.playerBgType.animation" },
             { value: "apple-music", labelKey: "settings.playerBgType.appleMusic" },
             { value: "apple-music-classic", labelKey: "settings.playerBgType.appleMusicClassic" },
+            { value: "apple-music-reverse", labelKey: "settings.playerBgType.appleMusicReverse" },
+            { value: "apple-music-web", labelKey: "settings.playerBgType.appleMusicWeb" },
           ],
           defaultValue: "blur",
           confirm: {
             when: (next) =>
-              next === "animation" || next === "apple-music" || next === "apple-music-classic",
+              next === "animation" ||
+              next === "apple-music" ||
+              next === "apple-music-classic" ||
+              next === "apple-music-reverse" ||
+              next === "apple-music-web",
             titleKey: "settings.confirm.highResourceTitle",
             contentKey: "settings.confirm.highResourceContent",
             type: "warning",
           },
           childrenCondition: () =>
-            ["animation", "apple-music", "apple-music-classic"].includes(
-              useSettingsStore().player.playerBgType,
-            ),
+            [
+              "animation",
+              "apple-music",
+              "apple-music-classic",
+              "apple-music-reverse",
+              "apple-music-web",
+            ].includes(useSettingsStore().player.playerBgType),
           hideChildren: true,
           children: [
             {
@@ -477,6 +487,8 @@ const appearanceCategory: SettingCategory = {
                 return (
                   p.playerBgType === "apple-music" ||
                   p.playerBgType === "apple-music-classic" ||
+                  p.playerBgType === "apple-music-reverse" ||
+                  p.playerBgType === "apple-music-web" ||
                   (p.playerBgType === "animation" && p.playerBgRenderer === "mesh")
                 );
               },

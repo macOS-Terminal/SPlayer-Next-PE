@@ -13,12 +13,22 @@ export interface BackgroundState {
   light: boolean;
 }
 
-/** 封面上传至 GPU 的最大缩略图边长（保持原始宽高比，减少显存与解码开销） */
+/** modern 封面上传至 GPU 的最大缩略图边长（保持原始宽高比，减少显存与解码开销） */
 const MAX_COVER_SIZE = 512;
-/** Apple Music 新版（modern）切歌封面交叉淡入时长（毫秒） */
+/** 逆向版与网页版封面缩略图最大边长（与 apple-music-bg 的 MAX_ARTWORK_DIMENSION 保持一致） */
+const MAX_REVERSE_COVER_SIZE = 300;
+/** Apple Music（modern）切歌封面交叉淡入时长（毫秒） */
 const COVER_TRANSITION_MS = 680;
-/** 歌词/纯封面模式过渡时长（毫秒） */
+/** 逆向版与网页版切歌封面交叉淡入时长（毫秒） */
+const REVERSE_COVER_TRANSITION_MS = 500;
+/** modern 歌词/纯封面模式过渡时长（毫秒） */
 const LYRICS_TRANSITION_MS = 450;
+/** 逆向版歌词/普通模式过渡时长（毫秒） */
+const REVERSE_LYRICS_TRANSITION_MS = 250;
+/** AMLL 外部跳动脉冲的指数衰减时间常数（秒） */
+const EXTERNAL_PULSE_DECAY_SEC = 0.35;
+/** 节拍脉冲对图层缩放的强度系数（1 + 0.33 * p^2） */
+const IMAGE_PULSE_INTENSITY = 0.33;
 
 /** Apple Music 经典版（classic）旧版参数（100% 保留自 SPlayer-Next-PE-source.zip） */
 const CLASSIC_PALETTE_COUNT = 4;
@@ -422,6 +432,7 @@ export class AppleMusicBackground {
 
   private imageScale = 1;
   private beatLevel = 0;
+  private externalPulse = 0;
   private beatProvider: (() => number) | null = null;
 
   private hasAlbum = false;
@@ -516,6 +527,18 @@ export class AppleMusicBackground {
   }
 
   /**
+   * 触发一次 AMLL 歌词行高亮切换脉冲（按 350ms 指数衰减并按 1 + 0.33·p² 驱动图层跳动）
+   * @param strength - 脉冲强度（0~1），默认 1
+   */
+  pulse(strength = 1): void {
+    const safeStrength = clamp(strength, 0, 1);
+    if (safeStrength <= 0) return;
+    this.externalPulse = Math.max(this.externalPulse, safeStrength);
+    this.dirty = true;
+    this.schedule();
+  }
+
+  /**
    * 加载并解码专辑封面，按当前变体分别更新 modern 预模糊封面纹理或 classic 4 色调色板
    * @param url - 封面地址
    */
@@ -549,9 +572,13 @@ export class AppleMusicBackground {
       await image.decode();
       if (this.disposed || token !== this.loadToken) return;
 
-      const natW = Math.max(1, image.naturalWidth || MAX_COVER_SIZE);
-      const natH = Math.max(1, image.naturalHeight || MAX_COVER_SIZE);
-      const scale = Math.min(1, MAX_COVER_SIZE / Math.max(natW, natH));
+      const maxDim =
+        this.variant === "reverse" || this.variant === "web"
+          ? MAX_REVERSE_COVER_SIZE
+          : MAX_COVER_SIZE;
+      const natW = Math.max(1, image.naturalWidth || maxDim);
+      const natH = Math.max(1, image.naturalHeight || maxDim);
+      const scale = Math.min(1, maxDim / Math.max(natW, natH));
       const thumbW = Math.max(1, Math.round(natW * scale));
       const thumbH = Math.max(1, Math.round(natH * scale));
 
@@ -673,7 +700,7 @@ export class AppleMusicBackground {
     ) {
       return;
     }
-    const beatSettling = this.beatLevel > 0.002;
+    const beatSettling = this.beatLevel > 0.002 || this.externalPulse > 0.002;
     if (
       this.dirty ||
       this.state.playing ||
@@ -692,6 +719,7 @@ export class AppleMusicBackground {
     this.transitionTimeMs += deltaMs;
 
     const isClassic = this.variant === "classic";
+    const isOptimized = this.variant === "reverse" || this.variant === "web";
     const rawBass =
       this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
     const smoothRate = isClassic
@@ -706,17 +734,34 @@ export class AppleMusicBackground {
       this.beatLevel = 0;
     }
 
+    if (this.externalPulse > 0) {
+      this.externalPulse *= Math.exp(-(deltaMs * 0.001) / EXTERNAL_PULSE_DECAY_SEC);
+      if (this.externalPulse < 1e-4) this.externalPulse = 0;
+    }
+
+    // Hybrid 节拍合成：取内置 FFT 低频能量与 AMLL 外部脉冲的较大值
+    const effectiveBeat = Math.max(this.beatLevel, this.externalPulse);
+    const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
+
     if (this.state.playing) {
-      const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
-      const beatBoost = isClassic ? 2.2 : 2.6;
-      this.animationTimeMs += deltaMs * flowFactor * (1.0 + this.beatLevel * beatBoost);
+      if (isOptimized) {
+        // 逆向版与网页版由着色器 u_rotationScale 控制旋转速度，确保逆向版 5s 网格周期独立
+        this.animationTimeMs += deltaMs;
+      } else {
+        const beatBoost = isClassic ? 2.2 : 2.6;
+        this.animationTimeMs += deltaMs * flowFactor * (1.0 + effectiveBeat * beatBoost);
+      }
     }
 
     let transitionJustFinished = false;
     if (this.coverTransitioning) {
-      const durationMs = isClassic ? CLASSIC_PALETTE_TRANSITION_MS : COVER_TRANSITION_MS;
+      const durationMs = isClassic
+        ? CLASSIC_PALETTE_TRANSITION_MS
+        : isOptimized
+          ? REVERSE_COVER_TRANSITION_MS
+          : COVER_TRANSITION_MS;
       const rawT = clamp((this.transitionTimeMs - this.coverStartMs) / durationMs, 0, 1);
-      this.coverMix = smoothstep01(rawT);
+      this.coverMix = isOptimized ? rawT : smoothstep01(rawT);
       if (isClassic) {
         for (let i = 0; i < this.classicBlendedPalette.length; i++) {
           this.classicBlendedPalette[i] =
@@ -733,11 +778,8 @@ export class AppleMusicBackground {
     }
 
     if (this.lyricsTransitioning) {
-      const rawT = clamp(
-        (this.transitionTimeMs - this.lyricsStartMs) / LYRICS_TRANSITION_MS,
-        0,
-        1,
-      );
+      const lyricsDuration = isOptimized ? REVERSE_LYRICS_TRANSITION_MS : LYRICS_TRANSITION_MS;
+      const rawT = clamp((this.transitionTimeMs - this.lyricsStartMs) / lyricsDuration, 0, 1);
       const eased = smoothstep01(rawT);
       this.lyricsMix = this.lyricsFrom + (this.lyricsTarget - this.lyricsFrom) * eased;
       if (rawT >= 1) {
@@ -748,27 +790,35 @@ export class AppleMusicBackground {
     }
 
     const targetFps = Math.max(1, this.state.fps);
+    // 逆向版与网页版在默认 <=60fps 配置下采用核显性能档 30fps，把 GPU/CPU 预算留给 60fps AMLL 歌词动画
+    const effectiveFps = isOptimized && targetFps <= 60 ? Math.min(targetFps, 30) : targetFps;
     const shouldDraw =
       this.dirty ||
       transitionJustFinished ||
-      targetFps >= 60 ||
-      now - this.lastDraw >= 1000 / targetFps - 2.0;
+      effectiveFps >= 60 ||
+      now - this.lastDraw >= 1000 / effectiveFps - 2.0;
 
     if (shouldDraw) {
       this.lastDraw = now;
       try {
         this.gpu?.resize(this.cssWidth, this.cssHeight, this.state.renderScale);
+        const frameImageScale = isOptimized
+          ? this.imageScale * (1 + IMAGE_PULSE_INTENSITY * effectiveBeat * effectiveBeat)
+          : this.imageScale;
         this.gpu?.render({
           timeMs: this.animationTimeMs,
           coverMix: this.coverMix,
           lyricsMix: this.lyricsMix,
-          imageScale: this.imageScale,
-          beat: this.beatLevel,
+          imageScale: frameImageScale,
+          beat: effectiveBeat,
           monochromeMix: 0,
           avgLuma: 0.45,
           light: this.state.light,
           portrait: this.cssHeight > this.cssWidth,
           aspect: this.cssHeight > 0 ? this.cssWidth / this.cssHeight : 1.6,
+          logicalWidth: this.cssWidth,
+          logicalHeight: this.cssHeight,
+          rotationScale: flowFactor,
           classicColors: isClassic ? this.classicBlendedPalette : undefined,
         });
         this.dirty = false;

@@ -1804,8 +1804,10 @@
       "blur": "Blur",
       "solid": "Solid",
       "animation": "Fluid",
-      "appleMusic": "Apple Music",
-      "appleMusicClassic": "Apple Music Classic"
+      "appleMusic": "Apple Music(Leaving soon)",
+      "appleMusicClassic": "Apple Music Classic",
+      "appleMusicReverse": "Apple Music (Reverse)",
+      "appleMusicWeb": "Apple Music Web"
     },
     "playerBgRenderer": {
       "label": "Render Engine",

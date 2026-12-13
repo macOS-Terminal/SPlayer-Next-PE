@@ -5,7 +5,7 @@
  */
 import * as presets from "./presets";
 
-export type BackgroundVariant = "modern" | "classic";
+export type BackgroundVariant = "modern" | "classic" | "reverse" | "web";
 
 /**
  * 结构化 Catmull-Clark 细分；固定角点，边界使用三次曲线权重，避免网格边缘收缩。
@@ -108,7 +108,7 @@ export function createMesh(variant: BackgroundVariant, portrait: boolean, slot: 
       presets.LandscapePreset4To,
     ][slot];
   }
-  for (let level = 0; level < (variant === "modern" ? 2 : 3); level++) {
+  for (let level = 0; level < (variant === "modern" || variant === "reverse" ? 2 : 3); level++) {
     from = subdivide(from, size);
     to = subdivide(to, size);
     size = size * 2 - 1;
