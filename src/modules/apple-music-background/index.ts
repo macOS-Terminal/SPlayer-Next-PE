@@ -273,11 +273,11 @@ export const extractArtworkPalette = (
       pxR[n] = r;
       pxG[n] = g;
       pxB[n] = b;
-      pxF0[n] = (r - luma) * 1.15;
-      pxF1[n] = (g - luma) * 1.15;
-      pxF2[n] = (b - luma) * 1.15;
-      // 尊重封面真实面积，同时温和加权色彩丰富区域，确保主色永远胜出
-      pxW[n] = 0.55 + chroma * 1.45;
+      pxF0[n] = (r - luma) * 1.35;
+      pxF1[n] = (g - luma) * 1.35;
+      pxF2[n] = (b - luma) * 1.35;
+      // 兼顾封面真实面积与高色度点缀色，充分提取封面全部鲜明色相
+      pxW[n] = 0.45 + chroma * 2.1;
       n++;
     }
   }
@@ -289,8 +289,8 @@ export const extractArtworkPalette = (
   const avgLuma = clamp(lumaSum / n, 0.03, 0.97);
   const mono = clamp(1 - chromaticCount / n / 0.1, 0, 1);
 
-  // 8 簇确定性 K-Means++ 聚类
-  const K = 8;
+  // 10 簇确定性 K-Means++ 聚类，充分捕获封面各色相细节
+  const K = 10;
   const cR = new Float32Array(K);
   const cG = new Float32Array(K);
   const cB = new Float32Array(K);
@@ -418,7 +418,7 @@ export const extractArtworkPalette = (
   const clusters: Cluster[] = [];
   for (let k = 0; k < K; k++) {
     const area = pxCounts[k]! / n;
-    if (area < 0.015 || wSums[k]! <= 1e-5) continue;
+    if (area < 0.012 || wSums[k]! <= 1e-5) continue;
     const r = clamp(cR[k]!, 0, 1);
     const g = clamp(cG[k]!, 0, 1);
     const b = clamp(cB[k]!, 0, 1);
@@ -431,7 +431,7 @@ export const extractArtworkPalette = (
   }
 
   // 按真实面积 × 温和色彩权重排序，确保 c0 始终是封面真正的主色氛围基底
-  clusters.sort((a, b) => b.area * (0.75 + b.s * 0.55) - a.area * (0.75 + a.s * 0.55));
+  clusters.sort((a, b) => b.area * (0.72 + b.s * 0.65) - a.area * (0.72 + a.s * 0.65));
   const dom = clusters[0]!;
 
   // 挑选 5 团浮动有机星云：兼顾色相多样性与真实面积占比，抑制少量纯黑文字/符号喧宾夺主
@@ -451,9 +451,9 @@ export const extractArtworkPalette = (
         if (rgbD < minRgbD) minRgbD = rgbD;
         if (hD < minHD) minHD = hD;
       }
-      const div = minRgbD * 1.15 + minHD * 1.45 * Math.max(0.2, cand.s);
-      let score = div * (0.6 + cand.s) * Math.pow(cand.area, 0.58);
-      if (isMinorBlack) score *= 0.18;
+      const div = minRgbD * 1.25 + minHD * 1.85 * Math.max(0.22, cand.s);
+      let score = div * (0.55 + cand.s * 1.25) * Math.pow(cand.area, 0.48);
+      if (isMinorBlack) score *= 0.12;
       if (score > bestScore) {
         bestScore = score;
         bestI = i;
@@ -465,8 +465,8 @@ export const extractArtworkPalette = (
   // 单色/极简封面自动补充温和邻近明暗云团，绝不凭空生成异色或死黑
   while (selected.length < PALETTE_COLOR_COUNT) {
     const idxPad = selected.length;
-    const lShift = idxPad % 2 === 1 ? 0.09 : -0.09;
-    const hShift = idxPad % 2 === 1 ? 0.025 : -0.025;
+    const lShift = idxPad % 2 === 1 ? 0.11 : -0.1;
+    const hShift = idxPad % 2 === 1 ? 0.035 : -0.035;
     selected.push({
       r: dom.r,
       g: dom.g,
@@ -480,7 +480,7 @@ export const extractArtworkPalette = (
 
   const isBrightCover = smoothstepRange(0.62, 0.88, avgLuma);
   const isDarkCover = smoothstepRange(0.4, 0.16, avgLuma);
-  const lCeil = 0.52 + 0.25 * smoothstepRange(0.22, 0.78, avgLuma);
+  const lCeil = 0.56 + 0.22 * smoothstepRange(0.22, 0.78, avgLuma);
 
   const palette = new Float32Array(PALETTE_FLOAT_LEN);
   for (let i = 0; i < PALETTE_COLOR_COUNT; i++) {
@@ -496,28 +496,28 @@ export const extractArtworkPalette = (
         sV = dom.s * 0.4;
         lV = 0.62 + 0.08 * isBrightCover;
       } else if (dom.l > 0.28) {
-        hV = (dom.h - 0.025 + 1) % 1;
-        sV = Math.max(dom.s * 0.88, 0.45);
-        lV = Math.max(0.18, dom.l * 0.56);
+        hV = (dom.h - 0.028 + 1) % 1;
+        sV = Math.max(dom.s * 0.92, 0.5);
+        lV = Math.max(0.2, dom.l * 0.58);
       }
     }
 
     const sNew =
-      sV > 0.05 ? Math.min(0.95, sV * 1.18 + 0.03 * smoothstepRange(0.06, 0.35, sV)) : sV;
+      sV > 0.045 ? Math.min(0.98, sV * 1.35 + 0.07 * smoothstepRange(0.05, 0.35, sV)) : sV;
     let lNew =
       lV > 0.66
-        ? 0.66 + (lV - 0.66) * 0.28
-        : lV * (0.76 - 0.12 * isDarkCover) + 0.03 * (1 - isDarkCover);
+        ? 0.66 + (lV - 0.66) * 0.3
+        : lV * (0.8 - 0.12 * isDarkCover) + 0.03 * (1 - isDarkCover);
 
     const lFloor = 0.05 + 0.48 * isBrightCover * (c.area < 0.3 ? 1 : 0);
     lNew = clamp(lNew, lFloor, lCeil);
 
     const [r, g, b] = hslToRgb(hV, sNew, lNew);
-    const strength = i === 0 ? 1.0 : clamp(0.32 + Math.sqrt(c.area) * 1.15, 0.32, 0.88);
+    const strength = i === 0 ? 1.0 : clamp(0.55 + Math.sqrt(c.area) * 1.15, 0.55, 1.0);
 
-    palette[i * 4] = clamp(r, 0.02, 0.88);
-    palette[i * 4 + 1] = clamp(g, 0.02, 0.88);
-    palette[i * 4 + 2] = clamp(b, 0.02, 0.88);
+    palette[i * 4] = clamp(r, 0.02, 0.9);
+    palette[i * 4 + 1] = clamp(g, 0.02, 0.9);
+    palette[i * 4 + 2] = clamp(b, 0.02, 0.9);
     palette[i * 4 + 3] = strength;
   }
 
