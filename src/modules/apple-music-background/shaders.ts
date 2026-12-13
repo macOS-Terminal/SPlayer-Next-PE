@@ -1,12 +1,15 @@
 /**
- * Apple Music (iOS / iPadOS 26+) 1:1 多处交织流光星云着色器（GLSL ES 3.00）
+ * Apple Music 动态背景着色器集合（GLSL ES 3.00）
  *
- * 架构特点（实测 9 张正版 Apple Music 截图 1:1 还原）：
- * 1. 零纹理采样、零 FBO 切换、零颗粒噪点：每帧仅 1 个全屏 DrawCall，稳跑 60/120 FPS；
- * 2. 6 组封面高饱和代表色（vec4.rgb 为色值，.a 为封面真实面积占比强度）各自分裂为 2 团非连续独立公转的
- *    旋转椭圆星云（共 12 团交织流光），使同一种颜色可在画面多处自然浮现与流动，色彩层次丰富饱满，
- *    且通过 pow(g, 2.35) 柔化归一化确保各色域纯正通透、不被顺序混合洗淡，同时彻底无直线切割感；
- * 3. 完整复刻音乐节拍响应：鼓点触发 12 团流光呼吸扩张、轻柔径向脉动、微亮光晕与流速顺滑加速。
+ * 1. meshVertex / meshFragment（Apple Music 新版 modern）：
+ *    1:1 复刻正版 Apple Music 4 层独立旋转预模糊封面多流线引擎：
+ *    - 切歌时 CPU 一次性生成 64×64 超柔高斯预模糊封面纹理（仅 16KB，常驻 GPU L1 纹理缓存）；
+ *    - 零 FBO、单帧 1 次 DrawCall（240px 内部分辨率）稳跑 60/120 FPS，零颗粒噪点；
+ *    - 多根随时间演变的双向流体波浪 + 4 层反向独立旋转缩放封面叠加，色彩随时间自然演变，
+ *      保留《Divide》两处深黑坨坨透过半透明青蓝玻璃遮罩的真实质感，并对局部过浅高光与过深暗部做温和柔化。
+ *
+ * 2. fluidVertex / fluidFragment（Apple Music 经典 classic）：
+ *    完整保留旧版源码（SPlayer-Next-PE-source.zip）的 4 色单 Pass 域扭曲流体着色器，不做修改。
  */
 
 export const meshVertex = `#version 300 es
@@ -28,9 +31,11 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-// 每个 vec4 为 (r, g, b, strength)，其中 c0 为封面主色，c1~c5 为高色相区分度代表色
-uniform vec4 u_prevColors[6];
-uniform vec4 u_currColors[6];
+uniform sampler2D u_prevTex;
+uniform sampler2D u_currTex;
+// vec4(domR, domG, domB, avgLuma)
+uniform vec4 u_prevMeta;
+uniform vec4 u_currMeta;
 uniform float u_coverMix;
 uniform float u_time;
 uniform float u_beat;
@@ -38,27 +43,22 @@ uniform float u_scale;
 uniform float u_lyricsMix;
 uniform float u_aspect;
 uniform float u_light;
-uniform float u_classic;
 
-void addPocket(
-  inout vec3 colAcc,
-  inout float wAcc,
-  vec4 c,
-  vec2 p,
-  vec2 center,
-  vec2 radii,
-  float angle,
-  float pocketScale,
-  float xScale
-) {
+float lumaRgb(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec2 rotUv(vec2 p, float angle, float scale, vec2 offset) {
   float ca = cos(angle);
   float sa = sin(angle);
-  vec2 d = vec2((p.x - center.x) * xScale, p.y - center.y);
-  vec2 rot = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) / radii;
-  float g = exp(-0.5 * dot(rot, rot));
-  float w = (c.a * pocketScale) * pow(g, 2.35);
-  colAcc += c.rgb * w;
-  wAcc += w;
+  vec2 r = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca) / scale;
+  return r + 0.5 + offset;
+}
+
+vec3 sampleCover(vec2 uv) {
+  vec3 prevC = texture(u_prevTex, uv).rgb;
+  vec3 currC = texture(u_currTex, uv).rgb;
+  return mix(prevC, currC, u_coverMix);
 }
 
 void main() {
@@ -66,60 +66,142 @@ void main() {
   float beat = clamp(u_beat, 0.0, 1.0);
   float safeScale = clamp(u_scale, 0.75, 1.45);
 
-  // 切歌时 6 组色板与面积强度同步丝滑交叉渐变
-  vec4 c0 = mix(u_prevColors[0], u_currColors[0], u_coverMix);
-  vec4 c1 = mix(u_prevColors[1], u_currColors[1], u_coverMix);
-  vec4 c2 = mix(u_prevColors[2], u_currColors[2], u_coverMix);
-  vec4 c3 = mix(u_prevColors[3], u_currColors[3], u_coverMix);
-  vec4 c4 = mix(u_prevColors[4], u_currColors[4], u_coverMix);
-  vec4 c5 = mix(u_prevColors[5], u_currColors[5], u_coverMix);
+  vec4 meta = mix(u_prevMeta, u_currMeta, u_coverMix);
+  vec3 domRgb = meta.rgb;
+  float avgLuma = meta.a;
 
   // 呼吸缩放（响应外部布局缩放与鼓点轻微向外脉动）
-  float zoom = 1.0 / (safeScale * (1.0 + beat * 0.042));
-  vec2 uv = (v_uv - 0.5) * zoom + 0.5;
+  float zoom = 1.0 / (safeScale * (1.0 + beat * 0.04));
+  vec2 p = (v_uv - 0.5) * zoom;
+  p.x *= max(0.75, u_aspect / 1.45);
 
-  // 双八度丝绸流体域扭曲：缓慢粘稠的有机液态云雾，彻底无原始封面构图轮廓与直线切割感
-  float warpAmp = (0.95 + 0.14 * u_lyricsMix + beat * 0.18) * (u_classic > 0.5 ? 0.82 : 1.0);
-  vec2 q = uv + vec2(
-    0.14 * sin(uv.y * 2.6 + t * 0.27) + 0.08 * cos(uv.x * 2.3 - t * 0.20),
-    0.14 * cos(uv.x * 2.5 - t * 0.24) + 0.08 * sin(uv.y * 2.2 + t * 0.22)
-  ) * warpAmp;
-  vec2 p = q + vec2(
-    0.07 * sin(q.y * 3.4 - t * 0.18),
-    0.07 * cos(q.x * 3.2 + t * 0.16)
-  ) * warpAmp;
+  // 多根随时间不断演变的双向流体波浪（非单一固定线条，节拍实时增强流动振幅）
+  float warpAmp = 1.0 + 0.12 * u_lyricsMix + beat * 0.22;
+  vec2 w1 = vec2(
+    0.14 * sin(p.y * 3.1 + t * 0.34) + 0.09 * cos((p.x + p.y) * 2.4 - t * 0.23),
+    0.14 * cos(p.x * 2.9 - t * 0.29) + 0.09 * sin((p.x - p.y) * 2.6 + t * 0.26)
+  );
+  vec2 w2 = vec2(
+    0.08 * sin(p.y * 4.2 - p.x * 1.9 - t * 0.21),
+    0.08 * cos(p.x * 4.0 + p.y * 2.1 + t * 0.19)
+  );
+  vec2 wp = p + (w1 + w2) * warpAmp;
 
-  float bRad = 1.0 + beat * 0.16;
-  float xScale = u_aspect > 1.2 ? 0.88 : 1.0;
+  // 4 层不同转速、反向公转与不同缩放的预模糊封面采样：色彩随时间持续交错演变
+  vec2 uv0 = rotUv(wp,  0.35 + t * 0.11, 1.28 * (1.0 + beat * 0.05), vec2(0.10 * sin(t * 0.13), 0.08 * cos(t * 0.11)));
+  vec2 uv1 = rotUv(wp, -1.25 - t * 0.09, 1.55 * (1.0 + beat * 0.06), vec2(0.14 * cos(t * 0.15 + 1.2), 0.12 * sin(t * 0.14 + 0.7)));
+  vec2 uv2 = rotUv(wp,  2.10 + t * 0.14, 1.85,                        vec2(0.16 * sin(t * 0.12 + 2.5), 0.14 * cos(t * 0.16 + 1.9)));
+  vec2 uv3 = rotUv(wp, -2.60 - t * 0.07, 1.42,                        vec2(0.12 * cos(t * 0.17 + 3.8), 0.15 * sin(t * 0.13 + 3.1)));
 
-  // 极轻的主色环境托底，避免空洞且绝不稀释副色饱和度
-  vec3 colAcc = c0.rgb * 0.035;
-  float wAcc = 0.035;
+  vec3 c0 = sampleCover(uv0);
+  vec3 c1 = sampleCover(uv1);
+  vec3 c2 = sampleCover(uv2);
+  vec3 c3 = sampleCover(uv3);
 
-  // 第一组 6 团主流光（分散于四角与中心）
-  addPocket(colAcc, wAcc, c0, p, vec2(0.18 + 0.14 * sin(t * 0.14 + 0.2), 0.22 + 0.14 * cos(t * 0.13 + 0.9)), vec2(0.27, 0.23),        0.30 + t * 0.04, 1.05, xScale);
-  addPocket(colAcc, wAcc, c1, p, vec2(0.54 + 0.16 * sin(t * 0.16 + 0.7), 0.72 + 0.14 * cos(t * 0.15 + 1.5)), vec2(0.25, 0.20) * bRad,  0.42 + t * 0.06, 1.00, xScale);
-  addPocket(colAcc, wAcc, c2, p, vec2(0.84 + 0.13 * cos(t * 0.15 + 2.1), 0.20 + 0.14 * sin(t * 0.17 + 0.6)), vec2(0.25, 0.20) * bRad, -0.45 - t * 0.05, 0.98, xScale);
-  addPocket(colAcc, wAcc, c3, p, vec2(0.14 + 0.14 * sin(t * 0.18 + 3.4), 0.80 + 0.13 * cos(t * 0.14 + 2.4)), vec2(0.24, 0.20) * bRad,  0.65 + t * 0.05, 0.96, xScale);
-  addPocket(colAcc, wAcc, c4, p, vec2(0.86 + 0.12 * cos(t * 0.17 + 4.8), 0.80 + 0.13 * sin(t * 0.19 + 1.9)), vec2(0.24, 0.19) * bRad, -0.30 + t * 0.06, 0.94, xScale);
-  addPocket(colAcc, wAcc, c5, p, vec2(0.48 + 0.15 * sin(t * 0.16 + 5.5), 0.18 + 0.13 * cos(t * 0.13 + 3.8)), vec2(0.23, 0.19) * bRad,  0.55 - t * 0.05, 0.92, xScale);
+  // 随时间流动的有机空间遮罩，让 4 层旋转封面在不同区域动态显隐、持续演化新色阶
+  float m1 = 0.5 + 0.5 * sin(wp.x * 2.2 - wp.y * 1.8 + t * 0.25);
+  float m2 = 0.5 + 0.5 * cos(wp.x * 1.9 + wp.y * 2.5 - t * 0.21);
 
-  // 第二组 6 团非连续孪生流光（相同颜色在画面另一处独立流动、彼此交织呼应）
-  addPocket(colAcc, wAcc, c0, p, vec2(0.70 + 0.14 * cos(t * 0.13 + 3.1), 0.50 + 0.14 * sin(t * 0.15 + 4.2)), vec2(0.26, 0.22),       -0.25 - t * 0.04, 0.88, xScale);
-  addPocket(colAcc, wAcc, c1, p, vec2(0.14 + 0.13 * cos(t * 0.17 + 4.4), 0.50 + 0.14 * sin(t * 0.16 + 2.8)), vec2(0.21, 0.18) * bRad, -0.60 + t * 0.05, 0.82, xScale);
-  addPocket(colAcc, wAcc, c2, p, vec2(0.34 + 0.14 * sin(t * 0.15 + 1.3), 0.86 + 0.12 * cos(t * 0.18 + 5.1)), vec2(0.22, 0.18) * bRad,  0.35 - t * 0.06, 0.82, xScale);
-  addPocket(colAcc, wAcc, c3, p, vec2(0.68 + 0.14 * cos(t * 0.16 + 5.9), 0.16 + 0.12 * sin(t * 0.14 + 0.8)), vec2(0.21, 0.17) * bRad, -0.40 + t * 0.05, 0.80, xScale);
-  addPocket(colAcc, wAcc, c4, p, vec2(0.36 + 0.14 * sin(t * 0.18 + 2.7), 0.44 + 0.14 * cos(t * 0.15 + 3.3)), vec2(0.21, 0.17) * bRad,  0.75 - t * 0.05, 0.78, xScale);
-  addPocket(colAcc, wAcc, c5, p, vec2(0.90 + 0.11 * cos(t * 0.14 + 0.5), 0.50 + 0.14 * sin(t * 0.17 + 4.7)), vec2(0.21, 0.17) * bRad, -0.50 + t * 0.04, 0.78, xScale);
+  vec3 col =
+    c0 * (0.40 + 0.14 * m1) +
+    c1 * (0.30 + 0.12 * (1.0 - m1)) +
+    c2 * (0.16 + 0.08 * m2) +
+    c3 * (0.14 - 0.08 * m2);
 
-  vec3 col = colAcc / wAcc;
+  // 保留封面真实暗部团块（如《Divide》两处黑色坨坨），并叠加半透明主色氛围遮罩呈现通透玻璃质感
+  float minBlobL = min(lumaRgb(c0), lumaRgb(c1));
+  float darkBlobDepth = 0.58 + 0.42 * smoothstep(0.03, 0.28, minBlobL);
+  col *= darkBlobDepth;
+  col = mix(col, domRgb, 0.13);
 
-  // 轻柔鼓点呼吸光晕（零暗角、零噪点）
-  col = clamp(col * (1.0 + beat * 0.055), 0.0, 0.92);
+  // 自然饱满的 Apple Music 色彩活力
+  float lSat = lumaRgb(col);
+  col = clamp(vec3(lSat) + (col - vec3(lSat)) * 1.34, 0.0, 1.0);
+
+  // 温和均衡的亮度曲线：柔压局部过浅高光、温和托起暗部，绝不刺眼也不死黑
+  float lCur = max(lumaRgb(col), 1e-4);
+  float lSoft = lCur > 0.50
+    ? 0.50 + (lCur - 0.50) * 0.30
+    : lCur * 0.84 + 0.08;
+  float whiteLift = 0.06 * smoothstep(0.70, 0.92, avgLuma);
+  float lTarget = clamp(lSoft + whiteLift, 0.08, 0.68);
+
+  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.86);
 
   if (u_light > 0.5) {
-    col = mix(col, vec3(0.94), 0.24);
+    col = mix(col, vec3(0.92), 0.24);
   }
+
+  fragColor = vec4(col, 1.0);
+}`;
+
+/** Apple Music 经典版（classic）原始单 Pass 域扭曲流体顶点着色器（完整保留旧版实现） */
+export const fluidVertex = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 position;
+layout(location = 1) in vec2 texCoord;
+out vec2 uv;
+void main() {
+  uv = texCoord;
+  gl_Position = vec4(position, 0.0, 1.0);
+}`;
+
+/** Apple Music 经典版（classic）原始单 Pass 域扭曲流体片元着色器（完整保留旧版实现） */
+export const fluidFragment = `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 fragColor;
+
+uniform float u_time;
+uniform float u_beat;
+uniform float u_aspect;
+uniform vec3 u_colors[4];
+
+void main() {
+  float aspect = clamp(u_aspect, 0.45, 2.6);
+  vec2 p = uv * 2.0 - 1.0;
+  p.x *= aspect;
+
+  // 双层低频三角函数流体域扭曲（零噪声函数开销，随节拍微幅增强流动张力）
+  float t = u_time * 0.18;
+  vec2 warp = vec2(
+    sin(p.y * 1.6 + t * 1.1) * 0.35 + cos(p.x * 1.2 - t * 0.8) * 0.25,
+    cos(p.x * 1.5 - t * 0.9) * 0.35 + sin(p.y * 1.3 + t * 1.2) * 0.25
+  );
+  vec2 q = p + warp * (0.65 + u_beat * 0.25);
+
+  // 深底色打底
+  vec3 col = u_colors[0];
+
+  // 3 个彼此错开相位的椭圆公转大光团，确保屏幕始终呈现清晰多色层次
+  float orbitX = mix(0.55, 0.72, clamp((aspect - 0.6) / 1.2, 0.0, 1.0)) * aspect;
+  vec2 c1 = vec2(cos(t * 0.72 + 0.35) * orbitX * 0.82, sin(t * 0.58 + 1.15) * 0.55);
+  vec2 c2 = vec2(cos(t * 0.54 + 2.45) * orbitX * 0.92, sin(t * 0.67 + 3.35) * 0.62);
+  vec2 c3 = vec2(cos(t * 0.63 + 4.55) * orbitX * 0.76, sin(t * 0.49 + 5.25) * 0.58);
+
+  float beatScale = 1.0 + u_beat * 0.18;
+  float r1 = 1.22 * beatScale;
+  float r2 = 1.12 * beatScale;
+  float r3 = 0.98 * beatScale;
+
+  float m1 = smoothstep(r1, 0.0, length(q - c1));
+  m1 = m1 * m1 * (3.0 - 2.0 * m1);
+  col = mix(col, u_colors[1], m1 * 0.88);
+
+  float m2 = smoothstep(r2, 0.0, length(q - c2));
+  m2 = m2 * m2 * (3.0 - 2.0 * m2);
+  col = mix(col, u_colors[2], m2 * 0.84);
+
+  float m3 = smoothstep(r3, 0.0, length(q - c3));
+  m3 = m3 * m3 * (3.0 - 2.0 * m3);
+  col = mix(col, u_colors[3], m3 * 0.82);
+
+  // 克制的节拍微提亮并钳位上限 0.92 防止过曝
+  col = clamp(col * (1.0 + u_beat * 0.08), 0.0, 0.92);
+
+  // 极微弱屏幕空间抖动（±1.5 / 255），消除低分辨率暗部 8-bit 色带
+  float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  col = clamp(col + noise * (3.0 / 255.0), 0.0, 0.92);
 
   fragColor = vec4(col, 1.0);
 }`;

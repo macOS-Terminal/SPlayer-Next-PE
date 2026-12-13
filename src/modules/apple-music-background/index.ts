@@ -15,25 +15,17 @@ export interface BackgroundState {
 
 /** 封面上传至 GPU 的最大缩略图边长（保持原始宽高比，减少显存与解码开销） */
 const MAX_COVER_SIZE = 300;
-/** 切歌封面交叉淡入时长（毫秒） */
+/** Apple Music 新版（modern）切歌封面交叉淡入时长（毫秒） */
 const COVER_TRANSITION_MS = 680;
 /** 歌词/纯封面模式过渡时长（毫秒） */
 const LYRICS_TRANSITION_MS = 450;
 
-/** 有机星云色板槽位数量（1 氛围基底 + 5 浮动星云） */
-const PALETTE_COLOR_COUNT = 6;
-/** 有机星云色板浮点数组长度（6 × RGBA，其中 A 为面积占比强度） */
-const PALETTE_FLOAT_LEN = PALETTE_COLOR_COUNT * 4;
-
-/** 默认回退 6 组面积比例星云色板（柔和中性蓝灰） */
-const DEFAULT_PALETTE = new Float32Array([
-  0.16, 0.20, 0.28, 1.0,
-  0.22, 0.27, 0.36, 0.65,
-  0.26, 0.31, 0.42, 0.58,
-  0.14, 0.17, 0.24, 0.55,
-  0.30, 0.34, 0.44, 0.50,
-  0.20, 0.24, 0.34, 0.45,
-]);
+/** Apple Music 经典版（classic）旧版参数（100% 保留自 SPlayer-Next-PE-source.zip） */
+const CLASSIC_PALETTE_COUNT = 4;
+const CLASSIC_PALETTE_TRANSITION_MS = 800;
+const CLASSIC_SAMPLE_SIZE = 64;
+const CLASSIC_HUE_BUCKETS = 18;
+const CLASSIC_LUM_TIERS = 3;
 
 const clamp = (value: number, min: number, max: number): number => {
   if (!Number.isFinite(value)) return min;
@@ -43,10 +35,6 @@ const clamp = (value: number, min: number, max: number): number => {
 const smoothstep01 = (t: number): number => {
   const x = clamp(t, 0, 1);
   return x * x * (3 - 2 * x);
-};
-
-const smoothstepRange = (edge0: number, edge1: number, x: number): number => {
-  return smoothstep01((x - edge0) / (edge1 - edge0));
 };
 
 const lumaRgb = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -169,366 +157,232 @@ export const harmonizeArtworkCanvas = (
   return { monochromeMix, avgLuma };
 };
 
-/**
- * 1:1 Apple Music 感知色板提取器（确定性加权 K-Means++，48×48 网格采样，< 0.5ms/首）：
- * - 精准提取封面 5 个代表色并按正版 iOS/iPadOS 26 Apple Music 色彩科学标定：
- *   * 保留封面自然质感与饱和度（绝不暴力拉高成荧光霓虹色）
- *   * 亮度按真实 Apple Music 曲线平滑映射（粉彩通透柔润、暖棕丝绒沉稳、纯白银灰雅致、纯青清澈纯净）
- *   * 构建深邃锚点 + 主体 + 次色 + 点缀 + 柔光高光 5 角色色板，彻底消除“模糊封面直贴”与单调平板感
- * @param context - 封面缩略图 2D 上下文
- * @param width - 缩略图宽度
- * @param height - 缩略图高度
- * @returns 5 个 RGB 归一化色板（Float32Array(15)）与封面单色度/亮度统计
- */
-const rgbToHsl = (r: number, g: number, b: number): [number, number, number] => {
-  const mx = Math.max(r, g, b);
-  const mn = Math.min(r, g, b);
-  const l = 0.5 * (mx + mn);
-  const d = mx - mn;
-  if (d < 1e-6) return [0, 0, l];
-  const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+// ============================================================================
+// Apple Music 经典版（classic）原始 4 色提取器（100% 完整保留旧版源码实现）
+// ============================================================================
+
+const rgbBytesToHslDeg = (r: number, g: number, b: number): [number, number, number] => {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
   let h = 0;
-  if (mx === r) {
-    h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  } else if (mx === g) {
-    h = ((b - r) / d + 2) / 6;
-  } else {
-    h = ((r - g) / d + 4) / 6;
-  }
-  return [h, s, l];
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [(h * 60) % 360, s, l];
 };
 
-const hslToRgb = (h: number, s: number, l: number): [number, number, number] => {
-  if (s < 1e-6) return [l, l, l];
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const hue2rgb = (tIn: number): number => {
-    let t = tIn % 1;
-    if (t < 0) t += 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+const hslDegToRgbUnit = (hDeg: number, s: number, l: number): [number, number, number] => {
+  const hn = (((hDeg % 360) + 360) % 360) / 360;
+  const sn = clamp(s, 0, 1);
+  const ln = clamp(l, 0, 1);
+  if (sn <= 1e-6) return [ln, ln, ln];
+  const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
+  const p = 2 * ln - q;
+  const hue2rgb = (t: number): number => {
+    let tn = t;
+    if (tn < 0) tn += 1;
+    if (tn > 1) tn -= 1;
+    if (tn < 1 / 6) return p + (q - p) * 6 * tn;
+    if (tn < 1 / 2) return q;
+    if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6;
     return p;
   };
-  return [hue2rgb(h + 1 / 3), hue2rgb(h), hue2rgb(h - 1 / 3)];
+  return [
+    clamp(hue2rgb(hn + 1 / 3), 0, 1),
+    clamp(hue2rgb(hn), 0, 1),
+    clamp(hue2rgb(hn - 1 / 3), 0, 1),
+  ];
 };
 
-const hueDist = (h1: number, h2: number): number => {
-  const d = Math.abs(h1 - h2);
-  return Math.min(d, 1 - d);
+const hueRingDistance = (h1: number, h2: number): number => {
+  const diff = Math.abs(h1 - h2) % 360;
+  return diff > 180 ? 360 - diff : diff;
 };
 
-export const extractArtworkPalette = (
+const buildMonochromePalette = (tintHueDeg: number, tintSat: number): Float32Array => {
+  const palette = new Float32Array(CLASSIC_PALETTE_COUNT * 3);
+  const safeSat = clamp(tintSat, 0, 0.05);
+  const luminances = [0.15, 0.25, 0.38, 0.5];
+  for (let i = 0; i < CLASSIC_PALETTE_COUNT; i++) {
+    const [r, g, b] = hslDegToRgbUnit(tintHueDeg, safeSat, luminances[i]!);
+    palette[i * 3] = r;
+    palette[i * 3 + 1] = g;
+    palette[i * 3 + 2] = b;
+  }
+  return palette;
+};
+
+interface ColorBucket {
+  count: number;
+  sinH: number;
+  cosH: number;
+  sumS: number;
+  sumL: number;
+  weight: number;
+}
+
+interface ScoredColor {
+  h: number;
+  s: number;
+  l: number;
+  score: number;
+}
+
+/**
+ * Apple Music 经典版（classic）原始 4 色防撞色调色板提取器（完整保留旧版源码算法）
+ * @param context - 64×64 缩略图 2D 上下文
+ * @param width - 画布宽度
+ * @param height - 画布高度
+ * @returns 长度 12 的合法 `[0, 1]` sRGB 浮点数组
+ */
+export const extractSafePalette = (
   context: CanvasRenderingContext2D,
   width: number,
   height: number,
-): { palette: Float32Array; monochromeMix: number; avgLuma: number } => {
+): Float32Array => {
   if (width <= 0 || height <= 0 || typeof context.getImageData !== "function") {
-    return { palette: new Float32Array(DEFAULT_PALETTE), monochromeMix: 0, avgLuma: 0.45 };
+    return buildMonochromePalette(220, 0.03);
   }
+  const { data } = context.getImageData(0, 0, width, height);
+  const buckets: ColorBucket[] = Array.from(
+    { length: CLASSIC_HUE_BUCKETS * CLASSIC_LUM_TIERS },
+    () => ({
+      count: 0,
+      sinH: 0,
+      cosH: 0,
+      sumS: 0,
+      sumL: 0,
+      weight: 0,
+    }),
+  );
 
-  const imageData = context.getImageData(0, 0, width, height);
-  const { data } = imageData;
-
-  // 裁切 4% 外缘白边并在最多 48×48 网格上采样，确保单曲提取 < 0.5ms
-  const marginX = Math.floor(width * 0.04);
-  const marginY = Math.floor(height * 0.04);
-  const spanW = Math.max(1, width - marginX * 2);
-  const spanH = Math.max(1, height - marginY * 2);
-  const gridW = Math.min(48, spanW);
-  const gridH = Math.min(48, spanH);
-  const sampleCount = gridW * gridH;
-
-  const pxR = new Float32Array(sampleCount);
-  const pxG = new Float32Array(sampleCount);
-  const pxB = new Float32Array(sampleCount);
-  const pxF0 = new Float32Array(sampleCount);
-  const pxF1 = new Float32Array(sampleCount);
-  const pxF2 = new Float32Array(sampleCount);
-  const pxW = new Float32Array(sampleCount);
-
-  let n = 0;
-  let lumaSum = 0;
+  let validCount = 0;
   let chromaticCount = 0;
+  let totalSat = 0;
+  let tintSin = 0;
+  let tintCos = 0;
+  let tintWeight = 0;
 
-  for (let gy = 0; gy < gridH; gy++) {
-    const sy = marginY + Math.min(spanH - 1, Math.floor(((gy + 0.5) * spanH) / gridH));
-    for (let gx = 0; gx < gridW; gx++) {
-      const sx = marginX + Math.min(spanW - 1, Math.floor(((gx + 0.5) * spanW) / gridW));
-      const idx = (sy * width + sx) * 4;
-      if (data[idx + 3]! < 16) continue;
-      const r = data[idx]! / 255;
-      const g = data[idx + 1]! / 255;
-      const b = data[idx + 2]! / 255;
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      const chroma = maxC - minC;
-      const luma = lumaRgb(r, g, b);
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3]!;
+    if (a < 16) continue;
+    const [hDeg, s, l] = rgbBytesToHslDeg(data[i]!, data[i + 1]!, data[i + 2]!);
 
-      lumaSum += luma;
-      if (chroma >= 0.065 && luma > 0.03 && luma < 0.96) {
-        chromaticCount++;
-      }
+    // 过滤纯白底与纯黑边干扰
+    if (l > 0.9 || l < 0.06) continue;
 
-      pxR[n] = r;
-      pxG[n] = g;
-      pxB[n] = b;
-      pxF0[n] = (r - luma) * 1.35;
-      pxF1[n] = (g - luma) * 1.35;
-      pxF2[n] = (b - luma) * 1.35;
-      // 兼顾封面真实面积与高色度点缀色，充分提取封面全部鲜明色相
-      pxW[n] = 0.45 + chroma * 2.1;
-      n++;
+    validCount++;
+    totalSat += s;
+    if (s > 0.015) {
+      const rad = (hDeg * Math.PI) / 180;
+      tintSin += Math.sin(rad) * s;
+      tintCos += Math.cos(rad) * s;
+      tintWeight += s;
+    }
+
+    if (s >= 0.12) {
+      chromaticCount++;
+    }
+
+    const hBin = Math.min(CLASSIC_HUE_BUCKETS - 1, Math.floor(hDeg / 20));
+    const lBin = l < 0.36 ? 0 : l < 0.68 ? 1 : 2;
+    const bucket = buckets[hBin * CLASSIC_LUM_TIERS + lBin]!;
+    const rad = (hDeg * Math.PI) / 180;
+    const w = 0.25 + s * 1.5;
+    bucket.count++;
+    bucket.sinH += Math.sin(rad) * w;
+    bucket.cosH += Math.cos(rad) * w;
+    bucket.sumS += s * w;
+    bucket.sumL += l * w;
+    bucket.weight += w;
+  }
+
+  const avgSat = validCount > 0 ? totalSat / validCount : 0;
+  const chromaticRatio = validCount > 0 ? chromaticCount / validCount : 0;
+  const tintHueDeg =
+    tintWeight > 1e-4 ? ((Math.atan2(tintSin, tintCos) * 180) / Math.PI + 360) % 360 : 220;
+
+  // 纯黑白/极低饱和封面分支：彩色像素占比 < 5% 时输出 4 档中性灰
+  if (validCount === 0 || chromaticRatio < 0.05) {
+    return buildMonochromePalette(tintHueDeg, Math.min(avgSat * 0.4, 0.05));
+  }
+
+  // 计算每个非空桶的视觉显著性得分
+  const scored: ScoredColor[] = [];
+  for (const b of buckets) {
+    if (b.count === 0 || b.weight <= 1e-4) continue;
+    const avgH = ((Math.atan2(b.sinH, b.cosH) * 180) / Math.PI + 360) % 360;
+    const avgS = b.sumS / b.weight;
+    const avgL = b.sumL / b.weight;
+    const score =
+      Math.sqrt(b.count) * (0.35 + avgS * 1.4) * (1.0 - Math.abs(avgL - 0.5) * 0.8);
+    scored.push({ h: avgH, s: avgS, l: avgL, score });
+  }
+
+  if (scored.length === 0) {
+    return buildMonochromePalette(tintHueDeg, Math.min(avgSat * 0.4, 0.05));
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+
+  // 贪心选出 4 个满足色相距 ΔH >= 35° 或明度差 |ΔL| >= 0.18 的代表色
+  const selected: Array<[number, number, number]> = [[scored[0]!.h, scored[0]!.s, scored[0]!.l]];
+  for (let i = 1; i < scored.length && selected.length < CLASSIC_PALETTE_COUNT; i++) {
+    const cand = scored[i]!;
+    const distinct = selected.every(
+      ([sh, , sl]) => hueRingDistance(cand.h, sh) >= 35 || Math.abs(cand.l - sl) >= 0.18,
+    );
+    if (distinct) {
+      selected.push([cand.h, cand.s, cand.l]);
     }
   }
 
-  if (n === 0) {
-    return { palette: new Float32Array(DEFAULT_PALETTE), monochromeMix: 0, avgLuma: 0.45 };
+  // 单色系封面不足 4 色时，基于主色衍生深暗/明亮邻近色补全层次
+  const [baseH, baseS, baseL] = selected[0]!;
+  const fallbacks: Array<[number, number, number]> = [
+    [(baseH - 15 + 360) % 360, baseS, baseL * 0.55],
+    [(baseH + 18) % 360, baseS, Math.min(baseL * 1.35, 0.56)],
+    [(baseH + 34) % 360, baseS, clamp(baseL * 0.88, 0.24, 0.44)],
+  ];
+  for (const fb of fallbacks) {
+    if (selected.length >= CLASSIC_PALETTE_COUNT) break;
+    selected.push(fb);
   }
 
-  const avgLuma = clamp(lumaSum / n, 0.03, 0.97);
-  const mono = clamp(1 - chromaticCount / n / 0.1, 0, 1);
+  // 按原亮度从暗到亮排序并映射到 4 档安全明度与饱和度区间
+  selected.sort((a, b) => a[2] - b[2]);
+  const tierBounds: Array<[number, number]> = [
+    [0.16, 0.24],
+    [0.28, 0.4],
+    [0.36, 0.48],
+    [0.46, 0.56],
+  ];
 
-  // 10 簇确定性 K-Means++ 聚类，充分捕获封面各色相细节
-  const K = 10;
-  const cR = new Float32Array(K);
-  const cG = new Float32Array(K);
-  const cB = new Float32Array(K);
-  const cF0 = new Float32Array(K);
-  const cF1 = new Float32Array(K);
-  const cF2 = new Float32Array(K);
-
-  let bestIdx = 0;
-  let bestWeight = -1;
-  for (let i = 0; i < n; i++) {
-    if (pxW[i]! > bestWeight) {
-      bestWeight = pxW[i]!;
-      bestIdx = i;
-    }
+  const palette = new Float32Array(CLASSIC_PALETTE_COUNT * 3);
+  for (let i = 0; i < CLASSIC_PALETTE_COUNT; i++) {
+    const [h, rawS, rawL] = selected[i]!;
+    const [minL, maxL] = tierBounds[i]!;
+    const safeS = clamp(rawS * 1.2 + 0.08, 0.28, 0.85);
+    const safeL = clamp(rawL, minL, maxL);
+    const [r, g, b] = hslDegToRgbUnit(h, safeS, safeL);
+    palette[i * 3] = r;
+    palette[i * 3 + 1] = g;
+    palette[i * 3 + 2] = b;
   }
-  cR[0] = pxR[bestIdx]!;
-  cG[0] = pxG[bestIdx]!;
-  cB[0] = pxB[bestIdx]!;
-  cF0[0] = pxF0[bestIdx]!;
-  cF1[0] = pxF1[bestIdx]!;
-  cF2[0] = pxF2[bestIdx]!;
-
-  for (let k = 1; k < K; k++) {
-    let farthestIdx = 0;
-    let farthestScore = -1;
-    for (let i = 0; i < n; i++) {
-      let minD2 = Infinity;
-      for (let j = 0; j < k; j++) {
-        const d0 = pxR[i]! - cR[j]!;
-        const d1 = pxG[i]! - cG[j]!;
-        const d2 = pxB[i]! - cB[j]!;
-        const d3 = pxF0[i]! - cF0[j]!;
-        const d4 = pxF1[i]! - cF1[j]!;
-        const d5 = pxF2[i]! - cF2[j]!;
-        const dist2 = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
-        if (dist2 < minD2) minD2 = dist2;
-      }
-      const score = minD2 * pxW[i]!;
-      if (score > farthestScore) {
-        farthestScore = score;
-        farthestIdx = i;
-      }
-    }
-    cR[k] = pxR[farthestIdx]!;
-    cG[k] = pxG[farthestIdx]!;
-    cB[k] = pxB[farthestIdx]!;
-    cF0[k] = pxF0[farthestIdx]!;
-    cF1[k] = pxF1[farthestIdx]!;
-    cF2[k] = pxF2[farthestIdx]!;
-  }
-
-  const accR = new Float32Array(K);
-  const accG = new Float32Array(K);
-  const accB = new Float32Array(K);
-  const accF0 = new Float32Array(K);
-  const accF1 = new Float32Array(K);
-  const accF2 = new Float32Array(K);
-  const wSums = new Float32Array(K);
-  const pxCounts = new Int32Array(K);
-
-  for (let iter = 0; iter < 8; iter++) {
-    accR.fill(0);
-    accG.fill(0);
-    accB.fill(0);
-    accF0.fill(0);
-    accF1.fill(0);
-    accF2.fill(0);
-    wSums.fill(0);
-    pxCounts.fill(0);
-    for (let i = 0; i < n; i++) {
-      const r = pxR[i]!;
-      const g = pxG[i]!;
-      const b = pxB[i]!;
-      const f0 = pxF0[i]!;
-      const f1 = pxF1[i]!;
-      const f2 = pxF2[i]!;
-      const w = pxW[i]!;
-      let bestK = 0;
-      let minD2 = Infinity;
-      for (let k = 0; k < K; k++) {
-        const d0 = r - cR[k]!;
-        const d1 = g - cG[k]!;
-        const d2 = b - cB[k]!;
-        const d3 = f0 - cF0[k]!;
-        const d4 = f1 - cF1[k]!;
-        const d5 = f2 - cF2[k]!;
-        const dist2 = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4 + d5 * d5;
-        if (dist2 < minD2) {
-          minD2 = dist2;
-          bestK = k;
-        }
-      }
-      accR[bestK] += r * w;
-      accG[bestK] += g * w;
-      accB[bestK] += b * w;
-      accF0[bestK] += f0 * w;
-      accF1[bestK] += f1 * w;
-      accF2[bestK] += f2 * w;
-      wSums[bestK] += w;
-      pxCounts[bestK] += 1;
-    }
-    for (let k = 0; k < K; k++) {
-      if (wSums[k]! > 1e-5) {
-        const inv = 1 / wSums[k]!;
-        cR[k] = accR[k]! * inv;
-        cG[k] = accG[k]! * inv;
-        cB[k] = accB[k]! * inv;
-        cF0[k] = accF0[k]! * inv;
-        cF1[k] = accF1[k]! * inv;
-        cF2[k] = accF2[k]! * inv;
-      }
-    }
-  }
-
-  interface Cluster {
-    r: number;
-    g: number;
-    b: number;
-    area: number;
-    h: number;
-    s: number;
-    l: number;
-  }
-
-  const clusters: Cluster[] = [];
-  for (let k = 0; k < K; k++) {
-    const area = pxCounts[k]! / n;
-    if (area < 0.012 || wSums[k]! <= 1e-5) continue;
-    const r = clamp(cR[k]!, 0, 1);
-    const g = clamp(cG[k]!, 0, 1);
-    const b = clamp(cB[k]!, 0, 1);
-    const [h, s, l] = rgbToHsl(r, g, b);
-    clusters.push({ r, g, b, area, h, s, l });
-  }
-
-  if (clusters.length === 0) {
-    return { palette: new Float32Array(DEFAULT_PALETTE), monochromeMix: mono, avgLuma };
-  }
-
-  // 按真实面积 × 温和色彩权重排序，确保 c0 始终是封面真正的主色氛围基底
-  clusters.sort((a, b) => b.area * (0.72 + b.s * 0.65) - a.area * (0.72 + a.s * 0.65));
-  const dom = clusters[0]!;
-
-  // 挑选 5 团浮动有机星云：兼顾色相多样性与真实面积占比，抑制少量纯黑文字/符号喧宾夺主
-  const selected: Cluster[] = [dom];
-  const remaining = clusters.slice(1);
-  while (selected.length < PALETTE_COLOR_COUNT && remaining.length > 0) {
-    let bestI = 0;
-    let bestScore = -1;
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i]!;
-      const isMinorBlack = cand.l < 0.14 && cand.s < 0.25 && cand.area < 0.24 && dom.l > 0.3;
-      let minRgbD = Infinity;
-      let minHD = Infinity;
-      for (const sItem of selected) {
-        const rgbD = Math.hypot(cand.r - sItem.r, cand.g - sItem.g, cand.b - sItem.b);
-        const hD = hueDist(cand.h, sItem.h);
-        if (rgbD < minRgbD) minRgbD = rgbD;
-        if (hD < minHD) minHD = hD;
-      }
-      const div = minRgbD * 1.25 + minHD * 1.85 * Math.max(0.22, cand.s);
-      let score = div * (0.55 + cand.s * 1.25) * Math.pow(cand.area, 0.48);
-      if (isMinorBlack) score *= 0.12;
-      if (score > bestScore) {
-        bestScore = score;
-        bestI = i;
-      }
-    }
-    selected.push(remaining.splice(bestI, 1)[0]!);
-  }
-
-  // 单色/极简封面自动补充温和邻近明暗云团，绝不凭空生成异色或死黑
-  while (selected.length < PALETTE_COLOR_COUNT) {
-    const idxPad = selected.length;
-    const lShift = idxPad % 2 === 1 ? 0.11 : -0.1;
-    const hShift = idxPad % 2 === 1 ? 0.035 : -0.035;
-    selected.push({
-      r: dom.r,
-      g: dom.g,
-      b: dom.b,
-      area: dom.area * 0.35,
-      h: (dom.h + hShift + 1) % 1,
-      s: dom.s,
-      l: clamp(dom.l + lShift, 0.08, 0.78),
-    });
-  }
-
-  const isBrightCover = smoothstepRange(0.62, 0.88, avgLuma);
-  const isDarkCover = smoothstepRange(0.4, 0.16, avgLuma);
-  const lCeil = 0.56 + 0.22 * smoothstepRange(0.22, 0.78, avgLuma);
-
-  const palette = new Float32Array(PALETTE_FLOAT_LEN);
-  for (let i = 0; i < PALETTE_COLOR_COUNT; i++) {
-    const c = selected[i]!;
-    let hV = c.h;
-    let sV = c.s;
-    let lV = c.l;
-
-    // 少量纯黑元素（如《Divide》的黑色除号或白底封面的黑线条）转为同色系深邃暗影或柔白银雾，杜绝黑块污染
-    if (i > 0 && c.area < 0.25 && lV < 0.18 && sV < 0.25) {
-      if (isBrightCover > 0.45) {
-        hV = dom.h;
-        sV = dom.s * 0.4;
-        lV = 0.62 + 0.08 * isBrightCover;
-      } else if (dom.l > 0.28) {
-        hV = (dom.h - 0.028 + 1) % 1;
-        sV = Math.max(dom.s * 0.92, 0.5);
-        lV = Math.max(0.2, dom.l * 0.58);
-      }
-    }
-
-    const sNew =
-      sV > 0.045 ? Math.min(0.98, sV * 1.35 + 0.07 * smoothstepRange(0.05, 0.35, sV)) : sV;
-    let lNew =
-      lV > 0.66
-        ? 0.66 + (lV - 0.66) * 0.3
-        : lV * (0.8 - 0.12 * isDarkCover) + 0.03 * (1 - isDarkCover);
-
-    const lFloor = 0.05 + 0.48 * isBrightCover * (c.area < 0.3 ? 1 : 0);
-    lNew = clamp(lNew, lFloor, lCeil);
-
-    const [r, g, b] = hslToRgb(hV, sNew, lNew);
-    const strength = i === 0 ? 1.0 : clamp(0.55 + Math.sqrt(c.area) * 1.15, 0.55, 1.0);
-
-    palette[i * 4] = clamp(r, 0.02, 0.9);
-    palette[i * 4 + 1] = clamp(g, 0.02, 0.9);
-    palette[i * 4 + 2] = clamp(b, 0.02, 0.9);
-    palette[i * 4 + 3] = strength;
-  }
-
-  return { palette, monochromeMix: mono, avgLuma };
+  return palette;
 };
 
 /**
- * Apple Music (iOS / iPadOS 26+) 1:1 真实色板驱动液态流体背景会话
- * - 切歌一次性 K-Means++ 提取 5 色液态色板，每帧单 Pass、0 纹理、0 FBO、无颗粒 60 FPS 直出
- * - 双八度流体域扭曲 + 5 团柔顺公转云团，彻底告别“模糊封面直贴”感
- * - 音乐低频鼓点实时驱动流速加速、云团呼吸扩散与柔光脉动
+ * Apple Music 动态背景会话（双模式完全隔离）：
+ * - `modern`（Apple Music 新版）：4 层独立旋转 64×64 预模糊封面多流线引擎（色彩随时间演变、零颗粒、60/120 FPS）
+ * - `classic`（Apple Music 经典版）：100% 恢复旧版 4 色防撞色调色板 + 256×256 单 Pass 域扭曲流体
  */
 export class AppleMusicBackground {
   readonly canvas: HTMLCanvasElement;
@@ -561,12 +415,11 @@ export class AppleMusicBackground {
   private lyricsStartMs = -LYRICS_TRANSITION_MS;
   private lyricsTransitioning = false;
 
-  private prevMonochromeMix = 0;
-  private targetMonochromeMix = 0;
-  private prevAvgLuma = 0.45;
-  private targetAvgLuma = 0.45;
-  private prevPalette = new Float32Array(DEFAULT_PALETTE);
-  private currPalette = new Float32Array(DEFAULT_PALETTE);
+  // Classic 专用 4 色调色板平滑插值状态（与旧版 800ms 过渡一致）
+  private readonly classicPrevPalette = buildMonochromePalette(220, 0.03);
+  private readonly classicTargetPalette = buildMonochromePalette(220, 0.03);
+  private readonly classicBlendedPalette = buildMonochromePalette(220, 0.03);
+
   private imageScale = 1;
   private beatLevel = 0;
   private beatProvider: (() => number) | null = null;
@@ -642,7 +495,7 @@ export class AppleMusicBackground {
   }
 
   /**
-   * 设置外部封面呼吸缩放系数（兼容节拍/布局缩放接口）
+   * 设置外部封面呼吸缩放系数
    * @param scale - 目标缩放系数
    */
   setImageScale(scale: number): void {
@@ -663,7 +516,7 @@ export class AppleMusicBackground {
   }
 
   /**
-   * 加载并解码专辑封面，提取 5 色 Apple Music 液态色板并启动平滑切歌过渡
+   * 加载并解码专辑封面，按当前变体分别更新 modern 预模糊封面纹理或 classic 4 色调色板
    * @param url - 封面地址
    */
   async setAlbum(url: string): Promise<void> {
@@ -706,53 +559,49 @@ export class AppleMusicBackground {
       coverCanvas.width = thumbW;
       coverCanvas.height = thumbH;
       const context = coverCanvas.getContext("2d");
-      let nextMono = 0;
-      let nextAvgLuma = 0.45;
-      let nextPalette = new Float32Array(DEFAULT_PALETTE);
       if (context) {
         context.drawImage(image, 0, 0, thumbW, thumbH);
-        const extracted = extractArtworkPalette(context, thumbW, thumbH);
-        nextPalette = extracted.palette;
-        nextMono = extracted.monochromeMix;
-        nextAvgLuma = extracted.avgLuma;
       }
 
       const hadAlbum = this.hasAlbum;
       this.hasAlbum = true;
       this.cachedCoverCanvas = coverCanvas;
 
-      if (hadAlbum) {
-        // 将当前已插值出的色板定格为旧色板，确保快速连切也丝滑不断层
-        const blended = new Float32Array(PALETTE_FLOAT_LEN);
-        for (let i = 0; i < PALETTE_FLOAT_LEN; i++) {
-          blended[i] =
-            this.prevPalette[i]! + (this.currPalette[i]! - this.prevPalette[i]!) * this.coverMix;
+      if (this.variant === "classic") {
+        const sampleCanvas = document.createElement("canvas");
+        sampleCanvas.width = CLASSIC_SAMPLE_SIZE;
+        sampleCanvas.height = CLASSIC_SAMPLE_SIZE;
+        const sampleCtx = sampleCanvas.getContext("2d");
+        const nextClassic = sampleCtx
+          ? (sampleCtx.drawImage(image, 0, 0, CLASSIC_SAMPLE_SIZE, CLASSIC_SAMPLE_SIZE),
+            extractSafePalette(sampleCtx, CLASSIC_SAMPLE_SIZE, CLASSIC_SAMPLE_SIZE))
+          : buildMonochromePalette(220, 0.03);
+
+        if (hadAlbum) {
+          this.classicPrevPalette.set(this.classicBlendedPalette);
+          this.classicTargetPalette.set(nextClassic);
+          this.coverMix = 0;
+          this.coverStartMs = this.transitionTimeMs;
+          this.coverTransitioning = true;
+        } else {
+          this.classicPrevPalette.set(nextClassic);
+          this.classicTargetPalette.set(nextClassic);
+          this.classicBlendedPalette.set(nextClassic);
+          this.coverMix = 1;
+          this.coverStartMs = this.transitionTimeMs - CLASSIC_PALETTE_TRANSITION_MS;
+          this.coverTransitioning = false;
         }
-        this.prevPalette = blended;
-        this.currPalette = nextPalette;
-        this.prevMonochromeMix =
-          this.prevMonochromeMix + (this.targetMonochromeMix - this.prevMonochromeMix) * this.coverMix;
-        this.prevAvgLuma =
-          this.prevAvgLuma + (this.targetAvgLuma - this.prevAvgLuma) * this.coverMix;
-        this.targetMonochromeMix = nextMono;
-        this.targetAvgLuma = nextAvgLuma;
+      } else if (hadAlbum) {
         this.coverMix = 0;
         this.coverStartMs = this.transitionTimeMs;
         this.coverTransitioning = true;
       } else {
-        this.prevPalette = new Float32Array(nextPalette);
-        this.currPalette = nextPalette;
-        this.prevMonochromeMix = nextMono;
-        this.targetMonochromeMix = nextMono;
-        this.prevAvgLuma = nextAvgLuma;
-        this.targetAvgLuma = nextAvgLuma;
         this.coverMix = 1;
         this.coverStartMs = this.transitionTimeMs - COVER_TRANSITION_MS;
         this.coverTransitioning = false;
       }
 
       if (!this.lost) {
-        this.gpu?.setPalette?.(this.prevPalette, this.currPalette);
         this.gpu?.setCover(coverCanvas);
       }
       this.dirty = true;
@@ -792,7 +641,6 @@ export class AppleMusicBackground {
       this.failed = false;
       this.canvas.style.visibility = "";
       if (this.cachedCoverCanvas) {
-        this.gpu.setPalette?.(this.prevPalette, this.currPalette);
         this.gpu.setCover(this.cachedCoverCanvas);
       }
       this.dirty = true;
@@ -843,29 +691,39 @@ export class AppleMusicBackground {
     this.previousTime = now;
     this.transitionTimeMs += deltaMs;
 
-    // 快速起振（0.38）+ 柔顺回落（0.075）：精准跟拍鼓点而不闪烁刺眼
+    const isClassic = this.variant === "classic";
     const rawBass =
       this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
-    const smoothRate = rawBass > this.beatLevel ? 0.38 : 0.075;
+    const smoothRate = isClassic
+      ? rawBass > this.beatLevel
+        ? 0.35
+        : 0.08
+      : rawBass > this.beatLevel
+        ? 0.38
+        : 0.075;
     this.beatLevel += (rawBass - this.beatLevel) * smoothRate;
     if (!this.state.playing && this.beatLevel < 0.002) {
       this.beatLevel = 0;
     }
 
-    // 音乐律动流速：平静段落缓慢丝滑漂移，高潮/鼓点顺滑加速翻涌
     if (this.state.playing) {
       const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
-      this.animationTimeMs += deltaMs * flowFactor * (1.0 + this.beatLevel * 2.6);
+      const beatBoost = isClassic ? 2.2 : 2.6;
+      this.animationTimeMs += deltaMs * flowFactor * (1.0 + this.beatLevel * beatBoost);
     }
 
     let transitionJustFinished = false;
     if (this.coverTransitioning) {
-      const rawT = clamp(
-        (this.transitionTimeMs - this.coverStartMs) / COVER_TRANSITION_MS,
-        0,
-        1,
-      );
+      const durationMs = isClassic ? CLASSIC_PALETTE_TRANSITION_MS : COVER_TRANSITION_MS;
+      const rawT = clamp((this.transitionTimeMs - this.coverStartMs) / durationMs, 0, 1);
       this.coverMix = smoothstep01(rawT);
+      if (isClassic) {
+        for (let i = 0; i < this.classicBlendedPalette.length; i++) {
+          this.classicBlendedPalette[i] =
+            this.classicPrevPalette[i]! +
+            (this.classicTargetPalette[i]! - this.classicPrevPalette[i]!) * this.coverMix;
+        }
+      }
       if (rawT >= 1) {
         this.coverMix = 1;
         this.coverTransitioning = false;
@@ -900,22 +758,18 @@ export class AppleMusicBackground {
       this.lastDraw = now;
       try {
         this.gpu?.resize(this.cssWidth, this.cssHeight);
-        const monochromeMix =
-          this.prevMonochromeMix +
-          (this.targetMonochromeMix - this.prevMonochromeMix) * this.coverMix;
-        const avgLuma =
-          this.prevAvgLuma + (this.targetAvgLuma - this.prevAvgLuma) * this.coverMix;
         this.gpu?.render({
           timeMs: this.animationTimeMs,
           coverMix: this.coverMix,
           lyricsMix: this.lyricsMix,
           imageScale: this.imageScale,
           beat: this.beatLevel,
-          monochromeMix,
-          avgLuma,
+          monochromeMix: 0,
+          avgLuma: 0.45,
           light: this.state.light,
           portrait: this.cssHeight > this.cssWidth,
           aspect: this.cssHeight > 0 ? this.cssWidth / this.cssHeight : 1.6,
+          classicColors: isClassic ? this.classicBlendedPalette : undefined,
         });
         this.dirty = false;
       } catch (error) {
