@@ -2,12 +2,12 @@
  * Apple Music 动态背景着色器集合（GLSL ES 3.00）
  *
  * 1. meshVertex / meshFragment（Apple Music 新版 modern）：
- *    1:1 复刻正版 Apple Music 极简圆润多云团预模糊封面引擎（V12.1 正版实拍并排校准版）：
- *    - 切歌时 CPU 一次性生成 64×64 超柔各向同性高斯预模糊封面纹理（sigma=6.2，16KB 常驻 GPU L1 缓存），
- *      将封面内的文字、横杠、木纹等细长结构彻底融化为纯粹的圆润/椭圆色团（杜绝“成条/斜纹”与杂乱感）；
- *    - 零 FBO、单帧 1 次 DrawCall（240px 内部分辨率）稳跑 60/120 FPS，零颗粒噪点；
- *    - 取消高频波浪剪切，仅保留极低频呼吸流动 + 3 层大尺度错位慢转叠加，使《Shape of You》黑坨坨呈圆润椭圆多区分布、
- *      《We Don't Talk Anymore》大片深绿云团自然呈现、所有封面纯净通透且色彩随时间缓慢演变。
+ *    按封面颜色面积占比提取的纯色圆润云团引擎（V14.1）：
+ *    - 不直接模糊封面图像，而是在切歌时从封面提取 6 组按真实像素面积占比加权的代表色（`vec4(r, g, b, areaWeight)`），
+ *      杜绝互补色模糊发灰与封面几何形状（如《Shape of You》÷ 号）直接印在背景上的违和感；
+ *    - 每组提取色按 `sqrt(areaWeight)` 比例化作 1~2 个独立的圆润/椭圆柔雾色块，在多条非共线曲线轨道上缓慢流动，
+ *      同色可在画面多处自然浮现并随时间柔和演变；
+ *    - 零纹理采样、零 FBO、单帧 1 次 DrawCall（240px 内部分辨率）稳跑 60/120 FPS，零颗粒噪点。
  *
  * 2. fluidVertex / fluidFragment（Apple Music 经典 classic）：
  *    完整保留旧版源码（SPlayer-Next-PE-source.zip）的 4 色单 Pass 域扭曲流体着色器，不做修改。
@@ -32,11 +32,9 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-uniform sampler2D u_prevTex;
-uniform sampler2D u_currTex;
-// vec4(domR, domG, domB, avgLuma)
-uniform vec4 u_prevMeta;
-uniform vec4 u_currMeta;
+// vec4(r, g, b, areaWeight)，按封面像素面积占比降序排列
+uniform vec4 u_prevBlobs[6];
+uniform vec4 u_currBlobs[6];
 uniform float u_coverMix;
 uniform float u_time;
 uniform float u_beat;
@@ -45,84 +43,95 @@ uniform float u_lyricsMix;
 uniform float u_aspect;
 uniform float u_light;
 
-float lumaRgb(vec3 c) {
-  return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
+void addLobe(
+  vec2 q,
+  vec4 blob,
+  bool isSecondary,
+  vec2 anchor,
+  vec2 freq,
+  vec2 phase,
+  vec2 ellip,
+  float baseAng,
+  float sizeMult,
+  float t,
+  float beat,
+  inout vec3 cSum,
+  inout float wSum
+) {
+  float areaW = blob.a;
+  if (areaW < 0.015) return;
 
-vec2 rotUv(vec2 p, float angle, float scale, vec2 offset) {
-  float ca = cos(angle);
-  float sa = sin(angle);
-  vec2 r = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca) / scale;
-  return r + 0.5 + offset;
-}
+  // 色块半径严格按封面面积占比 sqrt(areaWeight) 缩放，叠加微幅节拍呼吸
+  float rad = (0.19 + 0.56 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
 
-vec3 sampleCover(vec2 uv) {
-  vec3 prevC = texture(u_prevTex, uv).rgb;
-  vec3 currC = texture(u_currTex, uv).rgb;
-  return mix(prevC, currC, u_coverMix);
+  // 多轴独立非共线曲线轨道（不围绕单一固定直线流动）
+  vec2 center = anchor + vec2(
+    0.24 * sin(t * freq.x + phase.x) + 0.10 * cos(t * freq.y * 0.7 + phase.y),
+    0.20 * cos(t * freq.y + phase.y) + 0.08 * sin(t * freq.x * 0.8 + phase.x)
+  );
+
+  vec2 d = q - center;
+  float ang = baseAng + t * 0.06;
+  float ca = cos(ang);
+  float sa = sin(ang);
+  vec2 r = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) / (rad * ellip);
+  float d2 = dot(r, r);
+
+  // 次主导色与点缀色保持清晰核心纯度（如《Shape of You》黑色圆椭团、《We Don't Talk Anymore》翠绿云团）
+  float peak = isSecondary
+    ? (0.68 + 1.55 * pow(areaW, 0.48))
+    : (0.45 + 1.10 * pow(areaW, 0.55));
+  float strength = peak * exp(-d2 * 1.85);
+
+  cSum += blob.rgb * strength;
+  wSum += strength;
 }
 
 void main() {
   float t = u_time;
   float beat = clamp(u_beat, 0.0, 1.0);
   float safeScale = clamp(u_scale, 0.75, 1.45);
+  float aspect = clamp(u_aspect, 0.45, 2.6);
 
-  vec4 meta = mix(u_prevMeta, u_currMeta, u_coverMix);
-  float avgLuma = meta.a;
+  vec4 b0 = mix(u_prevBlobs[0], u_currBlobs[0], u_coverMix);
+  vec4 b1 = mix(u_prevBlobs[1], u_currBlobs[1], u_coverMix);
+  vec4 b2 = mix(u_prevBlobs[2], u_currBlobs[2], u_coverMix);
+  vec4 b3 = mix(u_prevBlobs[3], u_currBlobs[3], u_coverMix);
+  vec4 b4 = mix(u_prevBlobs[4], u_currBlobs[4], u_coverMix);
+  vec4 b5 = mix(u_prevBlobs[5], u_currBlobs[5], u_coverMix);
 
-  // 保持各向同性圆润比例，避免宽屏把圆形云团拉扁成细条
+  // 各向同性居中坐标，避免宽屏把圆润椭圆色块拉成细条
   float zoom = 1.0 / (safeScale * (1.0 + beat * 0.04));
   vec2 p = (v_uv - 0.5) * zoom;
-  p.x *= max(0.85, u_aspect / 1.35);
+  p.x *= max(1.0, aspect / 1.15);
 
-  // 极低频轻柔呼吸漂移（彻底去除高频波浪剪切，杜绝斜条纹与杂乱感，同时随节拍微幅律动）
-  float driftAmp = 1.0 + 0.08 * u_lyricsMix + beat * 0.18;
-  vec2 wp = p + vec2(
-    0.055 * sin(p.y * 1.4 + t * 0.22) + 0.03 * cos(p.x * 1.2 - t * 0.17),
-    0.055 * cos(p.x * 1.3 - t * 0.19) + 0.03 * sin(p.y * 1.5 + t * 0.21)
+  // 极低频轻柔有机呼吸扰动（保持色块圆润不拉丝，随歌词态与鼓点微幅增强）
+  float driftAmp = 1.0 + 0.08 * u_lyricsMix + beat * 0.22;
+  vec2 q = p + vec2(
+    0.045 * sin(p.y * 2.2 + t * 0.25) + 0.025 * cos(p.x * 1.9 - t * 0.19),
+    0.045 * cos(p.x * 2.1 - t * 0.22) + 0.025 * sin(p.y * 2.0 + t * 0.23)
   ) * driftAmp;
 
-  // 3 层大尺度错位慢转预模糊封面（对角象限错开，形成 2~3 个干净圆润/椭圆大云团并随时间缓慢演变）
-  vec2 uv0 = rotUv(wp,  0.18 + t * 0.09, 1.32 * (1.0 + beat * 0.04), vec2(-0.20 + 0.14 * sin(t * 0.12),       0.10 + 0.12 * cos(t * 0.10)));
-  vec2 uv1 = rotUv(wp, -1.65 - t * 0.08, 1.26 * (1.0 + beat * 0.05), vec2( 0.34 + 0.15 * cos(t * 0.14 + 1.1), -0.22 + 0.13 * sin(t * 0.13 + 0.8)));
-  vec2 uv2 = rotUv(wp,  2.35 + t * 0.11, 1.48,                        vec2( 0.12 + 0.18 * sin(t * 0.11 + 2.4),  0.28 + 0.15 * cos(t * 0.15 + 1.7)));
+  // 主导色打底，再叠加 10 个按面积占比生成的圆润/椭圆独立流动云团
+  float wSum = 0.34;
+  vec3 cSum = b0.rgb * 0.34;
 
-  vec3 c0 = sampleCover(uv0);
-  vec3 c1 = sampleCover(uv1);
-  vec3 c2 = sampleCover(uv2);
+  addLobe(q, b0, false, vec2(-0.35, -0.15), vec2(0.13, 0.11), vec2(0.4, 1.2), vec2(1.25, 0.95),  0.3, 1.10, t, beat, cSum, wSum);
+  addLobe(q, b0, false, vec2( 0.38,  0.20), vec2(0.11, 0.14), vec2(2.8, 4.1), vec2(1.15, 0.90), -0.4, 1.02, t, beat, cSum, wSum);
 
-  // 大尺度平滑区域主导权重：保留每个圆润色团自身的纯净色相（防止多色平均发灰，也不产生杂乱边界）
-  float m1 = smoothstep(0.12, 0.88, 0.5 + 0.5 * sin(p.x * 1.45 - p.y * 1.10 + t * 0.20));
-  float m2 = smoothstep(0.15, 0.85, 0.5 + 0.5 * cos(p.x * 1.20 + p.y * 1.45 - t * 0.17));
+  addLobe(q, b1, true,  vec2( 0.18, -0.20), vec2(0.15, 0.12), vec2(1.1, 2.5), vec2(1.18, 0.85),  0.5, 1.02, t, beat, cSum, wSum);
+  addLobe(q, b1, true,  vec2(-0.32,  0.24), vec2(0.12, 0.16), vec2(3.9, 0.7), vec2(0.92, 1.15), -0.6, 0.94, t, beat, cSum, wSum);
 
-  float w0 = 0.20 + 0.62 * m1;
-  float w1 = 0.20 + 0.62 * (1.0 - m1);
-  float w2 = 0.08 + 0.22 * m2;
-  vec3 col = (c0 * w0 + c1 * w1 + c2 * w2) / (w0 + w1 + w2);
+  addLobe(q, b2, true,  vec2(-0.42, -0.16), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.12, 0.88),  0.2, 1.02, t, beat, cSum, wSum);
+  addLobe(q, b2, true,  vec2( 0.40,  0.12), vec2(0.16, 0.11), vec2(4.8, 1.9), vec2(0.90, 1.10), -0.3, 0.92, t, beat, cSum, wSum);
 
-  // 圆润椭圆暗部团块保留（相对封面均亮度）：
-  // 亮封面（如《Shape of You》）在屏幕多处自然浮现 2 处圆润深暗团块；暗封面保持温润不死黑
-  float darkPool = min(lumaRgb(c0), lumaRgb(c1));
-  float relDark = darkPool / max(avgLuma, 0.24);
-  float darkDepth = 0.60 + 0.40 * smoothstep(0.28, 0.82, relDark);
-  col *= darkDepth;
+  addLobe(q, b3, true,  vec2( 0.06,  0.28), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.20, 0.88),  0.7, 1.00, t, beat, cSum, wSum);
+  addLobe(q, b3, true,  vec2(-0.12, -0.30), vec2(0.17, 0.12), vec2(5.1, 2.2), vec2(0.95, 1.12), -0.5, 0.90, t, beat, cSum, wSum);
 
-  // 正版 Apple Music 自然饱和度（Vibrance）色彩科学：
-  // 低彩度粉彩封面（如《Cruel Summer》）自动提纯不发灰，高彩度暗暖封面（如《那天下雨了》）克制不过曝成亮橙
-  col = pow(clamp(col, 0.0, 1.0), vec3(1.03));
-  float lSat = lumaRgb(col);
-  float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-  float vibrance = 1.20 + 0.50 * (1.0 - smoothstep(0.12, 0.52, chroma));
-  col = clamp(vec3(lSat) + (col - vec3(lSat)) * vibrance, 0.0, 1.0);
+  addLobe(q, b4, true,  vec2( 0.34, -0.26), vec2(0.14, 0.16), vec2(3.2, 4.8), vec2(1.10, 0.92),  0.4, 0.98, t, beat, cSum, wSum);
+  addLobe(q, b5, true,  vec2(-0.28,  0.06), vec2(0.15, 0.13), vec2(1.7, 5.9), vec2(1.08, 0.94), -0.2, 0.95, t, beat, cSum, wSum);
 
-  // 凸映射动态范围亮度曲线（gamma=1.22，低底噪 + 自然高光余量）：
-  // 暗调封面沉稳深邃（不抬亮），中间调封面保持准确，亮色/粉彩封面通透明亮（不压暗），同时保证白色歌词清晰可读
-  float lCur = max(lumaRgb(col), 1e-4);
-  float lBase = pow(lCur, 1.22) * 0.72 + 0.042;
-  float darkLift = 0.048 * (1.0 - smoothstep(0.15, 0.34, avgLuma));
-  float lTarget = clamp(lBase + darkLift, 0.12, 0.62);
-
-  col = clamp(col * (lTarget / lCur) * (1.0 + beat * 0.05), 0.0, 0.92);
+  vec3 col = clamp((cSum / max(wSum, 1e-4)) * (1.0 + beat * 0.05), 0.0, 0.96);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
