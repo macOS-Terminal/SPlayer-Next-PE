@@ -103,35 +103,38 @@ const calibrateClusterColor = (
   if (isDarkAccent > 0.4) {
     lOut = Math.max(0.055, Math.min(0.14, l * 0.55));
   } else if (isBrightCover) {
-    lOut = Math.min(0.64, Math.max(0.38, 0.24 + Math.pow(l, 1.05) * 0.46));
+    // 亮色系克制高光上限（0.34~0.56），既保持通透空气感又为白色歌词留足对比度
+    lOut = Math.min(0.56, Math.max(0.34, 0.2 + Math.pow(l, 1.06) * 0.42));
   } else {
-    lOut = Math.min(0.42, Math.max(0.14, 0.08 + Math.pow(l, 1.12) * 0.48));
+    lOut = Math.min(0.4, Math.max(0.14, 0.08 + Math.pow(l, 1.1) * 0.46));
   }
 
   let sOut: number;
   if (s < 0.04) {
     sOut = s;
   } else if (isDarkAccent > 0.4) {
-    sOut = Math.min(0.55, Math.max(0.22, s * 0.85));
+    sOut = Math.min(0.52, Math.max(0.2, s * 0.85));
   } else if (isBrightCover) {
-    sOut = Math.min(0.88, Math.max(s * 0.9, Math.pow(s, 0.68) * 0.88));
+    // 极低饱和度浅色/冷白高光（s < 0.20）轻提保留仙气，避免被拉成刺眼单色；中饱和粉彩柔和提纯
+    sOut = s < 0.2 ? Math.min(0.28, s * 1.32) : Math.min(0.84, Math.max(s * 0.88, Math.pow(s, 0.78) * 0.78));
   } else {
-    sOut = Math.min(0.86, Math.max(s * 1.1, Math.pow(s, 0.66) * 0.9));
+    // 暗色系副色（如《We Don't Talk Anymore》深绿、《Bruno》海青）强化纯度不发黄发暗
+    sOut = Math.min(0.84, Math.max(s * 1.18, Math.pow(s, 0.68) * 0.86));
   }
 
   let [nr, ng, nb] = hslToRgb(hOut, sOut, lOut);
   const pLuma = lumaRgb(nr, ng, nb);
-  const maxPLuma = isBrightCover ? 0.6 : 0.38;
+  const maxPLuma = isBrightCover ? 0.52 : 0.36;
   if (pLuma > maxPLuma && isDarkAccent <= 0.4) {
     const ratio = maxPLuma / pLuma;
-    const lAdj = Math.max(0.2, lOut * (0.35 + 0.65 * ratio));
+    const lAdj = Math.max(0.18, lOut * (0.3 + 0.7 * ratio));
     [nr, ng, nb] = hslToRgb(hOut, sOut, lAdj);
   }
 
   return [
-    Math.min(0.95, Math.max(0, nr)),
-    Math.min(0.95, Math.max(0, ng)),
-    Math.min(0.95, Math.max(0, nb)),
+    Math.min(0.92, Math.max(0, nr)),
+    Math.min(0.92, Math.max(0, ng)),
+    Math.min(0.92, Math.max(0, nb)),
   ];
 };
 
@@ -274,7 +277,7 @@ const extractAreaBlobs = (
       sumG[bestK] = sumG[bestK]! + bin.g * bin.count;
       sumB[bestK] = sumB[bestK]! + bin.b * bin.count;
       sumW[bestK] = sumW[bestK]! + bin.count;
-      const cw = bin.count * (0.35 + bin.chroma * 2.4);
+      const cw = bin.count * (0.48 + bin.chroma * 1.6);
       chSumR[bestK] = chSumR[bestK]! + bin.r * cw;
       chSumG[bestK] = chSumG[bestK]! + bin.g * cw;
       chSumB[bestK] = chSumB[bestK]! + bin.b * cw;
@@ -294,9 +297,9 @@ const extractAreaBlobs = (
     if (w > 0.025) {
       const c = centroids[k]!;
       const cw = chSumW[k]!;
-      const cr = cw > 0 ? 0.65 * (chSumR[k]! / cw) + 0.35 * c[0] : c[0];
-      const cg = cw > 0 ? 0.65 * (chSumG[k]! / cw) + 0.35 * c[1] : c[1];
-      const cb = cw > 0 ? 0.65 * (chSumB[k]! / cw) + 0.35 * c[2] : c[2];
+      const cr = cw > 0 ? 0.52 * (chSumR[k]! / cw) + 0.48 * c[0] : c[0];
+      const cg = cw > 0 ? 0.52 * (chSumG[k]! / cw) + 0.48 * c[1] : c[1];
+      const cb = cw > 0 ? 0.52 * (chSumB[k]! / cw) + 0.48 * c[2] : c[2];
       rawClusters.push({ rgb: [cr, cg, cb], weight: w });
     }
   }

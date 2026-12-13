@@ -57,6 +57,7 @@ void blendLobe(
   float baseAng,
   float sizeMult,
   float opacityMult,
+  float falloff,
   float t,
   float beat,
   inout vec3 col
@@ -65,13 +66,13 @@ void blendLobe(
   // 仅渲染占比 >= 8% 的宏观色区，彻底过滤人像发丝/肤色阴影/文字等小杂斑
   if (areaW < 0.08) return;
 
-  // 大尺度宽半径 + 超柔羽化（消除生硬相框暗角，让光晕自然发散）
-  float rad = (0.24 + 0.58 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
+  // 超宽半径 + 无界大羽化（消除四角方形边界感，让光晕如玻璃折射般发散）
+  float rad = (0.28 + 0.60 * sqrt(areaW)) * sizeMult * (1.0 + beat * 0.05);
 
   // 多轴独立非共线曲线轨道（不围绕单一固定直线流动）
   vec2 center = anchor + vec2(
-    0.18 * sin(t * freq.x + phase.x) + 0.08 * cos(t * freq.y * 0.7 + phase.y),
-    0.16 * cos(t * freq.y + phase.y) + 0.06 * sin(t * freq.x * 0.8 + phase.x)
+    0.20 * sin(t * freq.x + phase.x) + 0.09 * cos(t * freq.y * 0.7 + phase.y),
+    0.18 * cos(t * freq.y + phase.y) + 0.07 * sin(t * freq.x * 0.8 + phase.x)
   );
 
   vec2 d = q - center;
@@ -81,9 +82,8 @@ void blendLobe(
   vec2 r = vec2(d.x * ca - d.y * sa, d.x * sa + d.y * ca) / (rad * ellip);
   float d2 = dot(r, r);
 
-  // 大羽化高斯分层 Alpha 叠加：中心纯粹显色不被主色冲淡，边缘平滑舒展无边界线
-  float maxAlpha = min(0.86, (0.56 + 0.58 * pow(areaW, 0.36)) * opacityMult);
-  float alpha = maxAlpha * exp(-d2 * 1.20);
+  float maxAlpha = min(0.84, (0.58 + 0.56 * pow(areaW, 0.36)) * opacityMult);
+  float alpha = maxAlpha * exp(-d2 * falloff);
   col = mix(col, blob.rgb, alpha);
 }
 
@@ -103,29 +103,29 @@ void main() {
   vec2 p = (v_uv - 0.5) * zoom;
   p.x *= max(1.0, aspect / 1.15);
 
-  // 极低频轻柔有机呼吸扰动（保持云团圆润舒展，随歌词态与鼓点微幅增强）
+  // 有机低频呼吸域扰动，让无界光晕柔和流动并消除任何几何边界感
   float driftAmp = 1.0 + 0.08 * u_lyricsMix + beat * 0.22;
   vec2 q = p + vec2(
-    0.045 * sin(p.y * 2.0 + t * 0.24) + 0.025 * cos(p.x * 1.8 - t * 0.18),
-    0.045 * cos(p.x * 1.9 - t * 0.21) + 0.025 * sin(p.y * 1.9 + t * 0.22)
+    0.062 * sin(p.y * 2.1 + t * 0.24) + 0.035 * cos(p.x * 1.7 - t * 0.18),
+    0.062 * cos(p.x * 1.9 - t * 0.21) + 0.035 * sin(p.y * 1.8 + t * 0.22)
   ) * driftAmp;
 
-  // 纯净主色打底，叠加至多 4 个超大羽化宏观云团
+  // 分层顺序：先铺次主导大氛围色 b1，再让鲜明副色 b2/b3 轻柔浮于上层（保证《We Don't Talk Anymore》深绿、《Lover》浅紫蓝不被覆盖）
   vec3 col = b0.rgb;
 
-  blendLobe(q, b3, vec2( 0.14,  0.34), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.24, 0.94),  0.6, 1.10, 0.86, t, beat, col);
-  blendLobe(q, b2, vec2(-0.44, -0.22), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.20, 0.94),  0.2, 1.16, 0.92, t, beat, col);
-  blendLobe(q, b1, vec2( 0.44, -0.22), vec2(0.14, 0.12), vec2(0.6, 2.2), vec2(1.16, 0.94),  0.4, 1.12, 0.98, t, beat, col);
-  blendLobe(q, b1, vec2(-0.42,  0.28), vec2(0.12, 0.15), vec2(3.8, 5.4), vec2(0.96, 1.14), -0.5, 1.04, 0.92, t, beat, col);
+  blendLobe(q, b1, vec2( 0.44, -0.22), vec2(0.14, 0.12), vec2(0.6, 2.2), vec2(1.22, 0.96),  0.4, 1.16, 0.94, 0.98, t, beat, col);
+  blendLobe(q, b1, vec2(-0.44,  0.28), vec2(0.12, 0.15), vec2(3.8, 5.4), vec2(0.98, 1.18), -0.5, 1.08, 0.88, 0.98, t, beat, col);
+  blendLobe(q, b2, vec2(-0.34, -0.18), vec2(0.14, 0.13), vec2(2.1, 5.2), vec2(1.24, 0.96),  0.2, 1.22, 0.96, 0.92, t, beat, col);
+  blendLobe(q, b3, vec2( 0.18,  0.30), vec2(0.13, 0.15), vec2(0.9, 3.4), vec2(1.26, 0.96),  0.6, 1.14, 0.84, 0.92, t, beat, col);
 
-  // 通透去灰微提纯（保持色相不变，消除混合过渡区的微弱发灰感）
+  // 轻度去灰提纯，保留仙气通透感并为白色歌词留出清晰对比度上限（0.92）
   float lum = lumaRgb(col);
-  col = clamp((col + (col - vec3(lum)) * 0.10) * (1.0 + beat * 0.05), 0.0, 0.95);
+  col = clamp((col + (col - vec3(lum)) * 0.08) * (1.0 + beat * 0.05), 0.0, 0.92);
 
   // 暗色区域极细微有机噪点（±2.75 / 255，仅在暗部生效，防止大面积暗色显得死黑与色带）
   float darkMask = clamp((0.36 - lum) / 0.28, 0.0, 1.0);
   float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  col = clamp(col + grain * (5.5 / 255.0) * darkMask, 0.0, 0.95);
+  col = clamp(col + grain * (5.5 / 255.0) * darkMask, 0.0, 0.92);
 
   if (u_light > 0.5) {
     col = mix(col, vec3(0.92), 0.24);
