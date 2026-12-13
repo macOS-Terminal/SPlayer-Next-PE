@@ -6,6 +6,7 @@ import { getSessionCookies } from "@main/database/sessions";
 import { isKugouConceptMode, getKgAppid, getKgClientver } from "../core/config";
 import { coreLog } from "@main/utils/logger";
 import type { KGSongUrlResponse } from "@shared/types/platform/kugou";
+import type { AudioQuality } from "@shared/types/player";
 import { refreshKugouSession } from "../core/session";
 
 /** 音质档位，按从低到高排序 */
@@ -21,7 +22,7 @@ const QUALITY_MAP: Record<string, QualityLevel> = {
 };
 
 /** 酷狗档位 → 应用内标准音质等级 */
-const KUGOU_TO_APP_LEVEL: Record<QualityLevel, string> = {
+const KUGOU_TO_APP_LEVEL: Record<QualityLevel, NonNullable<AudioQuality["level"]>> = {
   high: "hi-res",
   flac: "lossless",
   "320": "hq",

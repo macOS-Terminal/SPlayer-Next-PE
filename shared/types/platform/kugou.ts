@@ -69,11 +69,11 @@ export interface KGPlaylistItem {
   trackCount: number;
   playCount: number;
 }
-import type { QualityLevel } from "../player";
+import type { AudioQuality } from "../player";
 
 /** KG 播放接口返回的直链及试听状态 */
 export interface KGSongUrlResponse {
   code: number;
   message?: string;
-  data?: { url: string; isTrial: boolean; level?: QualityLevel };
+  data?: { url: string; isTrial: boolean; level?: AudioQuality["level"] };
 }
