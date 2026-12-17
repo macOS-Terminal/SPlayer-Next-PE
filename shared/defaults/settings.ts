@@ -41,6 +41,7 @@ export const defaultSystemConfig: SystemConfig = {
   },
   library: {
     scanDirs: [],
+    artistSeparators: ["/", "&", ";", ",", "×", "|", "、", "，", "feat.", "ft."],
   },
   desktopLyric: {
     orientation: "horizontal",
