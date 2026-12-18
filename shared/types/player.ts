@@ -113,6 +113,8 @@ export interface Track {
   extId?: string;
   /** 平台媒体文件 id */
   mediaId?: string;
+  /** 关联 MV 标识（NCM 数字 ID / QM vid / KG mvhash） */
+  mvId?: string;
   /** 歌曲来源 */
   source: TrackSource;
   /** 独立插件来源及重新取数所需的轻量曲目信息 */

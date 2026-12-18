@@ -51,13 +51,13 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="transition-[opacity,transform] duration-200 active:scale-90"
+      class="transition-[opacity,transform] duration-200 active:scale-90 text-white"
       :class="
         !hasLyric
-          ? 'opacity-30'
+          ? 'opacity-35 apple-portrait-bar-vibrant'
           : lyricVisible
-            ? 'opacity-85 hover:opacity-95'
-            : 'opacity-55 hover:opacity-85'
+            ? 'opacity-95 hover:opacity-100'
+            : 'opacity-70 hover:opacity-95 apple-portrait-bar-vibrant'
       "
       :disabled="!hasLyric"
       :aria-label="t('player.lyric')"
@@ -72,7 +72,7 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="opacity-55 pointer-events-none"
+      class="text-white opacity-70 apple-portrait-bar-vibrant pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
@@ -86,8 +86,12 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="transition-[opacity,transform] duration-200 active:scale-90"
-      :class="status.fullQueueOpen ? 'opacity-85 hover:opacity-95' : 'opacity-55 hover:opacity-85'"
+      class="transition-[opacity,transform] duration-200 active:scale-90 text-white"
+      :class="
+        status.fullQueueOpen
+          ? 'opacity-95 hover:opacity-100'
+          : 'opacity-70 hover:opacity-95 apple-portrait-bar-vibrant'
+      "
       :aria-label="t('playlist.title')"
       :aria-pressed="status.fullQueueOpen"
       @click="status.fullQueueOpen = !status.fullQueueOpen"
@@ -159,3 +163,9 @@ const toggleLyric = (): void => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.apple-portrait-bar-vibrant {
+  mix-blend-mode: plus-lighter;
+}
+</style>

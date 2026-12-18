@@ -199,8 +199,11 @@ export const songToTrack = (song: NeteaseSong): Track => {
   const comment = aliasList?.find((s) => s?.trim()) ?? undefined;
   const year = parsePublishYear(song.publishTime ?? album?.publishTime);
   const track = song.no && song.no > 0 ? song.no : undefined;
+  const rawMv = song.mv ?? (song as { mvid?: number }).mvid;
+  const mvId = rawMv && Number(rawMv) > 0 ? String(rawMv) : undefined;
   return {
     id: String(song.id),
+    mvId,
     source: "netease",
     title: song.name,
     comment,

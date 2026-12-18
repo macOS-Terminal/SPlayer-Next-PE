@@ -68,6 +68,11 @@ const router = createRouter({
           component: () => import("@/pages/Artist.vue"),
         },
         {
+          path: "mv/:source/:id",
+          name: "mv",
+          component: () => import("@/pages/MvPlayer.vue"),
+        },
+        {
           path: "artists/local",
           name: "artist-list",
           component: () => import("@/pages/LocalList.vue"),

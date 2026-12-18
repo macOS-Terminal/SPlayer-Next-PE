@@ -4,7 +4,6 @@ import { createMesh } from "./mesh";
 import {
   layerFragment,
   layerVertex,
-  blurFragment,
   warpFragment,
   warpVertex,
   screenVertex,
@@ -23,9 +22,7 @@ import {
   deviceModernBlurFragment,
 } from "./shaders";
 
-/** modern 输出画布最长边上限（平衡清晰度与显存） */
-const MAX_OUTPUT_SIZE = 1440;
-/** 逆向版与网页版输出画布最长边上限（适配核显与 AMLL 共存） */
+/** 真机向、逆向版与网页版输出画布最长边上限（适配核显与 AMLL 共存） */
 const MAX_OPTIMIZED_OUTPUT_SIZE = 640;
 /** 输出画布最短边下限 */
 const MIN_OUTPUT_SIZE = 160;
@@ -35,14 +32,12 @@ const CLASSIC_BUFFER_SIZE = 256;
 /** Apple Music(真机向) 双线性预计算高斯核单侧最大采样对数 */
 const MAX_DEVICE_MODERN_BLUR_PAIRS = 48;
 
-/** modern 模糊缓冲的相对分辨率 */
+/** 真机向模糊缓冲的相对分辨率 */
 const BLUR_DOWNSAMPLE = 4;
 /** 高斯 sigma 相对视口宽度的比例（歌词态） */
 const BLUR_RATIO_LYRICS = 0.15;
 /** 高斯 sigma 相对视口宽度的比例（纯封面态，比歌词态更糊） */
 const BLUR_RATIO_IDLE = 0.22;
-/** 采样半径上限（= 3σ 的硬上限，避免极端尺寸下循环过长） */
-const MAX_BLUR_RADIUS = 512;
 
 /** 逆向版与网页版共用的基准模糊下采样常量（与 apple-music-bg crate 保持一致） */
 const REVERSE_BLUR_SURFACE_DOWNSAMPLE = 4.0;
@@ -152,7 +147,7 @@ interface RenderTarget {
 
 /**
  * Apple Music 多模式 WebGL2 渲染器：
- * - `modern`：原有 Apple Music 多层旋转 + 高斯模糊 + 网格扭曲管线
+ * - `device-modern`：Apple Music(真机向) RGBA16F 预计算双线性高斯模糊 + Catmull-Clark 网格管线
  * - `classic`：原有 256×256 单 Pass 4 色域扭曲流体管线
  * - `reverse`：Apple Music(逆向) 1:1 复刻管线（铺底 + 3 层旋转 + 9.4× 下采样 77 对高斯核 + Catmull-Clark 网格形变 + 材质链）
  * - `web`：Apple Music网页版 1:1 复刻管线（4 层旋转绕转 + Twist 扭曲 + 100px 模糊 + saturation 2.75）
@@ -167,7 +162,6 @@ export class BackgroundGpu {
 
   // 各变体按需编译的着色器程序
   private layerProgram: WebGLProgram | undefined;
-  private blurProgram: WebGLProgram | undefined;
   private warpProgram: WebGLProgram | undefined;
   private deviceModernBlurProgram: WebGLProgram | undefined;
   private deviceModernFlatProgram: WebGLProgram | undefined;
@@ -268,14 +262,6 @@ export class BackgroundGpu {
 
     if (variant === "classic") {
       this.classicProgram = this.createProgram(fluidVertex, fluidFragment);
-    } else if (variant === "device-modern") {
-      this.layerProgram = this.createProgram(layerVertex, layerFragment);
-      this.deviceModernBlurProgram = this.createProgram(screenVertex, deviceModernBlurFragment);
-      this.warpProgram = this.createProgram(warpVertex, warpFragment);
-      this.deviceModernFlatProgram = this.createProgram(screenVertex, warpFragment);
-      for (let i = 0; i < 2; i++) {
-        this.artTextures[i] = this.createArtTexture();
-      }
     } else if (variant === "reverse") {
       this.reverseFillProgram = this.createProgram(reverseArtworkFillVertex, reverseRotationFragment);
       this.reverseRotationProgram = this.createProgram(
@@ -298,8 +284,9 @@ export class BackgroundGpu {
       }
     } else {
       this.layerProgram = this.createProgram(layerVertex, layerFragment);
-      this.blurProgram = this.createProgram(screenVertex, blurFragment);
+      this.deviceModernBlurProgram = this.createProgram(screenVertex, deviceModernBlurFragment);
       this.warpProgram = this.createProgram(warpVertex, warpFragment);
+      this.deviceModernFlatProgram = this.createProgram(screenVertex, warpFragment);
       for (let i = 0; i < 2; i++) {
         this.artTextures[i] = this.createArtTexture();
       }
@@ -506,12 +493,8 @@ export class BackgroundGpu {
       return;
     }
 
-    const isOptimized =
-      this.variant === "device-modern" || this.variant === "reverse" || this.variant === "web";
-    const maxSize = isOptimized ? MAX_OPTIMIZED_OUTPUT_SIZE : MAX_OUTPUT_SIZE;
-    const effectiveScale = isOptimized
-      ? Math.min(0.5, Math.max(0.125, renderScale))
-      : renderScale;
+    const maxSize = MAX_OPTIMIZED_OUTPUT_SIZE;
+    const effectiveScale = Math.min(0.5, Math.max(0.125, renderScale));
     const scaleFactor = Math.min(1, maxSize / (Math.max(safeW, safeH) * effectiveScale));
     const targetW = Math.max(
       MIN_OUTPUT_SIZE,
@@ -645,10 +628,6 @@ export class BackgroundGpu {
       this.renderClassic(frame);
       return;
     }
-    if (this.variant === "device-modern") {
-      this.renderDeviceModern(frame);
-      return;
-    }
     if (this.variant === "reverse") {
       this.renderReverse(frame);
       return;
@@ -657,7 +636,7 @@ export class BackgroundGpu {
       this.renderWeb(frame);
       return;
     }
-    this.renderModern(frame);
+    this.renderDeviceModern(frame);
   }
 
   /**
@@ -850,157 +829,6 @@ export class BackgroundGpu {
       }
     }
 
-    gl.activeTexture(gl.TEXTURE0);
-  }
-
-  /**
-   * 绘制原有 Apple Music（modern / Leaving soon）多通道管线
-   * @param frame - 当前帧参数
-   */
-  private renderModern(frame: Frame): void {
-    const gl = this.gl;
-    if (!this.layerProgram || !this.blurProgram || !this.warpProgram) return;
-
-    const timeSec = (Number.isFinite(frame.timeMs) ? frame.timeMs : 0) * 0.001;
-    const beat = Number.isFinite(frame.beat) ? Math.min(1, Math.max(0, frame.beat)) : 0;
-    const lyrics = Number.isFinite(frame.lyricsMix) ? Math.min(1, Math.max(0, frame.lyricsMix)) : 1;
-    const aspect =
-      Number.isFinite(frame.aspect) && (frame.aspect ?? 0) > 0
-        ? frame.aspect!
-        : this.outWidth / Math.max(1, this.outHeight);
-
-    const bufferW = Math.max(2, Math.floor(this.outWidth / BLUR_DOWNSAMPLE));
-    const bufferH = Math.max(2, Math.floor(this.outHeight / BLUR_DOWNSAMPLE));
-    const layerTarget = this.ensureTarget(0, bufferW, bufferH);
-    const blurA = this.ensureTarget(1, bufferW, bufferH);
-    const blurB = this.ensureTarget(2, bufferW, bufferH);
-    if (!layerTarget || !blurA || !blurB) return;
-
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.bindVertexArray(null);
-
-    // 1. 三层封面旋转叠放
-    gl.bindFramebuffer(gl.FRAMEBUFFER, layerTarget.framebuffer);
-    gl.viewport(0, 0, layerTarget.width, layerTarget.height);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.layerProgram);
-    const uModels = this.loc(this.layerProgram, "u_models[0]");
-    const uScrim = this.loc(this.layerProgram, "u_scrim");
-    const uScrimStep = this.loc(this.layerProgram, "u_scrimStep");
-    const uContrast = this.loc(this.layerProgram, "u_contrast");
-    const uSaturation = this.loc(this.layerProgram, "u_saturation");
-    if (uModels) {
-      gl.uniformMatrix3fv(uModels, false, this.computeLayerMatrices(timeSec, aspect, beat));
-    }
-    if (uScrim) gl.uniform1f(uScrim, LAYER_SCRIM);
-    if (uScrimStep) gl.uniform1f(uScrimStep, LAYER_SCRIM_STEP);
-    const uAlpha = this.loc(this.layerProgram, "u_alpha[0]");
-    if (uAlpha) gl.uniform1fv(uAlpha, LAYER_OPACITY);
-    if (uContrast) gl.uniform1f(uContrast, BASE_CONTRAST + beat * BEAT_CONTRAST);
-    if (uSaturation) {
-      gl.uniform1f(
-        uSaturation,
-        SATURATION_IDLE + (SATURATION_LYRICS - SATURATION_IDLE) * lyrics + beat * BEAT_SATURATION,
-      );
-    }
-    const uCoverMix = this.loc(this.layerProgram, "u_coverMix");
-    const uHasCover = this.loc(this.layerProgram, "u_hasCover");
-    if (uHasCover) gl.uniform1f(uHasCover, this.hasCover ? 1 : 0);
-    if (uCoverMix) {
-      gl.uniform1f(
-        uCoverMix,
-        this.hasCover && Number.isFinite(frame.coverMix) ? Math.min(1, Math.max(0, frame.coverMix)) : 1,
-      );
-    }
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.artTextures[1 - this.frontIndex] ?? null);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.artTextures[this.frontIndex] ?? null);
-    const uPrev = this.loc(this.layerProgram, "u_artPrev");
-    const uCurr = this.loc(this.layerProgram, "u_artCurr");
-    if (uPrev) gl.uniform1i(uPrev, 0);
-    if (uCurr) gl.uniform1i(uCurr, 1);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, LAYERS.length);
-
-    // 2. 1/4 分辨率可分离高斯模糊
-    const sigmaRatio = BLUR_RATIO_IDLE + (BLUR_RATIO_LYRICS - BLUR_RATIO_IDLE) * lyrics;
-    const sigmaBuffer = sigmaRatio * bufferW;
-    const radius = Math.max(0, Math.min(MAX_BLUR_RADIUS, Math.ceil(sigmaBuffer * 3)));
-
-    gl.useProgram(this.blurProgram);
-    const uSrc = this.loc(this.blurProgram, "u_src");
-    const uTexel = this.loc(this.blurProgram, "u_texel");
-    const uDir = this.loc(this.blurProgram, "u_dir");
-    const uSigma = this.loc(this.blurProgram, "u_sigma");
-    const uRadius = this.loc(this.blurProgram, "u_radius");
-    if (uSrc) gl.uniform1i(uSrc, 0);
-    if (uTexel) gl.uniform2f(uTexel, 1 / layerTarget.width, 1 / layerTarget.height);
-    if (uSigma) gl.uniform1f(uSigma, Math.max(sigmaBuffer, 0.5));
-    if (uRadius) gl.uniform1i(uRadius, Math.max(1, radius));
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, blurA.framebuffer);
-    gl.viewport(0, 0, blurA.width, blurA.height);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, layerTarget.texture);
-    if (uDir) gl.uniform2f(uDir, 1, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, blurB.framebuffer);
-    gl.viewport(0, 0, blurB.width, blurB.height);
-    gl.bindTexture(gl.TEXTURE_2D, blurA.texture);
-    if (uDir) gl.uniform2f(uDir, 0, 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    // 3. 形变网格 + 色相整平输出到画布
-    const portrait = this.outHeight > this.outWidth;
-    this.ensureMesh(portrait);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.outWidth, this.outHeight);
-    gl.clearColor(0, 0, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.warpProgram);
-    const uWarpSrc = this.loc(this.warpProgram, "u_src");
-    const uPinch = this.loc(this.warpProgram, "u_pinch");
-    const uWarp = this.loc(this.warpProgram, "u_warp");
-    const uPad = this.loc(this.warpProgram, "u_pad");
-    const uZoom = this.loc(this.warpProgram, "u_zoom");
-    const uWhite = this.loc(this.warpProgram, "u_white");
-    const uBright = this.loc(this.warpProgram, "u_bright");
-    const uGrade = this.loc(this.warpProgram, "u_grade");
-    const uSat = this.loc(this.warpProgram, "u_sat");
-    const uDither = this.loc(this.warpProgram, "u_dither");
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, blurB.texture);
-    if (uWarpSrc) gl.uniform1i(uWarpSrc, 0);
-    if (uPinch) gl.uniform1f(uPinch, lyrics);
-    if (uWarp) {
-      const phase = ((frame.timeMs % WARP_PERIOD_MS) + WARP_PERIOD_MS) % WARP_PERIOD_MS;
-      const wave = (Math.sin((phase / WARP_PERIOD_MS) * TAU) + 1) * 0.5;
-      gl.uniform1f(uWarp, MESH_PINCH_MIN + (MESH_PINCH_MAX - MESH_PINCH_MIN) * wave);
-    }
-    if (uPad) gl.uniform1f(uPad, MESH_PADDING);
-    if (uZoom) {
-      const imageScale = Number.isFinite(frame.imageScale) ? frame.imageScale : 1;
-      gl.uniform1f(uZoom, Math.min(2, Math.max(0.7, imageScale)));
-    }
-    if (uWhite) gl.uniform1f(uWhite, WHITE_SCRIM + (frame.light ? WHITE_SCRIM_LIGHT : 0));
-    if (uBright) gl.uniform1f(uBright, BRIGHTNESS);
-    if (uGrade) gl.uniform1f(uGrade, USE_GRADE);
-    if (uSat) gl.uniform1f(uSat, FINAL_SATURATE);
-    if (uDither) gl.uniform1f(uDither, 1 / 255);
-
-    if (this.meshVao && this.meshIndexCount > 0) {
-      gl.bindVertexArray(this.meshVao);
-      gl.drawElements(gl.TRIANGLES, this.meshIndexCount, gl.UNSIGNED_SHORT, 0);
-      gl.bindVertexArray(null);
-    }
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -1354,7 +1182,6 @@ export class BackgroundGpu {
     const programs = [
       this.classicProgram,
       this.layerProgram,
-      this.blurProgram,
       this.warpProgram,
       this.deviceModernBlurProgram,
       this.deviceModernFlatProgram,

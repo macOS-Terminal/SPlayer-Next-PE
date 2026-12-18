@@ -18,7 +18,8 @@ import { usePortraitMode } from "@/composables/usePortraitMode";
 import { formatTime } from "@/utils/time";
 import { formatFileSize } from "@/utils/format";
 import { isLosslessQuality, getQualityLabel } from "@/utils/quality";
-import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
+import { navigateToAlbum, navigateToArtist, navigateToMv } from "@/utils/navigate";
+import { isMvSupportedSource } from "@/apis/mv";
 import type { SVirtualListExposed } from "@/components/ui/SVirtualList.vue";
 import defaultCover from "@/assets/images/song.jpg";
 import * as player from "@/core/player";
@@ -575,6 +576,20 @@ const onTrackDblClick = (item: Track, index: number): void => {
 };
 
 /**
+ * 打开歌曲关联的 MV 播放页
+ * @param item - 歌曲对象
+ */
+const openTrackMv = (item: Track): void => {
+  if (!item.mvId || !isMvSupportedSource(item.source)) return;
+  navigateToMv(item.mvId, {
+    source: item.source,
+    title: item.title,
+    artist: item.artists.map((artist) => artist.name).join(" / "),
+    cover: item.cover,
+  });
+};
+
+/**
  * 行首播放按钮点击
  * @param item - 歌曲数据
  * @param index - 列表索引
@@ -988,6 +1003,15 @@ defineExpose({
                         playingId === item.id ? 'text-primary' : 'text-on-surface-variant',
                       ]"
                     />
+                    <button
+                      v-if="item.mvId && isMvSupportedSource(item.source)"
+                      type="button"
+                      class="shrink-0 self-center rounded border border-solid border-primary/50 bg-primary/10 px-1 py-[1px] text-[10px] font-semibold leading-none text-primary cursor-pointer hover:bg-primary/20 transition-colors"
+                      :title="t('songList.context.watchMv')"
+                      @click.stop="openTrackMv(item)"
+                    >
+                      MV
+                    </button>
                     <IconLucideCloud
                       v-if="item.cloud"
                       class="size-3.5 shrink-0 self-center"

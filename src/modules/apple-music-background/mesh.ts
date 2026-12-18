@@ -5,7 +5,7 @@
  */
 import * as presets from "./presets";
 
-export type BackgroundVariant = "modern" | "classic" | "device-modern" | "reverse" | "web";
+export type BackgroundVariant = "classic" | "device-modern" | "reverse" | "web";
 
 /**
  * 结构化 Catmull-Clark 细分；固定角点，边界使用三次曲线权重，避免网格边缘收缩。
@@ -110,7 +110,7 @@ export function createMesh(variant: BackgroundVariant, portrait: boolean, slot: 
   }
   for (
     let level = 0;
-    level < (variant === "modern" || variant === "device-modern" || variant === "reverse" ? 2 : 3);
+    level < (variant === "device-modern" || variant === "reverse" ? 2 : 3);
     level++
   ) {
     from = subdivide(from, size);

@@ -27,6 +27,7 @@ import { registerMotionCoverIpc } from "./motionCover";
 import { registerAlbumCoversIpc } from "./albumCovers";
 import { registerMatugenIpc } from "./matugen";
 import { registerAutoMixIpc } from "./automix";
+import { registerMvIpc } from "./mv";
 
 /**
  * 注册所有 IPC 处理
@@ -62,4 +63,5 @@ export const registerIpcHandlers = (onStartupComplete: () => void): void => {
   registerAiModelIpc();
   registerStatsIpc();
   registerUpdateIpc();
+  registerMvIpc();
 };

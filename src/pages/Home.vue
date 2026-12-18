@@ -11,8 +11,18 @@ import { useHomeDiscover } from "@/composables/home/useHomeDiscover";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { useLiquidGlassEl } from "@/composables/useLiquidGlassEl";
+import { useTrackMenu } from "@/composables/useTrackMenu";
+import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
+import { useDownload } from "@/composables/useDownload";
 import { useSettingsStore } from "@/stores/settings";
-import { navigateToPlaylist, navigateToArtist, navigateToAlbum } from "@/utils/navigate";
+import {
+  navigateToPlaylist,
+  navigateToArtist,
+  navigateToAlbum,
+  navigateToMv,
+} from "@/utils/navigate";
+import { isMvSupportedSource, resolveTrackMvIds } from "@/apis/mv";
+import defaultCover from "@/assets/images/song.jpg";
 import * as player from "@/core/player";
 
 const { t } = useI18n();
@@ -87,10 +97,91 @@ const openArtist = (item: CoverItem): void => {
 const openAlbum = (item: CoverItem): void => {
   navigateToAlbum(item.title, { source: "netease", albumId: item.id });
 };
+
+/** 首页歌曲卡片的 MV ID 补查表（让旧播放记录也能显示 MV 标识与右键入口） */
+const resolvedMvMap = ref<Record<string, string>>({});
+
+/**
+ * 获取首页歌曲卡片对应的有效 MV ID
+ * @param track - 曲目对象
+ * @returns MV ID 或 undefined
+ */
+const getTrackMvId = (track: Track): string | undefined => {
+  if (!isMvSupportedSource(track.source)) return undefined;
+  return track.mvId || resolvedMvMap.value[`${track.source}:${track.id}`] || undefined;
+};
+
+/**
+ * 打开歌曲对应的 MV 播放页
+ * @param track - 曲目对象
+ */
+const openTrackMv = (track: Track): void => {
+  const mvId = getTrackMvId(track);
+  if (!mvId) return;
+  navigateToMv(mvId, {
+    source: track.source,
+    title: track.title,
+    artist: artistName(track),
+    cover: track.cover,
+  });
+};
+
+/** 批量补查首页「继续聆听 / 重点推荐」歌曲中缺失的 MV ID */
+const refreshHomeTrackMvIds = async (tracks: Track[]): Promise<void> => {
+  const pending = tracks
+    .filter((tr) => isMvSupportedSource(tr.source) && !tr.mvId && !resolvedMvMap.value[`${tr.source}:${tr.id}`])
+    .map((tr) => ({ id: tr.id, extId: tr.extId, source: tr.source as "netease" | "qqmusic" | "kugou" }));
+  if (pending.length === 0) return;
+  const resolved = await resolveTrackMvIds(pending).catch(() => ({}));
+  if (Object.keys(resolved).length > 0) {
+    resolvedMvMap.value = { ...resolvedMvMap.value, ...resolved };
+  }
+};
+
+watch(
+  [continueItems, heroPreview],
+  ([cont, preview]) => {
+    void refreshHomeTrackMvIds([...cont.map((item) => item.track), ...preview]);
+  },
+  { immediate: true },
+);
+
+/** 首页歌曲卡片右键菜单状态与歌单选择弹窗 */
+const contextTrack = shallowRef<Track | null>(null);
+const {
+  open: pickerOpen,
+  tracks: pickerTracks,
+  mode: pickerMode,
+  openPicker,
+} = usePlaylistPicker();
+const { enqueue: enqueueDownload } = useDownload();
+const { items: contextMenuItems, handleSelect: onContextMenu } = useTrackMenu(contextTrack, {
+  onAddToPlaylist: (track) => openPicker([track]),
+  onDownload: (track, quality) => void enqueueDownload(track, { quality }),
+});
+
+/**
+ * 响应首页歌曲卡片右键，绑定当前曲目及其补查后的 mvId
+ * @param track - 目标曲目
+ */
+const onHomeTrackContextMenu = (track: Track): void => {
+  const mvId = getTrackMvId(track);
+  contextTrack.value = mvId && !track.mvId ? { ...track, mvId } : track;
+};
+
+/** 仅在右键命中首页歌曲卡片时放行上下文菜单 */
+const onHomeContextGuard = (event: MouseEvent): void => {
+  const target = event.target as HTMLElement | null;
+  if (!target?.closest("[data-home-track]")) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+};
 </script>
 
 <template>
-  <div v-if="isIosGlassHome" class="h-full overflow-y-auto px-4 pt-3 pb-42">
+  <div class="h-full">
+    <div v-if="isIosGlassHome" class="h-full overflow-y-auto px-4 pt-3 pb-42">
     <!-- 顶部大标题 + 右侧圆形个人头像 -->
     <header class="flex items-center justify-between mb-4">
       <div class="min-w-0">
@@ -187,24 +278,60 @@ const openAlbum = (item: CoverItem): void => {
         </h2>
         <IconLucideChevronRight class="size-4.5 text-on-surface-variant/60" />
       </div>
-      <div class="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 scrollbar-none">
+      <SContextMenu :items="contextMenuItems" @select="onContextMenu">
+        <template #header>
+          <div v-if="contextTrack" class="flex items-center gap-2 px-1 py-1 min-w-0">
+            <img
+              :key="contextTrack.id"
+              :src="contextTrack.cover || defaultCover"
+              alt=""
+              class="size-9 rounded-md shrink-0 object-cover bg-on-surface/10"
+            />
+            <div class="flex-1 min-w-0">
+              <div class="text-xs font-medium truncate">{{ contextTrack.title }}</div>
+              <div class="text-[11px] text-on-surface-variant/60 truncate">
+                {{ artistName(contextTrack) }}
+              </div>
+            </div>
+          </div>
+        </template>
         <div
-          v-for="item in continueItems"
-          :key="`recent-${item.track.source}:${item.track.id}`"
-          class="w-[38vw] max-w-[164px] shrink-0 snap-start cursor-pointer active:scale-[0.97] transition-transform duration-150"
-          @click="player.playNow(item.track)"
+          class="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 scrollbar-none"
+          @contextmenu="onHomeContextGuard"
         >
-          <div class="aspect-square rounded-[14px] overflow-hidden shadow-md mb-1.5">
-            <SImg :src="item.track.cover" :alt="item.track.title" class="size-full object-cover" />
-          </div>
-          <div class="text-[13px] font-medium text-on-surface truncate">
-            {{ item.track.title }}
-          </div>
-          <div class="text-[12px] text-on-surface-variant/65 truncate">
-            {{ artistName(item.track) }}
+          <div
+            v-for="item in continueItems"
+            :key="`recent-${item.track.source}:${item.track.id}`"
+            data-home-track
+            class="w-[38vw] max-w-[164px] shrink-0 snap-start cursor-pointer active:scale-[0.97] transition-transform duration-150"
+            @click="player.playNow(item.track)"
+            @contextmenu="onHomeTrackContextMenu(item.track)"
+          >
+            <div class="relative aspect-square rounded-[14px] overflow-hidden shadow-md mb-1.5">
+              <SImg
+                :src="item.track.cover"
+                :alt="item.track.title"
+                class="size-full object-cover"
+              />
+              <button
+                v-if="getTrackMvId(item.track)"
+                type="button"
+                class="absolute right-2 top-2 rounded-md border border-solid border-white/25 bg-black/58 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-sm cursor-pointer transition-transform active:scale-95"
+                :title="t('songList.context.watchMv')"
+                @click.stop="openTrackMv(item.track)"
+              >
+                MV
+              </button>
+            </div>
+            <div class="text-[13px] font-medium text-on-surface truncate">
+              {{ item.track.title }}
+            </div>
+            <div class="text-[12px] text-on-surface-variant/65 truncate">
+              {{ artistName(item.track) }}
+            </div>
           </div>
         </div>
-      </div>
+      </SContextMenu>
     </section>
 
     <!-- 推荐歌单剩余网格横滑 -->
@@ -369,27 +496,57 @@ const openAlbum = (item: CoverItem): void => {
             </div>
           </div>
           <!-- 队列预览 -->
-          <ul
-            v-if="heroPreview.length > 0"
-            class="hidden w-80 shrink-0 flex-col border-l border-on-surface/8 pl-4 sidebar:flex"
-          >
-            <li
-              v-for="(track, index) in heroPreview"
-              :key="`${track.source}:${track.id}`"
-              class="flex flex-1 items-center gap-2.5"
+          <SContextMenu v-if="heroPreview.length > 0" :items="contextMenuItems" @select="onContextMenu">
+            <template #header>
+              <div v-if="contextTrack" class="flex items-center gap-2 px-1 py-1 min-w-0">
+                <img
+                  :key="contextTrack.id"
+                  :src="contextTrack.cover || defaultCover"
+                  alt=""
+                  class="size-9 rounded-md shrink-0 object-cover bg-on-surface/10"
+                />
+                <div class="flex-1 min-w-0">
+                  <div class="text-xs font-medium truncate">{{ contextTrack.title }}</div>
+                  <div class="text-[11px] text-on-surface-variant/60 truncate">
+                    {{ artistName(contextTrack) }}
+                  </div>
+                </div>
+              </div>
+            </template>
+            <ul
+              class="hidden w-80 shrink-0 flex-col border-l border-on-surface/8 pl-4 sidebar:flex"
+              @contextmenu="onHomeContextGuard"
             >
-              <span class="w-5 shrink-0 text-xs tabular-nums text-on-surface-variant/35">
-                {{ trackNo(index) }}
-              </span>
-              <span class="flex min-w-0 flex-1 items-center gap-1 text-sm text-on-surface">
-                <span class="truncate">{{ track.title }}</span>
-                <ExplicitTag :explicit="track.explicit" :content-rating="track.contentRating" />
-              </span>
-              <span class="max-w-24 shrink-0 truncate text-xs text-on-surface-variant/45">
-                {{ artistName(track) }}
-              </span>
-            </li>
-          </ul>
+              <li
+                v-for="(track, index) in heroPreview"
+                :key="`${track.source}:${track.id}`"
+                data-home-track
+                class="flex flex-1 items-center gap-2.5 cursor-pointer rounded-md px-1 -mx-1 hover:bg-on-surface/5 transition-colors"
+                @click="player.playNow(track)"
+                @contextmenu="onHomeTrackContextMenu(track)"
+              >
+                <span class="w-5 shrink-0 text-xs tabular-nums text-on-surface-variant/35">
+                  {{ trackNo(index) }}
+                </span>
+                <span class="flex min-w-0 flex-1 items-center gap-1 text-sm text-on-surface">
+                  <span class="truncate">{{ track.title }}</span>
+                  <ExplicitTag :explicit="track.explicit" :content-rating="track.contentRating" />
+                  <button
+                    v-if="getTrackMvId(track)"
+                    type="button"
+                    class="shrink-0 rounded border border-solid border-primary/50 bg-primary/10 px-1 py-[1px] text-[10px] font-semibold leading-none text-primary cursor-pointer hover:bg-primary/20 transition-colors"
+                    :title="t('songList.context.watchMv')"
+                    @click.stop="openTrackMv(track)"
+                  >
+                    MV
+                  </button>
+                </span>
+                <span class="max-w-24 shrink-0 truncate text-xs text-on-surface-variant/45">
+                  {{ artistName(track) }}
+                </span>
+              </li>
+            </ul>
+          </SContextMenu>
         </div>
       </SCard>
       <!-- 快捷入口 -->
@@ -421,49 +578,78 @@ const openAlbum = (item: CoverItem): void => {
             {{ continueSubtitle }}
           </p>
         </div>
-        <div
-          v-if="continueItems.length > 0"
-          class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-        >
-          <SCard
-            v-for="(item, index) in continueItems"
-            :key="`${item.track.source}:${item.track.id}`"
-            radius="xl"
-            size="small"
-            hoverable
-            class="group flex items-center gap-3"
-            @click="player.playNow(item.track)"
+        <SContextMenu v-if="continueItems.length > 0" :items="contextMenuItems" @select="onContextMenu">
+          <template #header>
+            <div v-if="contextTrack" class="flex items-center gap-2 px-1 py-1 min-w-0">
+              <img
+                :key="contextTrack.id"
+                :src="contextTrack.cover || defaultCover"
+                alt=""
+                class="size-9 rounded-md shrink-0 object-cover bg-on-surface/10"
+              />
+              <div class="flex-1 min-w-0">
+                <div class="text-xs font-medium truncate">{{ contextTrack.title }}</div>
+                <div class="text-[11px] text-on-surface-variant/60 truncate">
+                  {{ artistName(contextTrack) }}
+                </div>
+              </div>
+            </div>
+          </template>
+          <div
+            class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+            @contextmenu="onHomeContextGuard"
           >
-            <span
-              class="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-on-surface-variant/30"
+            <SCard
+              v-for="(item, index) in continueItems"
+              :key="`${item.track.source}:${item.track.id}`"
+              data-home-track
+              radius="xl"
+              size="small"
+              hoverable
+              class="group flex items-center gap-3"
+              @click="player.playNow(item.track)"
+              @contextmenu="onHomeTrackContextMenu(item.track)"
             >
-              {{ trackNo(index) }}
-            </span>
-            <div class="relative size-12 shrink-0">
-              <SImg :src="item.track.cover" :alt="item.track.title" class="size-12 rounded-lg" />
-              <div
-                class="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+              <span
+                class="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-on-surface-variant/30"
               >
-                <IconLucidePlay class="size-5 text-white" />
+                {{ trackNo(index) }}
+              </span>
+              <div class="relative size-12 shrink-0">
+                <SImg :src="item.track.cover" :alt="item.track.title" class="size-12 rounded-lg" />
+                <div
+                  class="absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                >
+                  <IconLucidePlay class="size-5 text-white" />
+                </div>
               </div>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1 min-w-0 text-sm text-on-surface">
-                <span class="truncate">{{ item.track.title }}</span>
-                <ExplicitTag
-                  :explicit="item.track.explicit"
-                  :content-rating="item.track.contentRating"
-                />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 min-w-0 text-sm text-on-surface">
+                  <span class="truncate">{{ item.track.title }}</span>
+                  <ExplicitTag
+                    :explicit="item.track.explicit"
+                    :content-rating="item.track.contentRating"
+                  />
+                  <button
+                    v-if="getTrackMvId(item.track)"
+                    type="button"
+                    class="shrink-0 rounded border border-solid border-primary/50 bg-primary/10 px-1 py-[1px] text-[10px] font-semibold leading-none text-primary cursor-pointer hover:bg-primary/20 transition-colors"
+                    :title="t('songList.context.watchMv')"
+                    @click.stop="openTrackMv(item.track)"
+                  >
+                    MV
+                  </button>
+                </div>
+                <div class="truncate text-xs text-on-surface-variant/50">
+                  {{ artistName(item.track) }}
+                </div>
               </div>
-              <div class="truncate text-xs text-on-surface-variant/50">
-                {{ artistName(item.track) }}
-              </div>
-            </div>
-            <span class="shrink-0 text-xs tabular-nums text-on-surface-variant/45 lt-xl:hidden">
-              {{ t("home.continue.playCount", { count: item.playCount }, item.playCount) }}
-            </span>
-          </SCard>
-        </div>
+              <span class="shrink-0 text-xs tabular-nums text-on-surface-variant/45 lt-xl:hidden">
+                {{ t("home.continue.playCount", { count: item.playCount }, item.playCount) }}
+              </span>
+            </SCard>
+          </div>
+        </SContextMenu>
         <div
           v-else
           class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-on-surface/12 py-10 text-on-surface-variant/40"
@@ -512,5 +698,7 @@ const openAlbum = (item: CoverItem): void => {
         <CoverList :items="newAlbums" :virtual="false" :gap="16" @click="openAlbum" />
       </section>
     </div>
+  </div>
+  <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
   </div>
 </template>

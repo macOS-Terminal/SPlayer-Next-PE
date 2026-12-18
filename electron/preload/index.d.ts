@@ -41,6 +41,7 @@ import { AiModelApi } from "@shared/types/ai";
 import { PlaylistApi } from "@shared/types/playlist";
 import { OpenccApi } from "@shared/types/opencc";
 import type { AutoMixApi } from "@shared/types/automix";
+import type { MvApi } from "@shared/types/mv";
 
 declare global {
   interface Window {
@@ -95,6 +96,7 @@ declare global {
       lyrics: LyricsApi;
       opencc: OpenccApi;
       comments: CommentsApi;
+      mv: MvApi;
       download: DownloadApi;
       motionCover: {
         resolve: (

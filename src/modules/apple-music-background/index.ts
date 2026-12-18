@@ -13,18 +13,12 @@ export interface BackgroundState {
   light: boolean;
 }
 
-/** modern 封面上传至 GPU 的最大缩略图边长（保持原始宽高比，减少显存与解码开销） */
-const MAX_COVER_SIZE = 512;
-/** 逆向版与网页版封面缩略图最大边长（与 apple-music-bg 的 MAX_ARTWORK_DIMENSION 保持一致） */
-const MAX_REVERSE_COVER_SIZE = 300;
-/** Apple Music（modern）切歌封面交叉淡入时长（毫秒） */
-const COVER_TRANSITION_MS = 680;
-/** 逆向版与网页版切歌封面交叉淡入时长（毫秒） */
-const REVERSE_COVER_TRANSITION_MS = 500;
-/** modern 歌词/纯封面模式过渡时长（毫秒） */
-const LYRICS_TRANSITION_MS = 450;
-/** 逆向版歌词/普通模式过渡时长（毫秒） */
-const REVERSE_LYRICS_TRANSITION_MS = 250;
+/** 封面缩略图最大边长（与 apple-music-bg 的 MAX_ARTWORK_DIMENSION 保持一致） */
+const MAX_COVER_SIZE = 300;
+/** 切歌封面交叉淡入时长（毫秒） */
+const COVER_TRANSITION_MS = 500;
+/** 歌词/纯封面模式过渡时长（毫秒） */
+const LYRICS_TRANSITION_MS = 250;
 /** AMLL 外部跳动脉冲的指数衰减时间常数（秒） */
 const EXTERNAL_PULSE_DECAY_SEC = 0.35;
 /** 节拍脉冲对图层缩放的强度系数（1 + 0.33 * p^2） */
@@ -572,10 +566,7 @@ export class AppleMusicBackground {
       await image.decode();
       if (this.disposed || token !== this.loadToken) return;
 
-      const maxDim =
-        this.variant === "device-modern" || this.variant === "reverse" || this.variant === "web"
-          ? MAX_REVERSE_COVER_SIZE
-          : MAX_COVER_SIZE;
+      const maxDim = MAX_COVER_SIZE;
       const natW = Math.max(1, image.naturalWidth || maxDim);
       const natH = Math.max(1, image.naturalHeight || maxDim);
       const scale = Math.min(1, maxDim / Math.max(natW, natH));
@@ -756,11 +747,7 @@ export class AppleMusicBackground {
 
     let transitionJustFinished = false;
     if (this.coverTransitioning) {
-      const durationMs = isClassic
-        ? CLASSIC_PALETTE_TRANSITION_MS
-        : isOptimized
-          ? REVERSE_COVER_TRANSITION_MS
-          : COVER_TRANSITION_MS;
+      const durationMs = isClassic ? CLASSIC_PALETTE_TRANSITION_MS : COVER_TRANSITION_MS;
       const rawT = clamp((this.transitionTimeMs - this.coverStartMs) / durationMs, 0, 1);
       this.coverMix = isOptimized ? rawT : smoothstep01(rawT);
       if (isClassic) {
@@ -779,7 +766,7 @@ export class AppleMusicBackground {
     }
 
     if (this.lyricsTransitioning) {
-      const lyricsDuration = isOptimized ? REVERSE_LYRICS_TRANSITION_MS : LYRICS_TRANSITION_MS;
+      const lyricsDuration = LYRICS_TRANSITION_MS;
       const rawT = clamp((this.transitionTimeMs - this.lyricsStartMs) / lyricsDuration, 0, 1);
       const eased = smoothstep01(rawT);
       this.lyricsMix = this.lyricsFrom + (this.lyricsTarget - this.lyricsFrom) * eased;

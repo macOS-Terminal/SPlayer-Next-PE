@@ -1,19 +1,9 @@
 /**
  * Apple Music 动态背景着色器集合（GLSL ES 3.00）
  *
- * 1. modern（Apple Music 新版）—— 与正版 AM 一致的「封面多层旋转 + 高斯模糊 + 网格扭曲」管线：
- *    依据对正版 AM 背景渲染链路的逆向还原（aadishv.dev 对 Apple Music Web 版 bundle 的反编译、
- *    以及 Sam Henri Gold 对 AM 背景分层的拆解），官方实现并非「取色 → 渐变」，而是：
- *    - 用 3 份「正方体」封面实例叠放：1.4 倍视口宽的底层、两份 0.7 倍宽的实例（其中一份绕底层
- *      圆心公转），每层以不同周期（120s / 70s / 90s）缓慢自旋；
- *    - 每层叠加逐层加深的黑色 scrim（50% + 0.75%/层），并做对比度与「过饱和」处理（关键：AM 的
- *      鲜艳度来自对封面本身 2.4~2.9 倍的饱和度外插，而非另取一套调色板）；
- *    - 合成结果做一次大半径可分离高斯模糊（歌词态 120px、纯封面态 200px，CSS 像素），
- *      因此背景天然继承封面的空间色块分布，只保留大尺度结构；
- *    - 最后用一张平滑网格（Catmull-Clark 细分）对模糊结果做缓慢往复的形变，形成 AM 招牌的
- *      「液态流动」，再叠加白 scrim、色相整平、亮度与有序抖动输出。
- *
- * 2. classic（Apple Music 经典版）：完整保留旧版 4 色单 Pass 域扭曲流体着色器，不做修改。
+ * 1. device-modern（Apple Music 真机向）：3 层旋转封面 + 预计算双线性高斯模糊 + Catmull-Clark 网格形变
+ * 2. classic（Apple Music 经典版）：完整保留旧版 4 色单 Pass 域扭曲流体着色器
+ * 3. reverse（Apple Music 逆向）与 web（Apple Music 网页版）：对应原生渲染管线
  */
 
 /**
@@ -102,41 +92,6 @@ void main() {
   vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
   v_uv = p;
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`;
-
-/**
- * 可分离高斯模糊（水平 / 垂直共用，u_dir 切换）
- *
- * 与 AM 一致：在 1/4 分辨率缓冲上做，sigma 按 CSS 像素折算，边界外采样按零权重处理
- * （等于 edge-clamp 之外的干净衰减），保证画面边缘不会出现二次污染。
- */
-export const blurFragment = `#version 300 es
-precision highp float;
-
-in vec2 v_uv;
-out vec4 fragColor;
-
-uniform sampler2D u_src;
-uniform vec2 u_texel;    // 1 / 源尺寸
-uniform vec2 u_dir;      // (1,0) 或 (0,1)
-uniform float u_sigma;   // 高斯 sigma（缓冲像素）
-uniform int u_radius;    // 采样半径（= ceil(3 * sigma)）
-
-void main() {
-  // 纹理为 CLAMP_TO_EDGE：越界采样会自然取边缘像素，等价于「向外延展」，
-  // 全程参与归一化。若把越界样本按零权重剔除，分母仍计入权重，
-  // 大半径模糊会整体压暗画面（尤其竖屏窄缓冲），这是必须避免的能量损失。
-  float sigma2 = max(u_sigma * u_sigma, 1e-6);
-  vec4 sum = texture(u_src, v_uv);
-  float total = 1.0;
-  for (int i = 1; i <= u_radius; i++) {
-    float fi = float(i);
-    float w = exp(-0.5 * fi * fi / sigma2);
-    vec2 delta = u_dir * u_texel * fi;
-    sum += (texture(u_src, v_uv + delta) + texture(u_src, v_uv - delta)) * w;
-    total += 2.0 * w;
-  }
-  fragColor = sum / total;
 }`;
 
 /**

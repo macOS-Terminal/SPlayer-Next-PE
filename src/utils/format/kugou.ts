@@ -101,6 +101,7 @@ export const kgSongToTrack = (song: KGSong): Track => {
   return {
     id: song.hash || song.id,
     extId: String(song.albumAudioId ?? song.id),
+    mvId: song.mvHash || undefined,
     source: "kugou",
     title: song.name,
     artists,

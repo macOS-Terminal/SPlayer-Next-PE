@@ -23,6 +23,7 @@ interface RawArtistDetail {
 interface RawArtistAudio extends KGAudioInfo {
   audio_id?: number;
   album_audio_id?: number;
+  mvhash?: string;
   audio_name?: string;
   album_id?: number | string;
   album_name?: string;
@@ -53,6 +54,7 @@ interface RawArtistAlbum {
  */
 const normalizeArtistSong = (raw: RawArtistAudio, currentArtistId: string): KGSong =>
   normalizeKGSong({
+    mvhash: raw.mvhash,
     base: {
       audio_id: raw.audio_id,
       album_audio_id: raw.album_audio_id,

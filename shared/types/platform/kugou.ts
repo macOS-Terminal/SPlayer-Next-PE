@@ -27,6 +27,8 @@ export interface KGSong {
   interval: number;
   /** 歌曲时长，单位为毫秒 */
   duration: number;
+  /** 关联 MV 哈希（mvhash） */
+  mvHash?: string;
   /** 是否为 Explicit（脏标）版本 */
   explicit?: boolean;
   qualities: Quality[];

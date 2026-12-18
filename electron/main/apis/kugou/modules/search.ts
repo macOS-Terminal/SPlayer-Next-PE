@@ -28,6 +28,7 @@ import type { KGModule } from "../core/types";
 
 interface MobileSong {
   hash?: string;
+  mvhash?: string;
   audio_id?: number;
   album_audio_id?: number;
   songname?: string;
@@ -81,6 +82,7 @@ interface LegacySong {
   Duration: number;
   FileHash: string;
   FileSize: number;
+  MvHash?: string;
   HQFileHash?: string;
   HQFileSize?: number;
   SQFileHash?: string;
@@ -181,12 +183,14 @@ const normalizeFromMobile = (raw: MobileSong): KGSong => {
   const artists = artistName ? artistName.split(" / ").map((name) => ({ id: name, name })) : [];
   const rawName = decodeName(raw.songname || raw.filename || "");
   const explicit = isExplicitLabel(raw.trans_param?.songname_suffix) || isExplicitLabel(rawName);
+  const mvHash = raw.mvhash && !/^0+$/.test(raw.mvhash) ? raw.mvhash : undefined;
 
   return {
     id: String(raw.audio_id || raw.hash || ""),
     audioId: raw.audio_id ?? 0,
     albumAudioId: raw.album_audio_id,
     hash: raw.hash ?? "",
+    mvHash,
     name: explicit ? stripExplicitLabel(rawName) : rawName,
     explicit: explicit || undefined,
     artist: artistName,
@@ -244,12 +248,14 @@ const normalizeFromLegacy = (raw: LegacySong): KGSong => {
 
   const rawName = decodeName(raw.SongName);
   const explicit = isExplicitLabel(rawName);
+  const mvHash = raw.MvHash && !/^0+$/.test(raw.MvHash) ? raw.MvHash : undefined;
 
   return {
     id: String(raw.Audioid || raw.FileHash || ""),
     audioId: raw.Audioid,
     albumAudioId: raw.MixSongID ?? raw.AlbumAudioId,
     hash: raw.FileHash,
+    mvHash,
     name: explicit ? stripExplicitLabel(rawName) : rawName,
     explicit: explicit || undefined,
     artist: artistName,

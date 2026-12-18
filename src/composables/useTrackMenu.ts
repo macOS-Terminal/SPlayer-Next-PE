@@ -19,7 +19,8 @@ import { withPicSize } from "@/utils/format/netease";
 import { qqArtistCover } from "@/utils/format/qqmusic";
 import { getTrackShareUrl } from "@/utils/format/shareUrl";
 import { openExternal } from "@/utils/url";
-import { navigateToAlbum, navigateToArtist } from "@/utils/navigate";
+import { navigateToAlbum, navigateToArtist, navigateToMv } from "@/utils/navigate";
+import { isMvSupportedSource, resolveTrackMvIds } from "@/apis/mv";
 import { getValidArtists } from "@shared/utils/track";
 import { setPlayerExpanded } from "@/services/playerTransition";
 import IconPlay from "~icons/lucide/play";
@@ -27,6 +28,7 @@ import IconListEnd from "~icons/lucide/list-end";
 import IconListPlus from "~icons/lucide/list-plus";
 import IconDisc3 from "~icons/lucide/disc-3";
 import IconUser from "~icons/lucide/user";
+import IconClapperboard from "~icons/lucide/clapperboard";
 import IconFolderOpen from "~icons/lucide/folder-open";
 import IconSquarePen from "~icons/lucide/square-pen";
 import IconDownload from "~icons/lucide/download";
@@ -46,6 +48,26 @@ const MAX_ARTIST_AVATAR_CACHE = 128;
 const artistAvatarCache = new Map<string, string>();
 const inflightArtistAvatar = new Set<string>();
 const artistAvatarRevision = ref(0);
+
+/** 有界歌曲 MV 补查缓存（用于历史播放等未自带 mvId 的曲目） */
+const MAX_TRACK_MV_CACHE = 128;
+const trackMvCache = new Map<string, string>();
+const inflightTrackMv = new Set<string>();
+const trackMvRevision = ref(0);
+
+/**
+ * 写入有界曲目 MV ID 缓存
+ * @param key - source:id 键
+ * @param mvId - 查得的 MV 标识（无 MV 记空串）
+ */
+const rememberTrackMv = (key: string, mvId: string): void => {
+  if (trackMvCache.size >= MAX_TRACK_MV_CACHE) {
+    const oldest = trackMvCache.keys().next().value;
+    if (oldest) trackMvCache.delete(oldest);
+  }
+  trackMvCache.set(key, mvId);
+  trackMvRevision.value += 1;
+};
 
 /**
  * 写入有界歌手头像缓存（超出上限时淘汰最早条目）
@@ -205,12 +227,46 @@ export const useTrackMenu = (
     }
   };
 
+  /**
+   * 为缺少 mvId 的在线曲目静默补查 MV 标识，确保右键菜单与播放页菜单均展示观看 MV
+   * @param current - 当前曲目
+   */
+  const prefetchTrackMvId = (current: Track): void => {
+    if (current.mvId || !isMvSupportedSource(current.source)) return;
+    const key = `${current.source}:${current.id}`;
+    if (trackMvCache.has(key) || inflightTrackMv.has(key)) return;
+    inflightTrackMv.add(key);
+    void resolveTrackMvIds([{ id: current.id, extId: current.extId, source: current.source }])
+      .then((map) => {
+        rememberTrackMv(key, map[key] ?? "");
+      })
+      .catch(() => {
+        rememberTrackMv(key, "");
+      })
+      .finally(() => {
+        inflightTrackMv.delete(key);
+      });
+  };
+
+  /**
+   * 获取曲目当前有效的 MV ID（优先曲目自带字段，其次读取补查缓存）
+   * @param current - 当前曲目
+   * @returns MV ID 或 undefined
+   */
+  const getEffectiveMvId = (current: Track | null | undefined): string | undefined => {
+    if (!current || !isMvSupportedSource(current.source)) return undefined;
+    if (current.mvId) return current.mvId;
+    const cached = trackMvCache.get(`${current.source}:${current.id}`);
+    return cached || undefined;
+  };
+
   watch(
     track,
     (current) => {
       if (current) {
         void albumCovers.ensureLoaded(current);
         prefetchMultiArtistAvatars(current);
+        prefetchTrackMvId(current);
       }
     },
     { immediate: true },
@@ -222,7 +278,9 @@ export const useTrackMenu = (
   // 菜单项
   const items = computed<DropdownMenuItem[]>(() => {
     void artistAvatarRevision.value;
+    void trackMvRevision.value;
     const source = track.value?.source;
+    const effectiveMvId = getEffectiveMvId(track.value);
     const isLocal = source === "local";
     const isCue = !!track.value?.cuePath;
     const showCloudRemove = isCloudView && track.value?.cloud === true;
@@ -283,6 +341,12 @@ export const useTrackMenu = (
         show: isAlbumLinkable,
       },
       goToArtistItem,
+      {
+        key: "watchMv",
+        label: t("songList.context.watchMv"),
+        icon: markRaw(IconClapperboard),
+        show: Boolean(effectiveMvId),
+      },
       {
         key: "showInExplorer",
         label: t("songList.context.showInExplorer"),
@@ -511,6 +575,18 @@ export const useTrackMenu = (
           source: current.source,
           artistId: firstArtist.id,
           serverId: current.serverId,
+        });
+        if (status.isPlayerExpanded) setPlayerExpanded(false);
+        break;
+      }
+      case "watchMv": {
+        const targetMvId = getEffectiveMvId(current);
+        if (!targetMvId) break;
+        navigateToMv(targetMvId, {
+          source: current.source,
+          title: current.title,
+          artist: current.artists.map((artist) => artist.name).join(" / "),
+          cover: current.cover,
         });
         if (status.isPlayerExpanded) setPlayerExpanded(false);
         break;

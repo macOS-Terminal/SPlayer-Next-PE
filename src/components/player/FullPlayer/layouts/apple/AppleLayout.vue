@@ -2,6 +2,7 @@
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
 import { useSettingsStore } from "@/stores/settings";
+import { useThemeStore } from "@/stores/theme";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { useSwipeGesture } from "@/composables/useSwipeGesture";
 import { setPlayerExpanded } from "@/services/playerTransition";
@@ -10,11 +11,13 @@ import { useFullPlayer } from "../../context";
 import AppleControls from "./AppleControls.vue";
 import AppleLyricTools from "./AppleLyricTools.vue";
 import AppleBarIcons from "./AppleBarIcons.vue";
+import CoverEdgeBlurCanvas from "./CoverEdgeBlurCanvas.vue";
 
 const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
 const settings = useSettingsStore();
+const theme = useThemeStore();
 const { showLyric } = storeToRefs(status);
 const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
 const { isPortrait } = usePortraitMode();
@@ -132,8 +135,170 @@ watch(landscapeImmersive, (active) =>
 const landscapeControlsRef = ref<HTMLElement | null>(null);
 const { height: landscapeControlsHeight } = useElementSize(landscapeControlsRef);
 
-/** 静态沉浸封面渐进模糊层所用的 300px 缩略图，零每帧 backdrop-filter 开销 */
-const landscapeBlurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
+/** 封面组件实例引用（仅暴露激活视频给低开销微画布边缘模糊层，零 backdrop-filter 开销） */
+interface ExposedPlayerCover {
+  getActiveVideo: () => HTMLVideoElement | undefined;
+}
+const portraitPlayerCoverRef = ref<ExposedPlayerCover | null>(null);
+const landscapePlayerCoverRef = ref<ExposedPlayerCover | null>(null);
+const getPortraitVideo = (): HTMLVideoElement | undefined =>
+  portraitPlayerCoverRef.value?.getActiveVideo();
+const getLandscapeVideo = (): HTMLVideoElement | undefined =>
+  landscapePlayerCoverRef.value?.getActiveVideo();
+
+/** 沉浸封面渐进模糊层所用的 300px 缩略图 */
+const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
+
+/** 有界竖屏封面主色缓存（用于未开启跟随封面主题色时仍提供干净的同色系底部渐变） */
+const MAX_TINT_CACHE = 24;
+const sampledCoverHexCache = new Map<string, string>();
+const sampledCoverHex = ref<string | null>(null);
+let tintSampleToken = 0;
+
+/**
+ * 将 HEX 封面主色调优为干净、低明度且保留色彩倾向的竖屏底部渐变 RGB，避免浅色封面混成脏灰褐色
+ * @param hex - 封面主色 HEX（如 #f1a7c4）
+ * @returns 归一化后的 RGB 三元组
+ */
+const toCleanPortraitTintRgb = (hex: string | null): [number, number, number] => {
+  if (!hex || !/^#?[0-9a-f]{6}$/i.test(hex)) return [28, 28, 34];
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) * 0.5;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-4) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  const targetS = s < 0.08 ? Math.min(s, 0.05) : Math.min(0.68, Math.max(0.34, s * 1.15 + 0.08));
+  const targetL = s < 0.08 ? 0.14 : Math.min(0.27, Math.max(0.15, l * 0.34 + 0.08));
+  if (targetS <= 1e-4) {
+    const v = Math.round(targetL * 255);
+    return [v, v, v];
+  }
+  const q = targetL < 0.5 ? targetL * (1 + targetS) : targetL + targetS - targetL * targetS;
+  const p = 2 * targetL - q;
+  const hue2rgb = (t: number): number => {
+    let tn = t;
+    if (tn < 0) tn += 1;
+    if (tn > 1) tn -= 1;
+    if (tn < 1 / 6) return p + (q - p) * 6 * tn;
+    if (tn < 1 / 2) return q;
+    if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6;
+    return p;
+  };
+  return [
+    Math.round(hue2rgb(h + 1 / 3) * 255),
+    Math.round(hue2rgb(h) * 255),
+    Math.round(hue2rgb(h - 1 / 3) * 255),
+  ];
+};
+
+/**
+ * 兜底采样 300px 封面主色（仅当竖屏沉浸激活且 theme.coverColor 缺失时执行一次）
+ * @param url - 封面地址
+ */
+const samplePortraitCoverColor = async (url: string): Promise<void> => {
+  if (!url) {
+    sampledCoverHex.value = null;
+    return;
+  }
+  const cached = sampledCoverHexCache.get(url);
+  if (cached) {
+    sampledCoverHex.value = cached;
+    return;
+  }
+  const token = ++tintSampleToken;
+  let objectUrl: string | undefined;
+  try {
+    let src = url;
+    if (/^https?:\/\//i.test(url) && window.api?.system?.fetchRemoteBytes) {
+      const res = await window.api.system.fetchRemoteBytes(url);
+      if (token !== tintSampleToken) return;
+      if (res.success && res.data && res.data.byteLength > 0) {
+        objectUrl = URL.createObjectURL(new Blob([new Uint8Array(res.data)]));
+        src = objectUrl;
+      }
+    }
+    const img = new Image();
+    if (!objectUrl) img.crossOrigin = "anonymous";
+    img.src = src;
+    await img.decode();
+    if (token !== tintSampleToken) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 24;
+    canvas.height = 24;
+    const c2d = canvas.getContext("2d");
+    if (!c2d) return;
+    c2d.drawImage(img, 0, 0, 24, 24);
+    const { data } = c2d.getImageData(0, 0, 24, 24);
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let wSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3]! < 16) continue;
+      const r = data[i]!;
+      const g = data[i + 1]!;
+      const b = data[i + 2]!;
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const chroma = (maxC - minC) / 255;
+      const lum = (maxC + minC) / 510;
+      if (lum > 0.94 || lum < 0.05) continue;
+      const w = 0.2 + chroma * 2.2;
+      rSum += r * w;
+      gSum += g * w;
+      bSum += b * w;
+      wSum += w;
+    }
+    if (wSum <= 0) return;
+    const toHex = (n: number): string => Math.round(Math.min(255, Math.max(0, n))).toString(16).padStart(2, "0");
+    const hex = `#${toHex(rSum / wSum)}${toHex(gSum / wSum)}${toHex(bSum / wSum)}`;
+    if (sampledCoverHexCache.size >= MAX_TINT_CACHE) {
+      const oldest = sampledCoverHexCache.keys().next().value;
+      if (oldest) sampledCoverHexCache.delete(oldest);
+    }
+    sampledCoverHexCache.set(url, hex);
+    sampledCoverHex.value = hex;
+  } catch {
+    // 跨域或解码失败时回退中性深色
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+};
+
+watch(
+  [portraitCover, blurCoverSrc, () => theme.coverColor],
+  ([active, src, themeHex]) => {
+    if (!active || themeHex) return;
+    void samplePortraitCoverColor(src);
+  },
+  { immediate: true },
+);
+
+/** 竖屏沉浸封面底部纯净同色系低明度渐变，避免灰褐脏边并保障白色播控对比度 */
+const portraitBottomTintStyle = computed(() => {
+  const [r, g, b] = toCleanPortraitTintRgb(theme.coverColor ?? sampledCoverHex.value);
+  return {
+    background: `linear-gradient(
+      to bottom,
+      rgba(${r}, ${g}, ${b}, 0) 0%,
+      rgba(${r}, ${g}, ${b}, 0.24) 24%,
+      rgba(${r}, ${g}, ${b}, 0.64) 48%,
+      rgba(${r}, ${g}, ${b}, 0.86) 74%,
+      rgba(${r}, ${g}, ${b}, 0.94) 100%
+    )`,
+  };
+});
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
@@ -144,6 +309,7 @@ const landscapeVars = computed(() => ({
 }));
 
 onBeforeUnmount(() => {
+  tintSampleToken++;
   if (portraitMaskTimer) clearTimeout(portraitMaskTimer);
   if (landscapeMaskTimer) clearTimeout(landscapeMaskTimer);
 });
@@ -201,8 +367,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       @click="setPlayerExpanded(false)"
     >
       <span
-        class="block rounded-full bg-cover/40"
-        :class="isPortrait ? 'w-12 h-1' : 'w-[clamp(64px,6.2vw,88px)] h-[4.5px]'"
+        class="block rounded-full"
+        :class="
+          isPortrait
+            ? 'w-9 h-[4.5px] bg-white/48 shadow-[0_1px_4px_rgba(0,0,0,0.22)]'
+            : 'w-[clamp(64px,6.2vw,88px)] h-[4.5px] bg-cover/40'
+        "
       />
     </SButton>
   </div>
@@ -308,31 +478,38 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :data-reduced-motion="settings.reducedMotion ? 'true' : 'false'"
         >
           <PlayerCover
+            ref="portraitPlayerCoverRef"
             :active="!status.fullQueueOpen && !lyricVisible"
             :motion-variant="settings.player.portraitImmersiveCover === 'off' ? 'square' : 'tall'"
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="portraitMotionReady = $event"
           />
+          <!-- 竖屏底部单层微画布渐进模糊（仅底部 55%–68% 区域生效，上/左/右满屏贴边零羽化） -->
           <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/20 via-transparent via-40% to-black/45 transition-opacity duration-600"
+            v-if="portraitMaskActive"
+            class="portrait-cover-pblur pointer-events-none absolute inset-0 z-[4] transition-opacity duration-600"
             :class="portraitCover ? 'opacity-100' : 'opacity-0'"
             aria-hidden="true"
-          />
+          >
+            <CoverEdgeBlurCanvas
+              :cover-src="blurCoverSrc"
+              :motion-ready="portraitMotionReady"
+              :get-video="getPortraitVideo"
+              :active="portraitCover && status.isPlayerExpanded && !status.fullQueueOpen && !lyricVisible"
+              :playing="status.isPlaying"
+              :object-pos-x="0.5"
+              :object-pos-y="0.5"
+              :blur-px="2.6"
+            />
+          </div>
         </div>
       </div>
 
-      <!-- 全屏沉浸封面底部控件微暗保护：仅覆盖底部文字与播控区，避免浅色渐变封面吃字且不影响上方透亮感 -->
+      <!-- 竖屏沉浸封面底部主色柔和渐变：基于封面主色生成干净低明度同色系底托，保留色彩倾向且不发灰发闷 -->
       <div
         v-if="portraitCover"
-        class="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-[56%]"
-        style="
-          background: linear-gradient(
-            to top,
-            rgba(0, 0, 0, 0.32) 0%,
-            rgba(0, 0, 0, 0.12) 28%,
-            transparent 52%
-          );
-        "
+        class="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-[54%] transition-[background] duration-500"
+        :style="portraitBottomTintStyle"
         aria-hidden="true"
       />
 
@@ -373,44 +550,28 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :data-reduced-motion="settings.reducedMotion ? 'true' : 'false'"
         >
           <PlayerCover
+            ref="landscapePlayerCoverRef"
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="landscapeMotionReady = $event"
           />
-          <!-- 沉浸封面左、右、下三边两级渐进模糊羽化（左侧克制、右侧紧致、底部贯通至左下角；仅顶部保持自然衔接） -->
-          <template v-if="landscapeMaskActive">
-            <div
-              class="landscape-cover-pblur landscape-cover-pblur--tier1 pointer-events-none absolute inset-0 transition-opacity duration-600"
-              :class="[
-                landscapeImmersive ? 'opacity-100' : 'opacity-0',
-                landscapeMotionReady ? 'landscape-cover-pblur--live' : '',
-              ]"
-              aria-hidden="true"
-            >
-              <img
-                v-if="!landscapeMotionReady && landscapeBlurCoverSrc"
-                :src="landscapeBlurCoverSrc"
-                class="landscape-cover-pblur-img landscape-cover-pblur-img--tier1 size-full object-cover"
-                decoding="async"
-                alt=""
-              />
-            </div>
-            <div
-              class="landscape-cover-pblur landscape-cover-pblur--tier2 pointer-events-none absolute inset-0 transition-opacity duration-600"
-              :class="[
-                landscapeImmersive ? 'opacity-100' : 'opacity-0',
-                landscapeMotionReady ? 'landscape-cover-pblur--live' : '',
-              ]"
-              aria-hidden="true"
-            >
-              <img
-                v-if="!landscapeMotionReady && landscapeBlurCoverSrc"
-                :src="landscapeBlurCoverSrc"
-                class="landscape-cover-pblur-img landscape-cover-pblur-img--tier2 size-full object-cover"
-                decoding="async"
-                alt=""
-              />
-            </div>
-          </template>
+          <!-- 沉浸封面左、右、下三边单层微画布渐进模糊（彻底去除高开销 backdrop-filter，满帧 60 FPS） -->
+          <div
+            v-if="landscapeMaskActive"
+            class="landscape-cover-pblur pointer-events-none absolute inset-0 z-[4] transition-opacity duration-600"
+            :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+            aria-hidden="true"
+          >
+            <CoverEdgeBlurCanvas
+              :cover-src="blurCoverSrc"
+              :motion-ready="landscapeMotionReady"
+              :get-video="getLandscapeVideo"
+              :active="landscapeImmersive && status.isPlayerExpanded"
+              :playing="status.isPlaying"
+              :object-pos-x="0.38"
+              :object-pos-y="0.28"
+              :blur-px="2.8"
+            />
+          </div>
         </div>
       </div>
 
@@ -534,11 +695,30 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   top: 0;
   left: 0;
   width: 100%;
-  height: 65%;
+  height: 72%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   transform: scale(1);
   z-index: 0;
+}
+
+.portrait-cover-pblur {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 75%,
+    rgb(0 0 0 / 0.55) 84%,
+    rgb(0 0 0 / 0.92) 92%,
+    #000 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    transparent 75%,
+    rgb(0 0 0 / 0.55) 84%,
+    rgb(0 0 0 / 0.92) 92%,
+    #000 100%
+  );
 }
 
 .portrait-cover-mask {
@@ -550,13 +730,15 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   --immersive-feather: 1;
 }
 
+/* 竖屏仅保留底部 56%–68% 视口高度向播控区的柔和羽化，上/左/右三边 100% 满屏贴边 */
 .portrait-cover-mask--active {
   mask-image: linear-gradient(
     to bottom,
     rgb(0 0 0 / 1) 0%,
-    rgb(0 0 0 / 1) 44%,
-    rgb(0 0 0 / calc(1 - 0.24 * var(--immersive-feather))) 66%,
-    rgb(0 0 0 / calc(1 - 0.72 * var(--immersive-feather))) 84%,
+    rgb(0 0 0 / 1) 77%,
+    rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 83%,
+    rgb(0 0 0 / calc(1 - 0.58 * var(--immersive-feather))) 90%,
+    rgb(0 0 0 / calc(1 - 0.88 * var(--immersive-feather))) 96%,
     rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
   );
 }
@@ -613,100 +795,63 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   z-index: 0;
 }
 
-/* 回退过度缩放以完整保留左右两扇彩窗与顶部拱顶呼吸空间，并使主体自然下沉衔接歌名上缘 */
+/* 微向右偏置水平取景（38% 28%）以对称容纳左右两扇彩绘玻璃窗，避免左窗裁出屏外 */
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-still img),
-.landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion),
-.landscape-cover-pblur-img {
-  object-position: 50% 28%;
+.landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion) {
+  object-position: 38% 28%;
   transform: scale(1);
   transform-origin: 50% 50%;
   transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 左、右、下三边两级渐进模糊：左侧克制（约 5%–8% vw）、右侧后移收紧（约 42%–49.5% vw）、底部微下移贯通左下角 */
-.landscape-cover-pblur--tier1 {
-  z-index: 4;
+/* 左、右、下三边单层微画布渐进模糊遮罩：左侧克制、右侧更柔和渐进、底部平滑融出 */
+.landscape-cover-pblur {
   mask-image:
     linear-gradient(
       to right,
       #000 0%,
-      rgb(0 0 0 / 0.82) 5.5%,
-      transparent 14.5%,
-      transparent 84%,
-      rgb(0 0 0 / 0.78) 91%,
-      #000 97%
+      rgb(0 0 0 / 0.72) 4.5%,
+      transparent 11.5%,
+      transparent 70%,
+      rgb(0 0 0 / 0.36) 79%,
+      rgb(0 0 0 / 0.78) 88%,
+      #000 96%
     ),
-    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.84) 83%, #000 93%);
+    linear-gradient(
+      to bottom,
+      transparent 0%,
+      transparent 68%,
+      rgb(0 0 0 / 0.52) 79%,
+      rgb(0 0 0 / 0.88) 89%,
+      #000 97%
+    );
   mask-composite: add;
   -webkit-mask-image:
     linear-gradient(
       to right,
       #000 0%,
-      rgb(0 0 0 / 0.82) 5.5%,
-      transparent 14.5%,
-      transparent 84%,
-      rgb(0 0 0 / 0.78) 91%,
+      rgb(0 0 0 / 0.72) 4.5%,
+      transparent 11.5%,
+      transparent 70%,
+      rgb(0 0 0 / 0.36) 79%,
+      rgb(0 0 0 / 0.78) 88%,
+      #000 96%
+    ),
+    linear-gradient(
+      to bottom,
+      transparent 0%,
+      transparent 68%,
+      rgb(0 0 0 / 0.52) 79%,
+      rgb(0 0 0 / 0.88) 89%,
       #000 97%
-    ),
-    linear-gradient(to bottom, transparent 0%, transparent 68%, rgb(0 0 0 / 0.84) 83%, #000 93%);
+    );
   -webkit-mask-composite: source-over;
-}
-
-.landscape-cover-pblur--tier2 {
-  z-index: 5;
-  mask-image:
-    linear-gradient(
-      to right,
-      #000 0%,
-      rgb(0 0 0 / 0.86) 3.5%,
-      transparent 9%,
-      transparent 89%,
-      rgb(0 0 0 / 0.9) 95%,
-      #000 100%
-    ),
-    linear-gradient(to bottom, transparent 0%, transparent 77%, rgb(0 0 0 / 0.92) 90%, #000 100%);
-  mask-composite: add;
-  -webkit-mask-image:
-    linear-gradient(
-      to right,
-      #000 0%,
-      rgb(0 0 0 / 0.86) 3.5%,
-      transparent 9%,
-      transparent 89%,
-      rgb(0 0 0 / 0.9) 95%,
-      #000 100%
-    ),
-    linear-gradient(to bottom, transparent 0%, transparent 77%, rgb(0 0 0 / 0.92) 90%, #000 100%);
-  -webkit-mask-composite: source-over;
-}
-
-/* 模糊层适度微扩以消除 filter: blur() 在左/右/下边缘采样透明黑导致的发灰脏边 */
-.landscape-cover-pblur-img--tier1 {
-  filter: blur(8px);
-  transform: scale(1.03);
-}
-
-.landscape-cover-pblur-img--tier2 {
-  filter: blur(18px);
-  transform: scale(1.08);
-}
-
-/* 动态视频封面在孤立合成层内启用同轮廓渐进 backdrop-filter，避免读取后方动态背景 */
-.landscape-cover-pblur--tier1.landscape-cover-pblur--live {
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
-.landscape-cover-pblur--tier2.landscape-cover-pblur--live {
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 
 .landscape-cover-mask {
   --immersive-feather: 0;
   isolation: isolate;
   transform: translateZ(0);
-  will-change: transform;
   transition: --immersive-feather 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -719,13 +864,14 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to right,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 0%,
-      rgb(0 0 0 / calc(1 - 0.72 * var(--immersive-feather))) 3%,
-      rgb(0 0 0 / calc(1 - 0.26 * var(--immersive-feather))) 7%,
-      rgb(0 0 0 / 1) 12.5%,
-      rgb(0 0 0 / 1) 85%,
-      rgb(0 0 0 / calc(1 - 0.22 * var(--immersive-feather))) 90%,
-      rgb(0 0 0 / calc(1 - 0.65 * var(--immersive-feather))) 95%,
-      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 99.5%,
+      rgb(0 0 0 / calc(1 - 0.7 * var(--immersive-feather))) 2.5%,
+      rgb(0 0 0 / calc(1 - 0.26 * var(--immersive-feather))) 6%,
+      rgb(0 0 0 / 1) 10.5%,
+      rgb(0 0 0 / 1) 73%,
+      rgb(0 0 0 / calc(1 - 0.12 * var(--immersive-feather))) 80%,
+      rgb(0 0 0 / calc(1 - 0.38 * var(--immersive-feather))) 86%,
+      rgb(0 0 0 / calc(1 - 0.7 * var(--immersive-feather))) 92%,
+      rgb(0 0 0 / calc(1 - 0.91 * var(--immersive-feather))) 96.5%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     ),
     linear-gradient(
@@ -770,7 +916,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transition: none !important;
 }
 
-:deep(.s-button) {
+:deep(.s-button:not(.apple-portrait-pill)) {
   border-radius: 0 !important;
   background: transparent !important;
   backdrop-filter: none !important;

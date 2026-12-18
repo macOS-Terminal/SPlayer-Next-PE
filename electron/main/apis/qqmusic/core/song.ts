@@ -19,6 +19,10 @@ export interface QMAudioInfo {
   index_album?: number;
   /** 发行日期（如 YYYY-MM-DD） */
   time_public?: string;
+  /** 关联 MV 信息 */
+  mv?: { id?: number; vid?: string; name?: string };
+  /** 旧版字段中的 MV vid */
+  vid?: string;
   file?: {
     media_mid?: string;
     size_128mp3?: number;
@@ -74,6 +78,7 @@ export const normalizeQMSong = (song: QMAudioInfo, albumMid = ""): QMSong => {
     track: song.index_album && song.index_album > 0 ? song.index_album : undefined,
     year: parseYear(song.time_public ?? song.album?.time_public),
     duration: (song.interval ?? 0) * 1000,
+    mvId: song.mv?.vid?.trim() || song.vid?.trim() || undefined,
     mediaMid: song.file?.media_mid ?? "",
     pay: {
       payalbum: song.pay?.pay_month === 0 && (song.pay.price_album ?? 0) > 0 ? 1 : 0,

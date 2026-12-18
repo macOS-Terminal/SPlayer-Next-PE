@@ -18,12 +18,12 @@ describe("Lyricify 背景网格移植", () => {
     expect(Array.from(result.slice(12, 14))).toEqual([0.5, 1]);
   });
 
-  for (const variant of ["modern", "classic"] as const) {
+  for (const variant of ["device-modern", "classic"] as const) {
     for (const portrait of [true, false]) {
       for (let slot = 0; slot < 5; slot++) {
         it(`${variant}/${portrait ? "竖屏" : "横屏"}/${slot} 顶点数量、UV 和索引正确`, () => {
           const { vertices, indices } = createMesh(variant, portrait, slot);
-          const side = (portrait ? 5 : 8) * (variant === "modern" ? 4 : 8) + 1;
+          const side = (portrait ? 5 : 8) * (variant === "device-modern" ? 4 : 8) + 1;
           expect(vertices.length).toBe(side * side * 6);
           expect(indices.length).toBe((side - 1) ** 2 * 6);
           expect(Array.from(vertices).every(Number.isFinite)).toBe(true);
@@ -37,14 +37,14 @@ describe("Lyricify 背景网格移植", () => {
   }
 
   it("竖屏第 2、3 槽位共享形态，而横屏保持独立", () => {
-    expect(createMesh("modern", true, 2)).toEqual(createMesh("modern", true, 3));
-    expect(createMesh("modern", false, 2).vertices).not.toEqual(
-      createMesh("modern", false, 3).vertices,
+    expect(createMesh("device-modern", true, 2)).toEqual(createMesh("device-modern", true, 3));
+    expect(createMesh("device-modern", false, 2).vertices).not.toEqual(
+      createMesh("device-modern", false, 3).vertices,
     );
   });
 
   it("保留参考网格越界角点，不能钳制为单位正方形", () => {
-    for (const variant of ["modern", "classic"] as const) {
+    for (const variant of ["device-modern", "classic"] as const) {
       const portrait = createMesh(variant, true, 4).vertices;
       expect(portrait[0]).toBeCloseTo(-1.4702, 5);
       expect(portrait[1]).toBeCloseTo(-1.1934, 5);

@@ -141,3 +141,38 @@ export const navigateToPlaylist = (
     id: playlistId,
     name: options.name,
   });
+
+/**
+ * 跳转到 MV 播放页
+ * @param mvId - 平台 MV 标识
+ * @param options.source - 音乐平台（netease / qqmusic / kugou）
+ * @param options.title - 标题兜底
+ * @param options.artist - 歌手名兜底
+ * @param options.cover - 封面兜底
+ * @returns 是否发起跳转
+ */
+export const navigateToMv = (
+  mvId: string | undefined,
+  options: {
+    source?: TrackSource;
+    title?: string;
+    artist?: string;
+    cover?: string;
+  } = {},
+): boolean => {
+  const cleanId = mvId?.trim();
+  const source = options.source;
+  if (!cleanId || (source !== "netease" && source !== "qqmusic" && source !== "kugou")) {
+    return false;
+  }
+  router.push({
+    name: "mv",
+    params: { source, id: encodeURIComponent(cleanId) },
+    query: {
+      ...(options.title ? { title: options.title } : {}),
+      ...(options.artist ? { artist: options.artist } : {}),
+      ...(options.cover ? { cover: options.cover } : {}),
+    },
+  });
+  return true;
+};

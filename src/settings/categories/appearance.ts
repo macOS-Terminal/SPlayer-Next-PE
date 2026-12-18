@@ -402,7 +402,6 @@ const appearanceCategory: SettingCategory = {
             { value: "blur", labelKey: "settings.playerBgType.blur" },
             { value: "solid", labelKey: "settings.playerBgType.solid" },
             { value: "animation", labelKey: "settings.playerBgType.animation" },
-            { value: "apple-music", labelKey: "settings.playerBgType.appleMusic" },
             { value: "apple-music-classic", labelKey: "settings.playerBgType.appleMusicClassic" },
             { value: "apple-music-modern", labelKey: "settings.playerBgType.appleMusicModern" },
             { value: "apple-music-reverse", labelKey: "settings.playerBgType.appleMusicReverse" },
@@ -412,7 +411,6 @@ const appearanceCategory: SettingCategory = {
           confirm: {
             when: (next) =>
               next === "animation" ||
-              next === "apple-music" ||
               next === "apple-music-classic" ||
               next === "apple-music-modern" ||
               next === "apple-music-reverse" ||
@@ -424,7 +422,6 @@ const appearanceCategory: SettingCategory = {
           childrenCondition: () =>
             [
               "animation",
-              "apple-music",
               "apple-music-classic",
               "apple-music-modern",
               "apple-music-reverse",
@@ -488,7 +485,6 @@ const appearanceCategory: SettingCategory = {
               visible: () => {
                 const p = useSettingsStore().player;
                 return (
-                  p.playerBgType === "apple-music" ||
                   p.playerBgType === "apple-music-classic" ||
                   p.playerBgType === "apple-music-modern" ||
                   p.playerBgType === "apple-music-reverse" ||

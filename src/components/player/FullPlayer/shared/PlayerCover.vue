@@ -461,6 +461,14 @@ onBeforeUnmount(() => {
   }
   videoElements.clear();
 });
+
+defineExpose({
+  /**
+   * 获取当前已就绪并处于可见态的动态封面视频元素，供低开销边缘渐进模糊画布采样
+   * @returns 当前激活的视频元素或 undefined
+   */
+  getActiveVideo: (): HTMLVideoElement | undefined => ambientVideo.value,
+});
 </script>
 
 <template>

@@ -62,6 +62,12 @@ import type {
   AutoMixPrepareOptions,
   PlaybackTransitionMode,
 } from "@shared/types/automix";
+import type {
+  MvDownloadProgress,
+  MvDownloadRequest,
+  MvPlatform,
+  TrackMvLookupItem,
+} from "@shared/types/mv";
 
 /** 订阅主进程推送的事件 */
 const subscribe = <T>(channel: string, callback: (data: T) => void): (() => void) => {
@@ -643,6 +649,20 @@ const api = {
   comments: {
     sources: () => ipcRenderer.invoke("comments:sources"),
     get: (args: MusicCommentQuery) => ipcRenderer.invoke("comments:get", args),
+  },
+  mv: {
+    getDetail: (source: MvPlatform, mvId: string) =>
+      ipcRenderer.invoke("mv:getDetail", source, mvId),
+    getUrl: (source: MvPlatform, mvId: string, qualityKey?: string) =>
+      ipcRenderer.invoke("mv:getUrl", source, mvId, qualityKey),
+    getComments: (source: MvPlatform, mvId: string, page?: number, limit?: number) =>
+      ipcRenderer.invoke("mv:getComments", source, mvId, page, limit),
+    resolveTrackMvIds: (items: TrackMvLookupItem[]) =>
+      ipcRenderer.invoke("mv:resolveTrackMvIds", items),
+    download: (req: MvDownloadRequest) => ipcRenderer.invoke("mv:download", req),
+    cancelDownload: (taskId: string) => ipcRenderer.invoke("mv:cancelDownload", taskId),
+    onDownloadProgress: (callback: (progress: MvDownloadProgress) => void) =>
+      subscribe<MvDownloadProgress>("mv:download-progress", callback),
   },
   download: {
     // 入队下载

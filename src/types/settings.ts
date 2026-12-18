@@ -14,7 +14,6 @@ export type PlayerBgType =
   | "blur"
   | "solid"
   | "animation"
-  | "apple-music"
   | "apple-music-classic"
   | "apple-music-modern"
   | "apple-music-reverse"

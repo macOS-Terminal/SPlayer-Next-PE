@@ -16,6 +16,7 @@ interface RawPlaylistInfo {
 
 interface RawPlaylistSong {
   hash: string;
+  mvhash?: string;
   audio_id?: number;
   mixsongid?: number;
   name?: string;
@@ -50,6 +51,7 @@ const normalizePlaylistSong = (raw: RawPlaylistSong): KGSong => {
   const name = raw.name || "";
   const separator = name.indexOf(" - ");
   return normalizeKGSong({
+    mvhash: raw.mvhash,
     base: {
       audio_id: raw.audio_id,
       album_audio_id: raw.mixsongid,

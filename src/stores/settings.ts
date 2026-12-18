@@ -561,8 +561,11 @@ export const useSettingsStore = defineStore(
           appearance.liquidGlassAccentColor = "multicolor";
         }
         if ((player.playerBgRenderer as string) === "fambl") {
-          player.playerBgType = "apple-music";
+          player.playerBgType = "apple-music-modern";
           player.playerBgRenderer = "mesh";
+        }
+        if ((player.playerBgType as string) === "apple-music") {
+          player.playerBgType = "apple-music-modern";
         }
         const isImmersiveMode = (val: unknown): val is ImmersiveCoverMode =>
           val === "always" || val === "dynamic" || val === "off";

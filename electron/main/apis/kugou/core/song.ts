@@ -33,7 +33,10 @@ export interface KGResourceSong {
     album_id?: string | number;
     author_name?: string;
     album_audio_id?: number;
+    mvhash?: string;
   };
+  mvhash?: string;
+  mvdata?: Array<{ hash?: string; typ?: number }>;
   audio_info?: KGAudioInfo;
   authors?: Array<{ author_id?: string | number; author_name?: string }>;
   album_info?: { album_name?: string; cover?: string };
@@ -108,12 +111,20 @@ export const normalizeKGSong = (raw: KGResourceSong, defaults: SongDefaults = {}
   const hash = audio.hash_128 || audio.hash || "";
   const rawName = decodeName(base.audio_name);
   const explicit = isExplicitLabel(raw.trans_param?.songname_suffix) || isExplicitLabel(rawName);
+  const rawMvHash = (
+    raw.mvhash ||
+    base.mvhash ||
+    raw.mvdata?.find((item) => item.hash && !/^0+$/.test(item.hash))?.hash ||
+    ""
+  ).trim();
+  const mvHash = rawMvHash && !/^0+$/.test(rawMvHash) ? rawMvHash : undefined;
 
   return {
     id: String(base.audio_id || hash),
     audioId: base.audio_id ?? 0,
     albumAudioId: base.album_audio_id,
     hash,
+    mvHash,
     name: explicit ? stripExplicitLabel(rawName) : rawName,
     explicit: explicit || undefined,
     artist: artists.map((artist) => artist.name).join(" / "),

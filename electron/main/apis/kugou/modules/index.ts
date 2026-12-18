@@ -13,6 +13,7 @@ import userDetail from "./user_detail";
 import { loginQrCancel, loginQrCheck, loginQrCommit, loginQrKey } from "./login_qr";
 import songUrl from "./song_url";
 import comment from "./comment";
+import { mv_detail, mv_simi } from "./mv";
 
 export const modules: Record<string, KGModule> = {
   lyric,
@@ -28,4 +29,6 @@ export const modules: Record<string, KGModule> = {
   login_qr_cancel: loginQrCancel,
   song_url: songUrl,
   comment,
+  mv_detail,
+  mv_simi,
 };

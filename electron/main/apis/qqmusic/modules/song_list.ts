@@ -21,6 +21,7 @@ interface CdSongItem {
   albumname?: string;
   albummid?: string;
   strMediaMid?: string;
+  vid?: string;
   pay?: {
     payalbum?: number;
     payplay?: number;
@@ -86,6 +87,7 @@ const songList: QMModule = async (params) => {
       album: item.albumname ?? "",
       albumMid: item.albummid ?? "",
       duration: (item.interval ?? 0) * 1000,
+      mvId: item.vid?.trim() || undefined,
       mediaMid: item.strMediaMid ?? "",
       pay: item.pay,
       size128: item.size128 ?? 0,

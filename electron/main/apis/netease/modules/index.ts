@@ -50,6 +50,10 @@ import cloud_lyric_get from "./cloud_lyric_get";
 
 import comment_music from "./comment_music";
 import comment_hot from "./comment_hot";
+import comment_mv from "./comment_mv";
+import mv_detail from "./mv_detail";
+import mv_url from "./mv_url";
+import simi_mv from "./simi_mv";
 
 import song_detail from "./song_detail";
 import song_url from "./song_url";
@@ -143,6 +147,10 @@ export const modules: Record<string, NeteaseModule> = {
 
   comment_music,
   comment_hot,
+  comment_mv,
+  mv_detail,
+  mv_url,
+  simi_mv,
 
   song_detail,
   song_url,

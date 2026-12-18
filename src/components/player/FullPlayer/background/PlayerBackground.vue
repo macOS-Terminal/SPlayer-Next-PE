@@ -23,7 +23,6 @@ const status = useStatusStore();
 const bgType = computed(() => settings.player.playerBgType as string);
 const isAppleBg = computed(
   () =>
-    bgType.value === "apple-music" ||
     bgType.value === "apple-music-classic" ||
     bgType.value === "apple-music-modern" ||
     bgType.value === "apple-music-reverse" ||
@@ -33,10 +32,9 @@ const isAppleBg = computed(
 /** 将播放器背景类型映射为 AppleMusicBackground 渲染变体 */
 const appleBgVariant = computed<BackgroundVariant>(() => {
   if (bgType.value === "apple-music-classic") return "classic";
-  if (bgType.value === "apple-music-modern") return "device-modern";
   if (bgType.value === "apple-music-reverse") return "reverse";
   if (bgType.value === "apple-music-web") return "web";
-  return "modern";
+  return "device-modern";
 });
 
 const fluidReady = ref(false);

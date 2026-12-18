@@ -18,6 +18,7 @@ import comment from "./comment";
 import dynamic_cover from "./dynamic_cover";
 import recommend_playlists from "./recommend_playlists";
 import { login_qr_key, login_qr_check } from "./login_qr";
+import { mv_detail, mv_url, mv_simi, mv_comment } from "./mv";
 
 export const modules: Record<string, QMModule> = {
   leaderboard,
@@ -35,4 +36,8 @@ export const modules: Record<string, QMModule> = {
   recommend_playlists,
   login_qr_key,
   login_qr_check,
+  mv_detail,
+  mv_url,
+  mv_simi,
+  mv_comment,
 };

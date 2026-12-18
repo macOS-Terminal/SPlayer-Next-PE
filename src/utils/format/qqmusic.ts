@@ -77,6 +77,7 @@ export const qqSongToTrack = (song: QMSong): Track => {
     id: song.mid || song.id,
     extId: song.mid && song.id !== song.mid ? song.id : undefined,
     mediaId: song.mediaMid || undefined,
+    mvId: song.mvId || undefined,
     source: "qqmusic",
     title: song.name,
     artists: song.artists?.length

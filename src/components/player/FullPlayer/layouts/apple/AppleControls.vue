@@ -167,9 +167,9 @@ const {
           class="w-full min-w-0 tracking-[0.15px]"
           :class="
             props.headerOnly
-              ? 'leading-[1.35] text-[clamp(15px,4vw,20px)] text-cover/60'
+              ? 'leading-[1.35] text-[clamp(15px,4vw,20px)] text-white/68 apple-portrait-vibrant'
               : props.portrait
-                ? 'leading-[1.35] text-[clamp(17px,4.4vw,23px)] text-cover/60'
+                ? 'leading-[1.35] text-[clamp(17px,4.4vw,22px)] text-white/70 apple-portrait-vibrant'
                 : 'mt-[2px] font-normal leading-[1.26] text-[clamp(19px,2.5vh,24px)] text-white/58'
           "
         >
@@ -191,45 +191,57 @@ const {
           <template v-else>{{ t("playlist.unknownArtist") }}</template>
         </SMarquee>
       </div>
-      <SButton
-        v-if="displayTrack?.source !== 'plugin'"
-        type="cover"
-        variant="text"
-        size="auto"
-        class="p-1.5 rounded-full text-cover/90 hover:bg-white/10 transition-transform duration-150 active:scale-90"
-        :disabled="!hasTrack || !fav.isSupported(displayTrack)"
-        @click="fav.toggle(displayTrack)"
-      >
-        <SIconSwap
-          :active="fav.isLiked(displayTrack)"
-          :class="props.portrait ? 'size-[clamp(23px,5.8vw,30px)]' : 'size-[22px]'"
+      <div class="shrink-0 flex items-center" :class="props.portrait ? 'gap-2.5' : 'gap-0.5'">
+        <SButton
+          v-if="displayTrack?.source !== 'plugin'"
+          type="cover"
+          variant="text"
+          size="auto"
+          :circle="props.portrait"
+          class="rounded-full transition-[transform,background-color] duration-150 active:scale-90"
+          :class="
+            props.portrait
+              ? 'apple-portrait-pill size-[30px] p-0 flex items-center justify-center text-white/95'
+              : 'p-1.5 text-cover/90 hover:bg-white/10'
+          "
+          :disabled="!hasTrack || !fav.isSupported(displayTrack)"
+          @click="fav.toggle(displayTrack)"
         >
-          <template #on><IconSpAmStarFilled class="text-cover" /></template>
-          <template #off><IconSpAmStar /></template>
-        </SIconSwap>
-      </SButton>
-      <SDropdownMenu
-        v-if="media.track"
-        :items="menuItems"
-        :quick-actions="menuQuickActions"
-        cover
-        :side="props.headerOnly ? 'bottom' : 'top'"
-        align="end"
-        @select="onMenuSelect"
-      >
-        <template #trigger>
-          <SButton
-            type="cover"
-            variant="text"
-            size="auto"
-            class="p-1.5 rounded-full text-cover/90 hover:bg-white/10 transition-transform duration-150 active:scale-90"
+          <SIconSwap
+            :active="fav.isLiked(displayTrack)"
+            :class="props.portrait ? 'size-[15px]' : 'size-[22px]'"
           >
-            <IconLucideEllipsis
-              :class="props.portrait ? 'size-[clamp(23px,5.8vw,30px)]' : 'size-[22px]'"
-            />
-          </SButton>
-        </template>
-      </SDropdownMenu>
+            <template #on><IconSpAmStarFilled class="text-white" /></template>
+            <template #off><IconSpAmStar /></template>
+          </SIconSwap>
+        </SButton>
+        <SDropdownMenu
+          v-if="media.track"
+          :items="menuItems"
+          :quick-actions="menuQuickActions"
+          cover
+          :side="props.headerOnly ? 'bottom' : 'top'"
+          align="end"
+          @select="onMenuSelect"
+        >
+          <template #trigger>
+            <SButton
+              type="cover"
+              variant="text"
+              size="auto"
+              :circle="props.portrait"
+              class="rounded-full transition-[transform,background-color] duration-150 active:scale-90"
+              :class="
+                props.portrait
+                  ? 'apple-portrait-pill size-[30px] p-0 flex items-center justify-center text-white/95'
+                  : 'p-1.5 text-cover/90 hover:bg-white/10'
+              "
+            >
+              <IconLucideEllipsis :class="props.portrait ? 'size-[16px]' : 'size-[22px]'" />
+            </SButton>
+          </template>
+        </SDropdownMenu>
+      </div>
     </div>
 
     <div
@@ -269,28 +281,37 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 8 : 8"
-        :hover-track-height="props.portrait ? 16 : 20"
+        :track-height="props.portrait ? 7 : 8"
+        :hover-track-height="props.portrait ? 13 : 20"
+        :class="props.portrait ? 'apple-portrait-slider -my-[4px]' : ''"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
       <div
-        class="min-h-[1.8em] grid grid-cols-[1fr_auto_1fr] items-center font-medium tabular-nums"
+        class="grid grid-cols-[1fr_auto_1fr] items-center font-medium tabular-nums"
         :class="
-          props.portrait ? 'mt-2 text-[clamp(12px,3.2vw,16px)]' : 'mt-1.5 text-[max(1.5vh,13px)]'
+          props.portrait
+            ? 'mt-[4px] min-h-[1.3em] text-[12px]'
+            : 'mt-1.5 min-h-[1.8em] text-[max(1.5vh,13px)]'
         "
       >
-        <span class="text-cover/55 cursor-pointer select-none" @click="toggleTimeFormat">
+        <span
+          class="cursor-pointer select-none"
+          :class="props.portrait ? 'text-white/66 apple-portrait-vibrant' : 'text-cover/55'"
+          @click="toggleTimeFormat"
+        >
           {{ timeDisplay[0] }}
         </span>
         <span
           v-if="
             (showQualityBadge && (!props.controlsOnly || props.showQuality)) || status.transitioning
           "
-          class="inline-grid place-items-center leading-none text-cover/85 transition-colors duration-200 font-medium tracking-[0.01em]"
+          class="inline-grid place-items-center leading-none transition-colors duration-200 font-medium tracking-[0.01em]"
           :class="[
-            props.portrait ? 'text-[clamp(12px,3vw,15px)]' : 'text-[max(1.35vh,12px)]',
+            props.portrait
+              ? 'text-[11px] text-white/76 apple-portrait-vibrant'
+              : 'text-[max(1.35vh,12px)] text-cover/85',
             status.transitioning
               ? 'overflow-hidden cursor-default px-2 py-1 rounded-[5px]'
               : isDolby
@@ -307,7 +328,11 @@ const {
             <template v-if="showQualityBadge">
               <template v-if="isDolby">
                 <IconSpDolbyAtmos
-                  class="h-[1.15em] w-[7.88em] shrink-0 opacity-95"
+                  :class="
+                    props.portrait
+                      ? 'h-[1.02em] w-[7.0em] shrink-0 opacity-90'
+                      : 'h-[1.15em] w-[7.88em] shrink-0 opacity-95'
+                  "
                   aria-label="Dolby Atmos"
                 />
               </template>
@@ -340,16 +365,20 @@ const {
           </Transition>
         </span>
         <span v-else />
-        <span class="text-right text-cover/55 cursor-pointer select-none" @click="toggleTimeFormat">
+        <span
+          class="text-right cursor-pointer select-none"
+          :class="props.portrait ? 'text-white/66 apple-portrait-vibrant' : 'text-cover/55'"
+          @click="toggleTimeFormat"
+        >
           {{ timeDisplay[1] }}
         </span>
       </div>
     </div>
 
-    <!-- 竖屏播放控制（iPhone Apple Music：纯三键） -->
+    <!-- 竖屏播放控制（iPhone Apple Music：纯三键，校准饱满圆润比例） -->
     <div
       v-if="!props.headerOnly && props.portrait"
-      class="flex items-center justify-center gap-[clamp(36px,12vw,68px)] text-cover py-[clamp(4px,0.8vh,10px)]"
+      class="flex items-center justify-center gap-[clamp(34px,11vw,62px)] text-white py-[clamp(4px,0.8vh,10px)]"
     >
       <SButton
         type="cover"
@@ -359,7 +388,7 @@ const {
         :disabled="!hasTrack || fmMode"
         @click="player.prevTrack()"
       >
-        <IconSpAmRewind class="size-[clamp(44px,11.5vw,58px)]" />
+        <IconSpAmRewind class="size-[clamp(51px,13.2vw,66px)]" />
       </SButton>
       <SButton
         type="cover"
@@ -369,8 +398,8 @@ const {
         :disabled="!hasTrack && !isLoading"
         @click="player.togglePlay()"
       >
-        <SLoading v-if="isLoading" class="size-[clamp(44px,11.5vw,58px)]" />
-        <SIconSwap v-else :active="isPlaying" class="size-[clamp(44px,11.5vw,58px)]">
+        <SLoading v-if="isLoading" class="size-[clamp(51px,13.2vw,66px)]" />
+        <SIconSwap v-else :active="isPlaying" class="size-[clamp(51px,13.2vw,66px)]">
           <template #on><IconSpAmPause /></template>
           <template #off><IconSpAmPlay /></template>
         </SIconSwap>
@@ -383,7 +412,7 @@ const {
         :disabled="!hasTrack"
         @click="player.nextTrack()"
       >
-        <IconSpAmForward class="size-[clamp(44px,11.5vw,58px)]" />
+        <IconSpAmForward class="size-[clamp(51px,13.2vw,66px)]" />
       </SButton>
     </div>
 
@@ -463,34 +492,30 @@ const {
     <!-- 音量 -->
     <div
       v-if="!props.headerOnly"
-      class="flex items-center text-cover/55"
-      :class="props.portrait ? 'gap-3' : 'gap-2'"
+      class="flex items-center"
+      :class="
+        props.portrait
+          ? 'gap-2.5 text-white/68 apple-portrait-vibrant'
+          : 'gap-2.5 text-cover/55'
+      "
     >
       <IconSpAmSpeaker
-        :class="
-          props.portrait
-            ? 'shrink-0 w-[clamp(18px,4.6vw,24px)] h-[clamp(20px,5.2vw,26px)]'
-            : 'shrink-0 w-6 h-7'
-        "
+        :class="props.portrait ? 'shrink-0 h-[15px] w-auto' : 'shrink-0 h-[13px] w-auto'"
       />
       <SSlider
         :model-value="volumePosition"
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="props.portrait ? 8 : 8"
-        :hover-track-height="props.portrait ? 16 : 20"
+        :track-height="props.portrait ? 7 : 8"
+        :hover-track-height="props.portrait ? 13 : 20"
+        :class="props.portrait ? 'apple-portrait-slider flex-1' : 'flex-1'"
         hide-thumb
         cover
-        class="flex-1"
         @change="player.setVolume(volumePositionToGain($event))"
       />
       <IconSpAmSpeakerMax
-        :class="
-          props.portrait
-            ? 'shrink-0 w-[clamp(24px,6.2vw,32px)] h-[clamp(20px,5.2vw,26px)]'
-            : 'shrink-0 w-8 h-7'
-        "
+        :class="props.portrait ? 'shrink-0 h-[16px] w-auto' : 'shrink-0 h-[14px] w-auto'"
       />
     </div>
   </div>
@@ -498,26 +523,51 @@ const {
 </template>
 
 <style scoped>
-/* 横屏歌名优先匹配具备真实 Medium/SemiBold 字重的中文字体，并以 580 字重规避微软雅黑 500 向下回退至 400 的问题 */
+/* 横屏歌名优先匹配具备真实 Medium/SemiBold 字重的中文字体，600 字重可规避 Windows 微软雅黑向下回退至 400 的问题 */
 .apple-landscape-title {
   font-family: var(
     --user-font,
-    -apple-system,
-    BlinkMacSystemFont,
     "PingFang SC",
     "SF Pro Display",
-    "Segoe UI Variable",
     "Noto Sans CJK SC",
     "Source Han Sans SC",
     "Source Han Sans CN",
     "HarmonyOS Sans SC",
     "MiSans",
+    "Segoe UI Variable",
+    -apple-system,
+    BlinkMacSystemFont,
     "Microsoft YaHei UI",
     "Microsoft YaHei",
     sans-serif
   );
-  font-weight: 580;
+  font-weight: 600;
   font-variation-settings: "wght" 580;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 竖屏收藏与更多圆形半透明胶囊底托 */
+.apple-portrait-pill {
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-radius: 9999px !important;
+}
+
+.apple-portrait-pill:hover {
+  background: rgba(255, 255, 255, 0.26) !important;
+}
+
+/* 竖屏次级文字与轨道 Vibrancy 提亮，避免在浅色/彩色封面上发灰发闷 */
+.apple-portrait-vibrant {
+  mix-blend-mode: plus-lighter;
+}
+
+.apple-portrait-slider :deep(.s-slider-track) {
+  background-color: rgba(255, 255, 255, 0.24) !important;
+  mix-blend-mode: plus-lighter;
+}
+
+.apple-portrait-slider :deep(.s-slider-fill) {
+  background-color: rgba(255, 255, 255, 0.92) !important;
 }
 
 .apple-transition-shine {
