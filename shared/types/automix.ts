@@ -1,8 +1,8 @@
 /** 用户选择的歌曲过渡模式 */
-export type TransitionMode = "none" | "crossfade" | "automix";
+export type TransitionMode = "none" | "crossfade" | "automix" | "hybrid";
 
 /** 原生输出流实际执行的接续方式 */
-export type PlaybackTransitionMode = "gapless" | "crossfade" | "automix";
+export type PlaybackTransitionMode = "gapless" | "crossfade" | "automix" | "hybrid";
 
 /** 用户分别管理的分析模型和运行时 */
 export type AutoMixComponentId = "beat" | "demucs" | "runtime";
@@ -76,10 +76,20 @@ export interface AutoMixPlan {
 /** 分轨窗口绑定前的声部编排 */
 export type AutoMixArrangement = Omit<AutoMixPlan, "stems">;
 
-/** 随预载提交的 AutoMix 范围，不包含服务器凭据 */
+/** 随预载提交的 AutoMix / Hybrid 范围，不包含服务器凭据 */
 export interface AutoMixPrepareOptions {
   mode: PlaybackTransitionMode;
   endMs?: number;
+}
+
+/** 原生纯 Rust Hybrid 智能混音预渲染计划 */
+export interface HybridTransitionPlan {
+  kind: string;
+  outStartMs: number;
+  inStartMs: number;
+  durationMs: number;
+  score: number;
+  reason: string;
 }
 
 /** 分析组件管理接口，不会在查询状态时自动下载 */

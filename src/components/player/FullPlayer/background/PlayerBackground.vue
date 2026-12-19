@@ -32,10 +32,21 @@ const isAppleBg = computed(
 /** 将播放器背景类型映射为 AppleMusicBackground 渲染变体 */
 const appleBgVariant = computed<BackgroundVariant>(() => {
   if (bgType.value === "apple-music-classic") return "classic";
-  if (bgType.value === "apple-music-reverse") return "reverse";
-  if (bgType.value === "apple-music-web") return "web";
   return "device-modern";
 });
+
+/** 判断横屏是否处于沉浸封面形态（匹配 iPhone Duo 色调档） */
+const isImmersiveLandscape = computed(
+  () =>
+    settings.player.layout === "fullCover" ||
+    (settings.player.layout === "apple" &&
+      (settings.player.landscapeImmersiveCover === "always" || !status.showLyric)),
+);
+
+/** 当前自动混音/交叉淡入对应的背景切歌时长（毫秒） */
+const coverTransitionMs = computed(() =>
+  status.transitioning && status.transitionMode !== "gapless" ? 2600 : 0,
+);
 
 const fluidReady = ref(false);
 const showBlurPreview = ref(true);
@@ -162,7 +173,7 @@ onBeforeUnmount(() => {
       class="bg-apple-wrap pointer-events-none absolute inset-0 overflow-hidden -z-10"
     >
       <AppleMusicBackground
-        :key="bgType"
+        :key="appleBgVariant"
         :variant="appleBgVariant"
         :album="media.track?.cover || DEFAULT_COVER"
         :visible="status.isPlayerExpanded && props.visible"
@@ -171,9 +182,15 @@ onBeforeUnmount(() => {
         :fps="settings.player.playerBgFps"
         :flow-speed="settings.player.playerBgFlowSpeed"
         :render-scale="settings.player.playerBgRenderScale"
-        :has-lyric="media.parsedLyric.length > 0"
+        :has-lyric="status.showLyric && media.parsedLyric.length > 0"
         :lyric-index="media.lyricIndex"
         :enable-beat="settings.player.playerBgBeat"
+        :immersive="isImmersiveLandscape"
+        :vibration-frequency="settings.player.playerBgVibrationFrequency"
+        :blur-strength="settings.player.playerBgBlurStrength"
+        :color-extraction="settings.player.playerBgColorExtraction"
+        :saturation-scale="settings.player.playerBgSaturationScale"
+        :transition-duration-ms="coverTransitionMs"
       />
     </div>
   </Transition>

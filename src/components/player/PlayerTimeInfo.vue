@@ -54,7 +54,9 @@ const abLoopOpen = ref(false);
           {{
             status.transitionMode === "automix"
               ? $t("player.automixing")
-              : $t("player.transitioning")
+              : status.transitionMode === "hybrid"
+                ? $t("player.hybridMixing")
+                : $t("player.transitioning")
           }}
         </span>
       </Transition>

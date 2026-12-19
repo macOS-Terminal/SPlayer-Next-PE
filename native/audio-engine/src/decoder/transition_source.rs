@@ -1,5 +1,5 @@
-use std::f32::consts::FRAC_PI_2;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -16,6 +16,7 @@ pub const TRANSITION_DECISION_QUIET: u8 = 1;
 const TRANSITION_DECISION_DEADLINE: u8 = 2;
 const TRANSITION_DECISION_SOURCE_END: u8 = 3;
 pub const TRANSITION_DECISION_BEAT: u8 = 4;
+pub const TRANSITION_DECISION_HYBRID: u8 = 5;
 
 /// 把回调测得的交接点来源转成事件名
 /// @param decision - 输出回调写入的决策码
@@ -24,6 +25,7 @@ pub fn transition_reason(decision: u8) -> &'static str {
     match decision {
         TRANSITION_DECISION_QUIET => "quiet",
         TRANSITION_DECISION_BEAT => "planned",
+        TRANSITION_DECISION_HYBRID => "hybrid",
         TRANSITION_DECISION_SOURCE_END => "eof",
         _ => "deadline",
     }
@@ -46,8 +48,10 @@ struct TransitionCommand {
     decision: Arc<AtomicU8>,
     auto_start_sample: Option<u64>,
     cancelled: Arc<AtomicBool>,
+    progress: Arc<AtomicU64>,
     level_ratio: f32,
     envelopes: Option<[MixEnvelope; 8]>,
+    hybrid_pcm: Option<Vec<f32>>,
     kick: KickSplit,
     crossover_a: BandCrossover,
     crossover_b: BandCrossover,
@@ -63,6 +67,7 @@ pub struct TransitionSignals {
     pub completed: Arc<AtomicBool>,
     pub decision: Arc<AtomicU8>,
     pub cancelled: Arc<AtomicBool>,
+    pub progress: Arc<AtomicU64>,
 }
 
 /// 归一化到交接长度的单路增益区间，控制线程负责验证
@@ -96,6 +101,8 @@ pub struct TransitionPlan {
     pub output_sample_rate: u32,
     /// 接续点为源音频终点
     pub gapless: bool,
+    /// Hybrid 模式后台预渲染好的过渡桥段 PCM（交错 f32，与输出流同采样率同声道）
+    pub hybrid_pcm: Option<Vec<f32>>,
 }
 
 struct ActiveTransition {
@@ -124,6 +131,7 @@ struct ActiveTransition {
 struct RetiredSource {
     _reader: Box<DecoderSampleReader>,
     _intro_frame: Vec<f32>,
+    _hybrid_pcm: Option<Vec<f32>>,
 }
 
 /// 控制线程向同一条输出流提交下一曲，并回收退役的读取器
@@ -164,6 +172,7 @@ impl TransitionControl {
         let completed = Arc::new(AtomicBool::new(false));
         let decision = Arc::new(AtomicU8::new(0));
         let cancelled = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU64::new(0));
         self.cancel_requested.store(false, Ordering::Release);
         self.set_speed_ratio(1.0);
         let sample_rate = shared.sample_rate();
@@ -202,8 +211,10 @@ impl TransitionControl {
             decision: Arc::clone(&decision),
             auto_start_sample: plan.auto_start_sample,
             cancelled: Arc::clone(&cancelled),
+            progress: Arc::clone(&progress),
             level_ratio: plan.level_ratio.unwrap_or(1.0),
             envelopes: plan.envelopes,
+            hybrid_pcm: plan.hybrid_pcm,
             gapless: plan.gapless,
         };
         self.commands
@@ -214,6 +225,7 @@ impl TransitionControl {
             completed,
             decision,
             cancelled,
+            progress,
         })
     }
 
@@ -305,6 +317,7 @@ impl TransitionSource {
         let _ = self.control.retired.push(RetiredSource {
             _reader: old,
             _intro_frame: transition.command.intro_frame,
+            _hybrid_pcm: transition.command.hybrid_pcm,
         });
         transition.command.completed.store(true, Ordering::Release);
     }
@@ -317,6 +330,7 @@ impl TransitionSource {
         let _ = self.control.retired.push(RetiredSource {
             _reader: transition.command.next,
             _intro_frame: transition.command.intro_frame,
+            _hybrid_pcm: transition.command.hybrid_pcm,
         });
         transition.command.cancelled.store(true, Ordering::Release);
     }
@@ -329,7 +343,8 @@ impl TransitionSource {
         if self.transition.is_none() {
             if let Some(command) = self.control.commands.pop() {
                 let automix = command.auto_start_sample.is_some();
-                let passthrough = automix || command.gapless;
+                let hybrid = command.hybrid_pcm.is_some();
+                let passthrough = automix || hybrid || command.gapless;
                 let head_index = if passthrough {
                     command.intro_frame.len()
                 } else {
@@ -475,6 +490,78 @@ impl TransitionSource {
         let start = transition.faded > 0 || (due && (gapless || frame_start));
         if !start || !transition.intro_done {
             return a;
+        }
+
+        if transition.command.hybrid_pcm.is_some() {
+            if transition.faded == 0 {
+                transition
+                    .command
+                    .decision
+                    .store(TRANSITION_DECISION_HYBRID, Ordering::Release);
+                transition.command.started.store(true, Ordering::Release);
+            }
+            let idx = transition.faded as usize;
+            let total = transition
+                .command
+                .hybrid_pcm
+                .as_ref()
+                .map_or(0, Vec::len);
+            let bridge_sample = transition
+                .command
+                .hybrid_pcm
+                .as_ref()
+                .and_then(|pcm| pcm.get(idx).copied())
+                .unwrap_or(0.0);
+
+            if cancel_requested {
+                let progress =
+                    (transition.cancelling as f32 / self.cancel_samples.max(1) as f32).min(1.0);
+                transition.cancelling += 1;
+                let out = soft_clip(bridge_sample * (1.0 - progress) + sample * progress);
+                if transition.cancelling >= self.cancel_samples
+                    && transition.cancelling % self.channels == 0
+                {
+                    self.cancel_transition();
+                }
+                return Some(out);
+            }
+
+            let ch = self.channels.max(1) as usize;
+            let total_frames = total / ch;
+            let max_splice = total_frames / 4;
+            let splice_frames = if max_splice == 0 {
+                0
+            } else {
+                ((transition.command.sample_rate as usize) / 125).clamp(1, max_splice)
+            };
+            let splice_samples = splice_frames * ch;
+
+            let mixed = if splice_samples > 0 && idx < splice_samples && a.is_some() {
+                let t = idx as f32 / splice_samples as f32;
+                let g = 0.5 - 0.5 * (t * PI).cos();
+                sample * (1.0 - g) + bridge_sample * g
+            } else if splice_samples > 0 && idx + splice_samples >= total {
+                let b = transition.command.next.next().unwrap_or(0.0);
+                let rem = idx.saturating_sub(total.saturating_sub(splice_samples));
+                let t = (rem as f32 / splice_samples as f32).clamp(0.0, 1.0);
+                let g = 0.5 - 0.5 * (t * PI).cos();
+                bridge_sample * (1.0 - g) + b * g
+            } else {
+                bridge_sample
+            };
+
+            transition.faded += 1;
+            transition.fade_progress += 1.0;
+            if transition.faded % self.channels == 0 {
+                transition.command.progress.fetch_add(1, Ordering::Relaxed);
+            }
+            let done =
+                (transition.faded as usize) >= total && transition.faded % self.channels == 0;
+            let out = soft_clip(mixed);
+            if done {
+                self.finish_transition();
+            }
+            return Some(out);
         }
 
         let from_intro = transition.head_index < transition.command.intro_frame.len();

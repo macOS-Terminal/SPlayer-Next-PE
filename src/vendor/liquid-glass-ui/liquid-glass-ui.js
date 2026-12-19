@@ -381,8 +381,8 @@
   }
 
   class Spring {
-    constructor(v, stiffness = 420, damping = 28) {
-      this.v = v; this.t = v; this.vel = 0; this.k = stiffness; this.c = damping;
+    constructor(v, stiffness = 420, damping = 28, mass = 1) {
+      this.v = v; this.t = v; this.vel = 0; this.k = stiffness; this.c = damping; this.m = mass;
       this.dirty = true;
       allSprings.add(this);
     }
@@ -391,9 +391,9 @@
     snap(val) { this.v = val; this.t = val; this.vel = 0; this.dirty = true; }
     step(dt) {
       if (!this.dirty && Math.abs(this.t - this.v) < 0.0008 && Math.abs(this.vel) < 0.002) return false;
-      const sub = Math.max(1, Math.ceil(dt * 240)), h = dt / sub;
+      const sub = Math.max(1, Math.ceil(dt * 240)), h = dt / sub, invM = 1 / (this.m || 1);
       for (let i = 0; i < sub; i++) {
-        this.vel += ((this.t - this.v) * this.k - this.vel * this.c) * h;
+        this.vel += ((this.t - this.v) * this.k - this.vel * this.c) * invM * h;
         this.v += this.vel * h;
       }
       if (Math.abs(this.t - this.v) < 0.0008 && Math.abs(this.vel) < 0.002) {
@@ -512,8 +512,8 @@
     return `M ${leftArcX.toFixed(2)} 0${topNeck} A ${orbR} ${orbR} 0 0 1 ${neckX1.toFixed(2)} ${(cy + orbR).toFixed(2)}${botNeck} L ${leftArcX.toFixed(2)} ${(cy + r).toFixed(2)} A ${r} ${r} 0 0 1 ${leftArcX.toFixed(2)} 0 Z`;
   }
   function buildMetaballPath(a, b, k) {
-    const ox = a.cx * 0.42 + b.cx * 0.58;
-    const oy = a.cy * 0.42 + b.cy * 0.58;
+    const ox = a.cx * 0.35 + b.cx * 0.65;
+    const oy = a.cy * 0.35 + b.cy * 0.65;
     const maxR = Math.hypot(Math.max(a.hw, b.hw) * 2 + Math.abs(a.cx - b.cx), Math.max(a.hh, b.hh) * 2 + Math.abs(a.cy - b.cy)) + 20;
     for (let i = 0; i < MB_SAMPLES; i++) {
       const dx = MB_COS[i], dy = MB_SIN[i];
@@ -549,6 +549,111 @@
     return dStr + ' Z';
   }
 
+  // Mathematically strictly-convex parametric superellipse + monotonic pear taper (ZERO S-curve/concave bends possible!)
+  const PEAR_N = 16;
+  const PEAR_COS = new Float32Array(PEAR_N);
+  const PEAR_SIN = new Float32Array(PEAR_N);
+  const pearX = new Float32Array(PEAR_N);
+  const pearY = new Float32Array(PEAR_N);
+  for (let i = 0; i < PEAR_N; i++) {
+    const a = (i / PEAR_N) * Math.PI * 2;
+    PEAR_COS[i] = Math.cos(a);
+    PEAR_SIN[i] = Math.sin(a);
+  }
+  function buildConvexPearPath(x, y, w, h, anchorTop, anchorRight, nExp, alpha) {
+    const hw = w * 0.5, hh = h * 0.5;
+    const cx = x + hw, cy = y + hh;
+    const invN = 2.0 / Math.max(2.0, nExp);
+    const shiftDir = anchorRight ? 1 : -1;
+    for (let i = 0; i < PEAR_N; i++) {
+      const ct = PEAR_COS[i], st = PEAR_SIN[i];
+      const u = (ct < 0 ? -1 : 1) * Math.pow(Math.abs(ct), invN);
+      const v = (st < 0 ? -1 : 1) * Math.pow(Math.abs(st), invN);
+      // s = -1 at anchor end, +1 at far dome end
+      const s = anchorTop ? v : -v;
+      const frac = Math.pow((1.0 - s) * 0.5, 1.35);
+      const taper = 1.0 - alpha * frac;
+      // Gently bias narrowed anchor tip toward anchor side without ever breaking convexity
+      const tipShift = shiftDir * hw * alpha * 0.24 * frac;
+      pearX[i] = cx + u * hw * taper + tipShift;
+      pearY[i] = cy + v * hh;
+    }
+    let d = `M ${pearX[0].toFixed(1)} ${pearY[0].toFixed(1)}`;
+    for (let i = 0; i < PEAR_N; i++) {
+      const i0 = (i - 1 + PEAR_N) % PEAR_N;
+      const i2 = (i + 1) % PEAR_N;
+      const i3 = (i + 2) % PEAR_N;
+      const c1x = pearX[i] + (pearX[i2] - pearX[i0]) / 6;
+      const c1y = pearY[i] + (pearY[i2] - pearY[i0]) / 6;
+      const c2x = pearX[i2] - (pearX[i3] - pearX[i]) / 6;
+      const c2y = pearY[i2] - (pearY[i3] - pearY[i]) / 6;
+      d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${pearX[i2].toFixed(1)} ${pearY[i2].toFixed(1)}`;
+    }
+    return d + ' Z';
+  }
+
+  // Lightweight 64x64 4-level static SVG <feDisplacementMap> bank for TRUE Liquid Glass edge refraction on text & icons (max 4 swaps/open, 0 per-frame SVG mutation!)
+  let textLensReady = false;
+  const TEXT_LENS_SCALES = [7, 15, 24, 34];
+  function ensureTextLensFilters() {
+    if (textLensReady || !defsEl || typeof document === 'undefined') return;
+    textLensReady = true;
+    const sz = 64;
+    const cv = document.createElement('canvas');
+    cv.width = sz; cv.height = sz;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(sz, sz);
+    const data = img.data;
+    for (let y = 0; y < sz; y++) {
+      const v = ((y + 0.5) / sz) * 2 - 1;
+      for (let x = 0; x < sz; x++) {
+        const u = ((x + 0.5) / sz) * 2 - 1;
+        const r = Math.max(Math.abs(u), Math.abs(v), Math.hypot(u, v) * 0.92);
+        let dx = 0, dy = 0;
+        if (r > 0.46) {
+          const e = Math.min(1, (r - 0.46) / 0.54);
+          const m = e * e;
+          // Curves left/right icons & text inward + stretches top/bottom poles along the glass meniscus
+          dx = -u * m * 0.90;
+          dy = -v * m * (1.0 + 0.65 * v * v);
+        }
+        const idx = (y * sz + x) * 4;
+        data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+        data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+        data[idx + 2] = 128;
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const dataUrl = cv.toDataURL('image/png');
+    const ns = 'http://www.w3.org/2000/svg';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < TEXT_LENS_SCALES.length; i++) {
+      const f = document.createElementNS(ns, 'filter');
+      f.setAttribute('id', `lgTextLens_${i + 1}`);
+      f.setAttribute('x', '-10%');
+      f.setAttribute('y', '-10%');
+      f.setAttribute('width', '120%');
+      f.setAttribute('height', '120%');
+      f.setAttribute('color-interpolation-filters', 'sRGB');
+      const feImg = document.createElementNS(ns, 'feImage');
+      feImg.setAttribute('href', dataUrl);
+      feImg.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', dataUrl);
+      feImg.setAttribute('preserveAspectRatio', 'none');
+      feImg.setAttribute('result', 'lmap');
+      const feDisp = document.createElementNS(ns, 'feDisplacementMap');
+      feDisp.setAttribute('in', 'SourceGraphic');
+      feDisp.setAttribute('in2', 'lmap');
+      feDisp.setAttribute('scale', String(TEXT_LENS_SCALES[i]));
+      feDisp.setAttribute('xChannelSelector', 'R');
+      feDisp.setAttribute('yChannelSelector', 'G');
+      f.append(feImg, feDisp);
+      frag.appendChild(f);
+    }
+    defsEl.appendChild(frag);
+  }
+
   function ensureInit() {
     if (initialized || typeof document === 'undefined') return;
     initialized = true;
@@ -561,9 +666,9 @@
     defsEl = document.createElementNS(ns, 'defs');
     defsEl.innerHTML = `
       <linearGradient id="lgMorphRimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="rgba(255,255,255,0.52)"/>
-        <stop offset="50%" stop-color="rgba(255,255,255,0.12)"/>
-        <stop offset="100%" stop-color="rgba(255,255,255,0.42)"/>
+        <stop offset="0%" stop-color="rgba(255,255,255,0.74)"/>
+        <stop offset="50%" stop-color="rgba(255,255,255,0.22)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0.58)"/>
       </linearGradient>
       <linearGradient id="lgBridgeFillGrad" x1="0%" y1="0%" x2="0%" y2="100%">
         <stop offset="0%" stop-color="rgba(255,255,255,0.20)"/>
@@ -574,6 +679,17 @@
         <stop offset="0%" stop-color="rgba(255,255,255,0.45)"/>
         <stop offset="50%" stop-color="rgba(255,255,255,0.04)"/>
         <stop offset="100%" stop-color="rgba(255,255,255,0.28)"/>
+      </linearGradient>
+      <linearGradient id="lgPearSpecTop" x1="0%" y1="0%" x2="90%" y2="100%">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.98)"/>
+        <stop offset="32%" stop-color="rgba(255,255,255,0.42)"/>
+        <stop offset="68%" stop-color="rgba(255,255,255,0.12)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0.74)"/>
+      </linearGradient>
+      <linearGradient id="lgPearDarkBot" x1="15%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="rgba(0,0,0,0.0)"/>
+        <stop offset="55%" stop-color="rgba(0,0,0,0.14)"/>
+        <stop offset="100%" stop-color="rgba(0,0,0,0.44)"/>
       </linearGradient>`;
     svg.appendChild(defsEl);
     document.body.prepend(svg);
@@ -1149,21 +1265,27 @@
     const inner = document.createElement('div'); inner.className = 'lg-menu-inner';
     inner.style.width = `${fullW}px`;
 
+    const beadSheen = document.createElement('div');
+    beadSheen.className = 'lg-menu-bead-sheen';
     const rimSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    rimSvg.setAttribute('class', 'lg-menu-rim-svg');
-    const rimPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    rimPath.setAttribute('fill', 'none');
-    rimPath.setAttribute('stroke', 'url(#lgMorphRimGrad)');
-    rimPath.setAttribute('stroke-width', '1.35');
-    rimSvg.appendChild(rimPath);
-
-    mainCard.append(ghost, inner, rimSvg);
+    rimSvg.setAttribute('class', 'lg-menu-glass-rim');
+    const rimMeniscus = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    rimMeniscus.setAttribute('fill', 'none');
+    rimMeniscus.setAttribute('stroke', 'rgba(0, 0, 0, 0.30)');
+    rimMeniscus.setAttribute('stroke-width', '7.2');
+    const rimSpec = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    rimSpec.setAttribute('fill', 'none');
+    rimSpec.setAttribute('stroke', 'url(#lgPearSpecTop)');
+    rimSpec.setAttribute('stroke-width', '5.2');
+    rimSvg.append(rimMeniscus, rimSpec);
+    mainCard.append(ghost, beadSheen, inner, rimSvg);
     const subCard = document.createElement('div'); subCard.className = 'lg-sub-card';
     platter.append(mainCard, subCard);
     document.body.appendChild(platter);
 
     let items = opts.items || [];
     let selectedValue = opts.selectedValue ?? null;
+    let menuRows = [], rowCenters = [], rowEdgeDist = [], lastRowBlurQ = [], rowsDirty = false;
     let activeSubChildren = [];
     let activeSubRowEl = null;
     let subFullH = 248, subRowH = 44, fullH = 320;
@@ -1200,6 +1322,8 @@
         }
         inner.appendChild(row);
       });
+      menuRows = Array.from(inner.children);
+      rowCenters = [];
     }
 
     function populateSubCard(parentItem, rowEl) {
@@ -1239,15 +1363,32 @@
 
     renderContent();
 
-    // Authentic Liquid Morph springs: metaball arc (175, 20), submenu unfold (290, 25), trigger press/rebound (420, 22)
-    const progress = new Spring(0, 162, 18.0);
-    const subProg = new Spring(0, 230, 21);
-    const trigSc = new Spring(1, 155, 9.2);
-    const trigY = new Spring(0, 145, 8.8);
+    // Synchronized WWDC25-2 Co-Inflation Springs (mass = 1.0):
+    // - 0-33ms:  compact bean/orb anticipation
+    // - +33ms:   progY (H) launches k=94 c=12.2 (+7.4% overshoot @440ms)
+    // - +68ms:   progX (W) launches k=96 c=12.8 (only 35ms behind H! +6.2% overshoot @480ms -> co-inflated!)
+    // - liftS:   continuous center-of-mass momentum (+22px away from anchor -> soft settle, ZERO edge dead-lock!)
+    // - shapeS:  independent superellipse/taper spring (n=2.0 orb -> convex pear -> obovate -> 26px rect)
+    // - Close:   360-385ms (k=145/155, c=20.6/21.2), rounds back into orb before landing on '+' button!
+    // V8 Tightened Springs: core finish 320-420ms, full static rest @458ms; close @288ms
+    const openMass = 1.0;
+    const openKY = isDrop ? 258 : 250, openCY = isDrop ? 24.2 : 23.6;
+    const openKX = isDrop ? 250 : 242, openCX = isDrop ? 24.4 : 23.8;
+    const closeKY = isDrop ? 320 : 310, closeCY = isDrop ? 31.2 : 30.5;
+    const closeKX = isDrop ? 340 : 330, closeCX = isDrop ? 32.2 : 31.5;
+    const progY = new Spring(0, openKY, openCY, openMass);
+    const progX = new Spring(0, openKX, openCX, openMass);
+    const liftS = new Spring(0, 310, 24.0, openMass);
+    const shapeS = new Spring(0, 180, 21.5, openMass);
+    const subProg = new Spring(0, 280, 24.0, 0.9);
+    const trigSx = new Spring(1, 320, 21.0, 0.9);
+    const trigSy = new Spring(1, 320, 21.0, 0.9);
+    const trigY = new Spring(0, 300, 20.0, 0.9);
     const elScale = new Spring(1, 460, 26), elX = new Spring(0, 460, 26), elY = new Spring(0, 460, 26);
     const elSx = new Spring(1, 440, 22), elSy = new Spring(1, 440, 22);
 
     let isOpen = false, subOpen = false, openingDir = true, closeLanded = true, pillTid = 0, slideGesture = null, hoveredEl = null, pendingAction = null;
+    let morphStartTs = 0, cachedTargetAlpha = 0.21, cachedIsLight = false, lastOptStep = -1, lastFbBlurQ = -1, lastTextLensLvl = -1, curMfId = '', yLaunched = false, xLaunched = false, shLaunched = false, closeYLaunched = false, yieldedSiblings = [];
     let lastKey = '';
 
     function syncPortalPosition() {
@@ -1308,36 +1449,96 @@
         const maxMenuH = Math.max(120, Math.min(640, window.innerHeight - 36));
         fullH = Math.min(Math.max(54, Math.ceil(inner.scrollHeight || 64)), maxMenuH);
         inner.style.height = `${fullH}px`;
+        platter.style.height = `${fullH}px`;
+        mainCard.style.width = `${fullW}px`;
         mainCard.style.height = `${fullH}px`;
         rimSvg.setAttribute('viewBox', `0 0 ${fullW} ${fullH}`);
+        cachedIsLight = globalTheme === 'light' || document.body.classList.contains('light');
+        const rawAlpha = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lg-menu-tint-alpha'));
+        cachedTargetAlpha = Number.isFinite(rawAlpha) ? rawAlpha : (cachedIsLight ? 0.24 : 0.21);
+        ensureTextLensFilters();
+        morphStartTs = performance.now();
+        lastOptStep = -1; lastFbBlurQ = -1; lastTextLensLvl = -1;
+        const halfFullH = Math.max(1, fullH * 0.5);
+        rowCenters = menuRows.map((el) => el.offsetTop + el.offsetHeight * 0.5);
+        rowEdgeDist = rowCenters.map((cy) => clamp(Math.abs(cy - halfFullH) / halfFullH, 0, 1));
+        lastRowBlurQ = menuRows.map(() => -1);
+        inner.querySelectorAll('.hovered, .pressed').forEach((el) => el.classList.remove('hovered', 'pressed'));
+        platter.classList.remove('ready');
         syncPortalPosition();
         // Register crystal-clear blur=0 optical refraction filter for exact menu size
         const mfId = `lgMenu_${fullW}x${fullH}`;
+        curMfId = mfId;
         if (!filters[mfId]) {
           registerFilter(mfId, { w: fullW, h: fullH, r: 26, bezel: 32, thick: 138, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.42, refr: 1.48, rimBoost: 1.18 });
         }
         applyGlass(mainCard, mfId, { fixed: true, initiallyHidden: false });
         setGlassActive(mainCard, true);
+        // Set static glass surface styles ONCE on open (ZERO per-frame background/border/box-shadow repaint!)
+        mainCard.style.background = `rgba(var(--lg-glass-rgb), ${cachedTargetAlpha.toFixed(3)})`;
+        mainCard.style.borderColor = `rgba(255, 255, 255, ${cachedIsLight ? '0.28' : '0.12'})`;
+        mainCard.style.boxShadow = cachedIsLight
+          ? '0 14px 34px rgba(0, 0, 0, 0.14), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.68), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.22)'
+          : '0 14px 34px rgba(0, 0, 0, 0.34), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.22), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08)';
+        platter.style.visibility = 'visible';
         trigger.style.pointerEvents = 'none';
-        closeLanded = true;
-        progress.k = 162; progress.c = 18.0;
-        if (progress.v < 0.025) progress.snap(0.025);
-        trigSc.set(0.84);
-        lastKey = '';
-        progress.set(1);
-        tickUpdater();
+
+        if (isDrop) {
+          clearTimeout(pillTid);
+          trigger.classList.add('pill-rebound');
+          setGlassActive(trigger, true);
+        }
+        // Depth-yield adjacent toolbar siblings (e.g. 搜索 / 排序 pill) so no double-layer ghosting bleeds through!
+        yieldedSiblings.forEach((el) => el.classList.remove('lg-toolbar-yield'));
+        yieldedSiblings = [];
+        if (anchor.parentElement && !isDrop) {
+          Array.from(anchor.parentElement.children).forEach((sib) => {
+            if (sib !== anchor && sib.nodeType === 1) {
+              sib.classList.add('lg-toolbar-yield');
+              yieldedSiblings.push(sib);
+            }
+          });
+        }
+        // 0-33ms compact bean/orb anticipation before synchronized H (+33ms) & W (+68ms) launch
+        yLaunched = false; xLaunched = false; shLaunched = false; closeYLaunched = true;
+        liftS.k = 280; liftS.c = 22.0;
+        liftS.snap(0); liftS.set(openUp ? 3.5 : -3.5);
+        trigSx.snap(0.92); trigSx.set(0.84);
+        trigSy.snap(0.94); trigSy.set(0.86);
+        trigY.snap(0); trigY.set(openUp ? 3.0 : -3.0);
       } else {
         setSubOpen(false);
+        yieldedSiblings.forEach((el) => el.classList.remove('lg-toolbar-yield'));
+        yieldedSiblings = [];
         elScale.set(1); elX.set(0); elY.set(0); elSx.set(1); elSy.set(1);
         trigger.style.pointerEvents = 'auto';
-        // Exact Liquid Morph close: NO artificial outward explosion;
-        // smooth curved horizontal-first retraction (back > up + 0.1) + crisp elastic trigger rebound on landing!
+        morphStartTs = performance.now();
+        lastOptStep = -1; lastFbBlurQ = -1; lastTextLensLvl = -1;
+        lastRowBlurQ = menuRows.map(() => -1);
+        inner.querySelectorAll('.hovered, .pressed').forEach((el) => el.classList.remove('hovered', 'pressed'));
+        platter.classList.remove('ready');
         closeLanded = false;
-        progress.k = 86; progress.c = 12.8;
-        trigSc.set(1.0);
-        lastKey = '';
-        progress.set(0);
+        yLaunched = true; xLaunched = true; shLaunched = true; closeYLaunched = false;
+        progY.k = closeKY; progY.c = closeCY;
+        progX.k = closeKX; progX.c = closeCX;
+        // Close: brief float & round back into orb before gravitational drop into button (~375ms)
+        liftS.k = 200; liftS.c = 19.0;
+        liftS.set(openUp ? -5.5 : 5.5);
+        shapeS.k = 260; shapeS.c = 28.0; shapeS.set(0);
+        trigSx.snap(0.5); trigSy.snap(0.5); trigY.snap(0);
       }
+      if (next) {
+        closeLanded = true;
+        progY.k = openKY; progY.c = openCY;
+        progX.k = openKX; progX.c = openCX;
+        shapeS.k = 180; shapeS.c = 21.5;
+        progY.snap(0); progX.snap(0); shapeS.snap(0);
+        progY.dirty = true; progX.dirty = true; shapeS.dirty = true;
+      } else {
+        progX.set(0);
+        progY.dirty = true;
+      }
+      lastKey = '';
       platter.classList.toggle('open', next);
       wake();
     }
@@ -1360,44 +1561,94 @@
     }
 
     const tickUpdater = () => {
-      const p = clamp(progress.v, 0, 1.12), pc = clamp(p, 0, 1);
-      const sp = clamp(subProg.v, 0, 1.03), spc = clamp(sp, 0, 1);
-      if (!isOpen && pc <= 0.012 && pendingAction) { const act = pendingAction; pendingAction = null; act(); }
+      const elapsedS = morphStartTs > 0 ? Math.max(0, (performance.now() - morphStartTs) * 0.001) : 1;
+      const liftSign = openUp ? -1 : 1; // -1 = lift UP when opening upward; +1 = lift DOWN when opening downward
 
-      const key = `${isOpen ? 1 : 0}|${subOpen ? 1 : 0}|${pc.toFixed(3)}|${spc.toFixed(3)}|${trigSc.v.toFixed(3)}|${trigY.v.toFixed(2)}|${elX.v.toFixed(1)}|${elY.v.toFixed(1)}|${elScale.v.toFixed(3)}`;
+      // Synchronized co-inflation schedule:
+      // 0-33ms: compact bean/orb -> +33ms H launches -> +68ms W launches (only 35ms apart!) -> +110ms shape flattens
+      if (isOpen && openingDir) {
+        if (elapsedS >= 0.036 && elapsedS < 0.185) {
+          liftS.k = 310; liftS.c = 24.0; liftS.set(liftSign * 19.0);
+        } else if (elapsedS >= 0.185) {
+          liftS.k = 220; liftS.c = 23.0; liftS.set(0);
+        }
+        if (!yLaunched && elapsedS >= 0.036) { yLaunched = true; progY.set(1); wake(); }
+        if (!xLaunched && elapsedS >= 0.045) { xLaunched = true; progX.set(1); wake(); }
+        if (!shLaunched && elapsedS >= 0.092) { shLaunched = true; shapeS.set(1); wake(); }
+        if (!shLaunched) { progY.dirty = true; progX.dirty = true; shapeS.dirty = true; }
+      } else if (!isOpen && !openingDir) {
+        if (!closeYLaunched && elapsedS >= 0.016) { closeYLaunched = true; progY.set(0); wake(); }
+        if (elapsedS >= 0.042) { liftS.k = 260; liftS.c = 26.0; liftS.set(-liftSign * 4.5); }
+        if (!closeYLaunched) { progY.dirty = true; }
+      }
+
+      const pY = clamp(progY.v, 0, 1.16), pcY = clamp(pY, 0, 1);
+      const pX = clamp(progX.v, 0, 1.16), pcX = clamp(pX, 0, 1);
+      const pSh = clamp(shapeS.v, 0, 1);
+      const pc = Math.min(1, pcY * 0.52 + pcX * 0.48);
+      const sp = clamp(subProg.v, 0, 1.04), spc = clamp(sp, 0, 1);
+      const trigOutT = openingDir ? clamp((elapsedS - 0.026) / 0.056, 0, 1) : 1;
+      const lensDone = !openingDir || elapsedS >= 0.37;
+      if (!isOpen && pcY <= 0.015 && pcX <= 0.015 && pendingAction) { const act = pendingAction; pendingAction = null; act(); }
+
+      const tBucket = (isOpen && openingDir && elapsedS < 0.48) ? Math.round(elapsedS * 120) : 999;
+      const key = `${isOpen ? 1 : 0}|${subOpen ? 1 : 0}|${tBucket}|${pY.toFixed(3)}|${pX.toFixed(3)}|${liftS.v.toFixed(2)}|${pSh.toFixed(3)}|${spc.toFixed(3)}|${trigSx.v.toFixed(3)}|${trigSy.v.toFixed(3)}|${trigY.v.toFixed(2)}|${elX.v.toFixed(1)}|${elY.v.toFixed(1)}|${elScale.v.toFixed(3)}`;
       if (key === lastKey) return;
       lastKey = key;
 
-      if (!isOpen && !closeLanded && pc <= 0.16) {
+      const restoreOptics = () => {
+        const fObj = curMfId && filters[curMfId];
+        if (fObj && lastOptStep !== 99) {
+          lastOptStep = 99;
+          if (fObj.dispEl) fObj.dispEl.setAttribute('scale', (fObj.maxD * 1.48).toFixed(1));
+          if (fObj.blurEl) fObj.blurEl.setAttribute('stdDeviation', currentRegBlur.toFixed(2));
+        }
+      };
+
+      // Close landing: '+' button catches rounded orb with weighty squash-and-rebound!
+      if (!isOpen && !closeLanded && pcY <= 0.16) {
         closeLanded = true;
-        // Dropdown condenses into a visible Liquid Glass capsule around the text during rebound, then dissolves smoothly!
         if (isDrop) {
           clearTimeout(pillTid);
           trigger.classList.add('pill-rebound');
           setGlassActive(trigger, true);
           pillTid = setTimeout(() => {
             trigger.classList.remove('pill-rebound');
-            setTimeout(() => { if (!trigger.classList.contains('pill-rebound')) setGlassActive(trigger, false); }, 320);
-          }, 240);
+            setTimeout(() => { if (!trigger.classList.contains('pill-rebound')) setGlassActive(trigger, false); }, 360);
+          }, 420);
         }
-        // Lush, clearly visible closing rebound: larger vertical overshoot (±8.5px) + elastic scale bounce (0.78 -> ~1.18 -> 1.00)
-        trigSc.snap(0.78);
-        trigSc.set(1.0);
-        trigSc.vel = 4.6;
-        trigY.snap(openUp ? 8.5 : -8.5);
-        trigY.set(0);
-        trigY.vel = openUp ? -32 : 32;
+        trigSx.snap(1.18); trigSx.set(1.0); trigSx.vel = -2.4;
+        trigSy.snap(0.78); trigSy.set(1.0); trigSy.vel = 3.2;
+        trigY.snap(openUp ? 6.5 : -6.5); trigY.set(0); trigY.vel = openUp ? -26 : 26;
         wake();
       }
-      if (!isOpen && pc <= 0.012) {
+
+      if (!isOpen && pcY <= 0.015 && pcX <= 0.015) {
         trigger.style.opacity = '1';
         trigger.style.pointerEvents = 'auto';
-        trigger.style.transform = `translate3d(0, ${clamp(trigY.v, -12, 12).toFixed(2)}px, 0) scale(${clamp(trigSc.v, 0.72, 1.24).toFixed(4)})`;
+        trigger.style.transform = `translate3d(0, ${clamp(trigY.v, -10, 10).toFixed(2)}px, 0) scale(${clamp(trigSx.v, 0.5, 1.24).toFixed(4)}, ${clamp(trigSy.v, 0.5, 1.24).toFixed(4)})`;
         platter.style.visibility = 'hidden';
+        platter.classList.remove('ready');
         mainCard.style.opacity = '0';
         mainCard.style.clipPath = 'none';
-        mainCard.classList.remove('morphing');
         rimSvg.style.opacity = '0';
+        beadSheen.style.opacity = '0';
+        ghost.style.visibility = 'hidden';
+        inner.style.transform = 'none';
+        inner.style.opacity = '1';
+        inner.style.filter = 'none';
+        lastTextLensLvl = 0;
+        if (rowsDirty) {
+          for (let i = 0; i < menuRows.length; i++) {
+            menuRows[i].style.transform = '';
+            menuRows[i].style.filter = '';
+            menuRows[i].style.opacity = '';
+            menuRows[i].style.textShadow = '';
+          }
+          rowsDirty = false;
+        }
+        restoreOptics();
+        lastOptStep = -1; lastFbBlurQ = -1;
         subCard.style.visibility = 'hidden';
         subCard.style.pointerEvents = 'none';
         setGlassActive(mainCard, false);
@@ -1405,110 +1656,189 @@
         return;
       }
 
-      // Guarantee platter & Liquid Glass refraction stay attached on every active frame (fixes 120Hz/240Hz Frame-1 race)
       platter.style.visibility = 'visible';
       setGlassActive(mainCard, true);
 
-      // Trigger smoothly shrinks & fades as droplet pulls out of it
-      const trigFade = clamp(1 - pc * 2.2, 0, 1);
-      trigger.style.opacity = trigFade.toFixed(3);
-      trigger.style.transform = `scale(${(lerp(1, 0.78, pc) * trigSc.v).toFixed(4)})`;
+      if (isOpen && pc > 0.92 && elapsedS > 0.36 && !platter.classList.contains('ready')) {
+        platter.classList.add('ready');
+      } else if (!isOpen && platter.classList.contains('ready')) {
+        platter.classList.remove('ready');
+      }
 
-      // 1. 1:1 Frame-by-Frame Asymmetric Liquid Metaball Animation
-      //    Open  (d_026..d_033, p_026..p_030): droplet buds down-left from anchor A with concave neck,
-      //          large circular/stadium radius morphing smoothly into 26px, content de-blurs & scales in.
-      //    Close (d_058..d_067, p_068..p_077): content blurs & fades out FIRST (pc: 1.0 -> 0.58),
-      //          trigger icon reappears EARLY inside top-right bulb A, empty liquid tail sucks back into A!
-      // Pixel-measured Liquid Morph trajectory (p_068..p_077):
-      // - Open:  drops down first (tY = easeOut(pc)), then expands across (tX = pc^1.55)
-      // - Close: anchor right edge stays PINNED (swingMag=0!), width collapses FIRST (tX = pc^2.15),
-      //          height stays tall then whips rapidly back into trigger (tY = pc^0.72) with vertical rebound!
-      const tX = openingDir ? Math.pow(pc, 1.55) : Math.pow(pc, 2.15);
-      const tY = openingDir ? easeOut(pc) : Math.pow(pc, 0.72);
-      const curW = lerp(Math.max(44, anchorW * 0.96), fullW, tX);
-      const curH = lerp(Math.max(44, anchorH * 1.06), fullH, tY);
-      const hang = Math.sin(pc * Math.PI) * Math.pow(1 - pc * 0.25, 1.08);
-      const dropMag = openingDir ? hang * Math.min(48, fullH * 0.18) : hang * Math.min(22, fullH * 0.08);
-      const swingMag = openingDir ? hang * Math.min(20, fullW * 0.09) : 0;
-      // Exact geometric mirror between upward & downward morph (zero tY^2 distortion!):
-      // - Anchor on right: bx = (fullW - curW) - swingMag; Anchor on left: bx = swingMag
-      // - Anchor at top (openUp=false): by = dropMag (expands DOWN, retracts UP into top anchor)
-      // - Anchor at bottom (openUp=true): by = (fullH - curH) - dropMag (expands UP, retracts DOWN into bottom anchor!)
+      // Trigger button press-squash (0-33ms) -> pulled away & vanishes (26-82ms) -> close orb catch
+      if (openingDir) {
+        const te = easeOut(trigOutT);
+        const trigOp = 1 - te;
+        const pullY = liftSign * te * 4.5;
+        const trigScX = lerp(trigSx.v, 0.48, te);
+        const trigScY = lerp(trigSy.v, 0.52, te);
+        if (isDrop && pcY > 0.35 && trigger.classList.contains('pill-rebound')) {
+          trigger.classList.remove('pill-rebound');
+          setGlassActive(trigger, false);
+        }
+        trigger.style.opacity = trigOp.toFixed(3);
+        trigger.style.transform = `translate3d(0, ${(trigY.v + pullY).toFixed(2)}px, 0) scale(${trigScX.toFixed(4)}, ${trigScY.toFixed(4)})`;
+        ghost.style.visibility = trigOp < 0.01 ? 'hidden' : 'visible';
+        ghost.style.opacity = trigOp.toFixed(3);
+        ghost.style.transform = `scale(${lerp(1.0, 0.5, te).toFixed(4)})`;
+      } else {
+        const restoreT = closeLanded ? clamp((0.16 - pcY) / 0.14, 0, 1) : 0;
+        trigger.style.opacity = restoreT.toFixed(3);
+        trigger.style.transform = closeLanded
+          ? `translate3d(0, ${clamp(trigY.v, -10, 10).toFixed(2)}px, 0) scale(${clamp(trigSx.v, 0.5, 1.24).toFixed(4)}, ${clamp(trigSy.v, 0.5, 1.24).toFixed(4)})`
+          : 'scale(0.5)';
+        const ghostBack = clamp((0.20 - pcY) / 0.16, 0, 1) * (1 - restoreT * 0.9);
+        ghost.style.visibility = ghostBack < 0.01 ? 'hidden' : 'visible';
+        ghost.style.opacity = ghostBack.toFixed(3);
+        ghost.style.transform = `scale(${lerp(0.5, 1.0, clamp((0.20 - pcY) / 0.16, 0, 1)).toFixed(3)})`;
+      }
+
+      // [Fix #1, #2, #3, #4] 0-33ms Compact Bean/Orb -> Strictly Convex Pear -> Obovate -> 26px Rounded Rect
+      const beanW = openingDir ? Math.sin(clamp(elapsedS / 0.042, 0, 1) * Math.PI) : 0;
+      const curW = clamp(lerp(anchorW, fullW, pcX) + beanW * 4.5, anchorW * 0.90, fullW);
+      const curH = clamp(lerp(anchorH, fullH, pcY) - beanW * 4.2, anchorH * 0.85, fullH);
+      const bx = clamp(lerp(anchorRelX, 0, pcX), 0, Math.max(0, fullW - curW));
+      const by = clamp(lerp(anchorRelY, 0, pcY), 0, Math.max(0, fullH - curH));
       const anchorRight = (anchorRelX + anchorW * 0.5) >= fullW * 0.5;
-      const maxBx = Math.max(0, fullW - curW);
-      const maxBy = Math.max(0, fullH - curH);
-      const bx = clamp(anchorRight ? (maxBx - swingMag) : swingMag, 0, maxBx);
-      const by = clamp(openUp ? (maxBy - dropMag) : dropMag, 0, maxBy);
-      // Keep stadium/circular bulb shape longer during mid-flight (matches d_028..d_031 & p_071..p_075!)
-      const maxR = Math.min(curW, curH) * 0.49;
-      const curR = lerp(maxR, 26, Math.pow(pc, openingDir ? 1.25 : 0.95));
+      const anchorTop = !openUp;
 
-      const isMorphing = pc < 0.988;
-      mainCard.classList.toggle('morphing', isMorphing);
+      // Strictly convex parametric superellipse exponent (n=2.0 orb -> 5.2 rounded rect) & monotonic pear taper (0..0.34)
+      const pearAlpha = openingDir
+        ? clamp(Math.sin(clamp((elapsedS - 0.025) / 0.30, 0, 1) * Math.PI) * (1.0 - pSh * 0.72), 0, 0.34)
+        : clamp(Math.sin(clamp(pc / 0.80, 0, 1) * Math.PI) * 0.28, 0, 0.28);
+      const nExp = lerp(2.0, 5.2, easeInOut(pSh));
 
-      if (isMorphing) {
-        const shapeA = { cx: anchorRelX + anchorW * 0.5, cy: anchorRelY + anchorH * 0.5, hw: anchorW * 0.5, hh: anchorH * 0.5, r: anchorR };
-        const shapeB = { cx: bx + curW * 0.5, cy: by + curH * 0.5, hw: curW * 0.5, hh: curH * 0.5, r: Math.min(curR, maxR) };
-        const neckK = openingDir
-          ? lerp(28, 1.2, Math.pow(pc, 1.25))
-          : lerp(26, 2.0, Math.pow(pc, 1.05));
-        const pathD = buildMetaballPath(shapeA, shapeB, neckK);
-        mainCard.style.clipPath = `path('${pathD}')`;
-        rimPath.setAttribute('d', pathD);
-        rimSvg.style.opacity = '1';
+      const isContourMorph = pcY < 0.992 || pcX < 0.992 || pSh < 0.985 || pearAlpha > 0.008;
+      if (isContourMorph) {
+        const dPath = buildConvexPearPath(bx, by, curW, curH, anchorTop, anchorRight, nExp, pearAlpha);
+        mainCard.style.clipPath = `path('${dPath}')`;
+        rimMeniscus.setAttribute('d', dPath);
+        rimSpec.setAttribute('d', dPath);
+        const rimFade = 1 - easeInOut(clamp((pSh - 0.62) / 0.38, 0, 1));
+        rimSvg.style.opacity = rimFade.toFixed(3);
       } else {
         mainCard.style.clipPath = 'none';
         rimSvg.style.opacity = '0';
       }
 
-      // Asymmetric trigger ghost:
-      // - Opening: fades out briskly as droplet pulls away
-      // - Closing: reappears EARLY inside top-right bulb A while liquid tail retracts (p_071..p_076, d_062..d_066!)
-      const ghostOp = openingDir
-        ? clamp(1 - pc * 2.1, 0, 1)
-        : clamp((0.76 - pc) / 0.42, 0, 1);
-      ghost.style.opacity = ghostOp.toFixed(3);
-      ghost.style.transform = `scale(${lerp(1, openingDir ? 0.78 : 0.88, pc).toFixed(3)})`;
-
-      const overSc = p > 1 ? 1 + (p - 1) * 0.32 : 1;
+      // Continuous center-of-mass momentum (liftS.v shifts BOTH top & bottom edges — ZERO single-edge dead-lock!)
+      const ovY = pY - pcY;
+      const ovX = pX - pcX;
+      const ovSx = 1 + ovX;
+      const ovSy = 1 + ovY;
+      const tiltDeg = openingDir
+        ? (anchorRight ? -1 : 1) * (openUp ? 1 : -1) * (pearAlpha * (isDrop ? 4.5 : 6.5) - ovY * 2.0)
+        : 0;
       const cardTx = elX.v;
-      const cardTy = elY.v;
-      const cardSx = elScale.v * elSx.v * overSc;
-      const cardSy = elScale.v * elSy.v * overSc;
+      const cardTy = elY.v + liftS.v;
+      const cardSx = elScale.v * elSx.v * ovSx;
+      const cardSy = elScale.v * elSy.v * ovSy;
+      mainCard.style.transformOrigin = `${(anchorRelX + anchorW * 0.5).toFixed(1)}px ${(anchorRelY + anchorH * 0.5).toFixed(1)}px`;
+      mainCard.style.transform = `translate3d(${cardTx.toFixed(2)}px, ${cardTy.toFixed(2)}px, 0) rotate(${tiltDeg.toFixed(2)}deg) scale(${cardSx.toFixed(4)}, ${cardSy.toFixed(4)})`;
+      mainCard.style.opacity = (spc > 0.008 ? lerp(1.0, 0.84, spc) : (openingDir ? 1 : clamp(pc * 4.5, 0, 1))).toFixed(3);
 
-      mainCard.style.opacity = (spc > 0.008 ? lerp(1.0, 0.84, spc) : clamp(pc * 3.4, 0, 1)).toFixed(3);
-      mainCard.style.transform = `translate3d(${cardTx.toFixed(2)}px, ${cardTy.toFixed(2)}px, 0) scale(${cardSx.toFixed(4)}, ${cardSy.toFixed(4)})`;
+      // [Perf] Pure GPU-composited optical bead sheen fade (ZERO per-frame SVG backdrop filter mutations or boxShadow/background repaints!)
+      const optT = openingDir ? clamp(elapsedS / 0.34, 0, 1) : clamp(pc, 0, 1);
+      beadSheen.style.opacity = clamp((1 - optT) * 0.94, 0, 0.94).toFixed(3);
 
-      // Asymmetric menu content reveal/retract:
-      // - Opening: emerges scaled & blurred, crisping smoothly into place
-      // - Closing: blurs & fades out FIRST (pc: 1.0 -> 0.56), leaving pure empty liquid glass tail!
-      const cOp = openingDir
-        ? clamp((pc - 0.14) / 0.68, 0, 1)
-        : clamp((pc - 0.52) / 0.44, 0, 1);
-      const cBlur = openingDir
-        ? (pc < 0.92 ? (1 - pc) * 7.2 : 0)
-        : (pc < 0.98 ? clamp((1 - pc) * 16.5, 0, 9.0) : 0);
-      inner.style.transform = isMorphing
-        ? `translate3d(${bx.toFixed(1)}px, ${by.toFixed(1)}px, 0) scale(${(curW / fullW).toFixed(4)}, ${(curH / fullH).toFixed(4)})`
-        : 'none';
-      inner.style.opacity = cOp.toFixed(3);
-      inner.style.filter = cBlur > 0.15 ? `blur(${cBlur.toFixed(1)}px)` : 'none';
+      // [V9-Perf 1:1 WWDC25-2] 100% GPU-Composited Live Rim-Rolling Text Emergence (ZERO nested filters, 60/120fps locked!):
+      // - 0-28ms: pure glass bead (opacity = 0) -> 28-125ms smooth easeOut fade-in (0 -> 1)
+      // - Gentle unified physical scale (0.58 -> 1.0) centered on (pearCx, pearCy)
+      // - Pure GPU transform per-row live rim-rolling cylindrical stretch (scaleY up to 1.48x, scaleX barrel squeeze, inward pull)
+      // - Lightweight quantized text-shadow meniscus refraction ONLY on the 1-2 rows actively crossing the curved rim!
+      const settled = pc >= 0.992 && Math.abs(ovY) < 0.008 && Math.abs(ovX) < 0.008 && Math.abs(liftS.v) < 0.35 && pSh >= 0.985 && lensDone;
+      if (!settled) {
+        const contentScale = lerp(0.58, 1.0, easeOut(pc));
+        const pearCx = bx + curW * 0.5;
+        const pearCy = by + curH * 0.5;
+        const cTx = pearCx - fullW * 0.5;
+        const cTy = pearCy - fullH * 0.5;
+        inner.style.transform = `translate3d(${cTx.toFixed(1)}px, ${cTy.toFixed(1)}px, 0) scale(${contentScale.toFixed(4)})`;
+        inner.style.opacity = openingDir
+          ? easeOut(clamp((elapsedS - 0.028) / 0.098, 0, 1)).toFixed(3)
+          : easeOut(clamp((pc - 0.06) / 0.36, 0, 1)).toFixed(3);
+
+        // Lightweight 4-level static SVG edge refraction on text & icons (max 4 swaps over 30..320ms, 'none' at +320ms!)
+        const lensFrac = openingDir
+          ? clamp((0.320 - elapsedS) / (0.320 - 0.030), 0, 1)
+          : (pc > 0.14 ? clamp(1 - pc, 0, 1) : 0);
+        const lensLvl = (openingDir && elapsedS >= 0.320) ? 0 : Math.round(lensFrac * 4);
+        if (lensLvl !== lastTextLensLvl) {
+          lastTextLensLvl = lensLvl;
+          inner.style.filter = lensLvl > 0 ? `url(#lgTextLens_${lensLvl})` : 'none';
+        }
+
+        const halfFullH = fullH * 0.5;
+        const ghostColor = cachedIsLight ? 'rgba(15, 18, 28, ' : 'rgba(255, 255, 255, ';
+        const rimActive = openingDir
+          ? clamp(1.0 - Math.max(0, (elapsedS - 0.25) / 0.11), 0, 1)
+          : clamp((1.0 - pc) * 2.2, 0, 1);
+        const rimBand = lerp(46.0, 34.0, pSh);
+        const earlyCurve = openingDir
+          ? clamp((0.145 - elapsedS) / 0.115, 0, 1)
+          : clamp((0.36 - pc) / 0.30, 0, 1);
+
+        for (let i = 0; i < menuRows.length; i++) {
+          const row = menuRows[i];
+          const liveY = pearCy + ((rowCenters[i] || halfFullH) - halfFullH) * contentScale;
+          const distTop = liveY - by;
+          const distBot = (by + curH) - liveY;
+          const distRim = Math.min(distTop, distBot);
+          const rimProx = clamp(1.0 - Math.max(0, distRim) / rimBand, 0, 1);
+
+          // Pure GPU transform: cylindrical meniscus vertical stretch + barrel horizontal squeeze + inward optical pull
+          const rimPow = Math.pow(rimProx, 1.35) * rimActive;
+          const rowSy = 1.0 + rimPow * 0.48 + ovY * rimProx * 0.12;
+          const rowSx = 1.0 - (Math.pow(rimProx, 1.4) * 0.10 + earlyCurve * 0.06) * rimActive;
+          const pullDir = distTop < distBot ? 1 : -1;
+          const rowDy = pullDir * Math.pow(rimProx, 1.5) * 7.5 * rimActive;
+          row.style.transform = `translate3d(0, ${rowDy.toFixed(1)}px, 0) scale(${rowSx.toFixed(4)}, ${rowSy.toFixed(4)})`;
+
+          // Lightweight quantized meniscus refraction double-image ONLY on rows actively crossing rim (0 GPU filter passes!)
+          const ghQ = Math.round(Math.pow(rimProx, 1.4) * rimActive * 4);
+          if (lastRowBlurQ[i] !== ghQ) {
+            lastRowBlurQ[i] = ghQ;
+            if (ghQ > 0) {
+              const ghPx = (ghQ * 0.85).toFixed(1);
+              const ghOp = (ghQ * 0.11).toFixed(2);
+              row.style.textShadow = `0 ${ghPx}px 1.2px ${ghostColor}${ghOp}), 0 -${ghPx}px 1.2px ${ghostColor}${ghOp})`;
+            } else {
+              row.style.textShadow = '';
+            }
+          }
+        }
+        rowsDirty = true;
+      } else {
+        inner.style.transform = 'none';
+        inner.style.opacity = '1';
+        if (lastTextLensLvl !== 0) {
+          inner.style.filter = 'none';
+          lastTextLensLvl = 0;
+        }
+        if (rowsDirty) {
+          for (let i = 0; i < menuRows.length; i++) {
+            menuRows[i].style.transform = '';
+            menuRows[i].style.textShadow = '';
+            lastRowBlurQ[i] = 0;
+          }
+          rowsDirty = false;
+        }
+      }
 
       // 2. 1:1 液态融球 Submenu (sibling of mainCard inside un-composited portal -> REAL Liquid Glass!)
       if (subOpen || spc > 0.008) {
         setGlassActive(subCard, true);
-        mainCard.style.boxShadow = `0 12px 32px rgba(0,0,0,${(0.36 * (1 - spc * 0.65)).toFixed(3)}), inset 0 1px 1px var(--lg-glass-rim)`;
         if (activeSubRowEl) activeSubRowEl.style.opacity = spc > 0.08 ? '0' : '1';
 
-        const tW = easeOut(clamp(spc * 1.45, 0, 1));
-        const curSubW = lerp(fullW, fullW + subExtraW, tW);
+        const tSubW = easeOut(clamp(spc * 1.45, 0, 1));
+        const curSubW = lerp(fullW, fullW + subExtraW, tSubW);
         const curSubH = lerp(subRowH, subFullH, sp);
         subCard.style.visibility = 'visible';
         subCard.style.pointerEvents = subOpen ? 'auto' : 'none';
         subCard.style.width = `${curSubW.toFixed(1)}px`;
         subCard.style.height = `${Math.max(subRowH, curSubH).toFixed(1)}px`;
         subCard.style.opacity = clamp(spc * 3.5, 0, 1).toFixed(3);
-        subCard.style.transform = `translate3d(${cardTx.toFixed(2)}px, ${cardTy.toFixed(2)}px, 0) scale(${(elScale.v * elSx.v).toFixed(4)}, ${(elScale.v * elSy.v).toFixed(4)})`;
+        subCard.style.transform = `translate3d(${elX.v.toFixed(2)}px, ${(elY.v + liftS.v).toFixed(2)}px, 0) scale(${(elScale.v * elSx.v).toFixed(4)}, ${(elScale.v * elSy.v).toFixed(4)})`;
 
         const subList = subCard.querySelector('.lg-sub-list');
         if (subList) {
@@ -1518,7 +1848,6 @@
         const headChev = subCard.querySelector('.lg-sub-head .lg-menu-chev');
         if (headChev) headChev.style.transform = `rotate(${(spc * 90).toFixed(1)}deg)`;
       } else {
-        mainCard.style.boxShadow = '';
         if (activeSubRowEl) activeSubRowEl.style.opacity = '1';
         subCard.style.visibility = 'hidden';
         subCard.style.pointerEvents = 'none';
@@ -1526,12 +1855,19 @@
       }
     };
     updaters.add(tickUpdater);
+    const onTintChange = () => {
+      cachedIsLight = globalTheme === 'light' || document.body.classList.contains('light');
+      const rawA = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lg-menu-tint-alpha'));
+      cachedTargetAlpha = Number.isFinite(rawA) ? rawA : (cachedIsLight ? 0.24 : 0.21);
+      if (isOpen) { lastKey = ''; wake(); }
+    };
+    tintListeners.add(onTintChange);
 
     trigger.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.stopPropagation(); e.preventDefault();
       if (!isOpen) {
-        trigSc.set(0.86);
+        trigSx.set(1.06); trigSy.set(0.92);
         setOpen(true);
         slideGesture = { startX: e.clientX, startY: e.clientY, downTime: performance.now(), moved: false, fromTrigger: true };
       } else {
@@ -1643,7 +1979,9 @@
       openMenus.delete(controller);
       ac?.abort();
       updaters.delete(tickUpdater);
-      progress.destroy(); subProg.destroy(); trigSc.destroy(); trigY.destroy();
+      tintListeners.delete(onTintChange);
+      yieldedSiblings.forEach((el) => el.classList.remove('lg-toolbar-yield')); yieldedSiblings = [];
+      progY.destroy(); progX.destroy(); liftS.destroy(); shapeS.destroy(); subProg.destroy(); trigSx.destroy(); trigSy.destroy(); trigY.destroy();
       elScale.destroy(); elX.destroy(); elY.destroy(); elSx.destroy(); elSy.destroy();
       unapplyGlass(trigger);
       unapplyGlass(mainCard);

@@ -133,6 +133,85 @@ impl AudioPlayer {
         .await
         .map_err(|error| Error::from_reason(error.to_string()))?
     }
+    /// 在后台纯 Rust 分析并预渲染相邻两曲的 Hybrid 过渡桥段 PCM，零模型下载、零回调分配
+    /// @param id - 预载槽位标识
+    /// @param currentSource - 当前曲本地或已缓存音频路径
+    /// @param currentStartSeconds - 当前曲有效起点（秒）
+    /// @param currentEndSeconds - 当前曲有效终点（秒）
+    /// @param nextSource - 下一曲本地或已缓存音频路径
+    /// @param nextStartSeconds - 下一曲有效起点（秒）
+    /// @param nextEndSeconds - 下一曲有效终点（秒）
+    /// @param albumContinuous - 是否为同专辑连续曲目（为 true 时返回 None 走无损 gapless）
+    /// @param matchLoudness - 是否启用 BS.1770 响度对齐
+    /// @returns 成功预渲染时返回交接锚点与计划信息，不适用时返回 null
+    #[napi]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prepare_hybrid_transition(
+        &self,
+        id: String,
+        current_source: String,
+        current_start_seconds: f64,
+        current_end_seconds: Option<f64>,
+        next_source: String,
+        next_start_seconds: f64,
+        next_end_seconds: Option<f64>,
+        album_continuous: Option<bool>,
+        match_loudness: Option<bool>,
+    ) -> Result<Option<JsHybridTransitionPlan>> {
+        if current_source.contains("://") || next_source.contains("://") {
+            return Ok(None);
+        }
+        let inner = Arc::clone(&self.inner);
+        let (config, token, cancelled) = {
+            let mut player = inner.lock();
+            player.clear_hybrid_bridge();
+            let cancel = Arc::new(AtomicBool::new(false));
+            player.hybrid_cancel = Some(Arc::clone(&cancel));
+            (
+                player.preload_config(),
+                player.load_token_handle().load(Ordering::Acquire),
+                cancel,
+            )
+        };
+        tokio::task::spawn_blocking(move || {
+            let _priority = crate::priority::BackgroundThreadPriorityGuard::new();
+            let bridge = crate::hybrid::prepare_hybrid_bridge(
+                &id,
+                &current_source,
+                current_start_seconds,
+                current_end_seconds,
+                &next_source,
+                next_start_seconds,
+                next_end_seconds,
+                config.sample_rate,
+                config.channels,
+                album_continuous.unwrap_or(false),
+                match_loudness.unwrap_or(true),
+                &cancelled,
+            )
+            .into_napi()?;
+            let Some(bridge) = bridge else {
+                return Ok(None);
+            };
+            let plan = JsHybridTransitionPlan {
+                kind: bridge.kind.clone(),
+                out_start_seconds: bridge.out_start,
+                in_start_seconds: bridge.in_start,
+                duration_seconds: bridge.duration,
+                score: bridge.score,
+                reason: bridge.reason.clone(),
+            };
+            let mut player = inner.lock();
+            if cancelled.load(Ordering::Acquire) || !player.is_load_token_current(token) {
+                return Ok(None);
+            }
+            player.hybrid_bridge = Some(bridge);
+            Ok(Some(plan))
+        })
+        .await
+        .map_err(|error| Error::from_reason(error.to_string()))?
+    }
+
     /// 在独立槽位中打开本地文件并提前解码，不改变当前歌曲或占用第二条输出流
     /// @param id - 用于取消和消费预载资源的任务标识
     /// @param source - 本地音频文件或已完成下载的缓存文件路径
@@ -157,6 +236,13 @@ impl AudioPlayer {
         // 在 JS 调用栈内登记代次，保证紧接着的 stop/cancel 不会早于任务注册
         let mut player = self.inner.lock();
         player.preload.clear();
+        if player
+            .hybrid_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.id != id)
+        {
+            player.clear_hybrid_bridge();
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         player.preload.id = Some(id.clone());
         player.preload.cancelled = Some(Arc::clone(&cancelled));

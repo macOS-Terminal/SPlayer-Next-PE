@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use anyhow::{ensure, Result};
@@ -16,6 +16,7 @@ use parking_lot::Mutex;
 pub(super) enum TransitionKind {
     Crossfade,
     AutoMix,
+    Hybrid,
     Gapless,
 }
 
@@ -26,6 +27,7 @@ impl TransitionKind {
         match self {
             Self::Crossfade => "crossfade",
             Self::AutoMix => "automix",
+            Self::Hybrid => "hybrid",
             Self::Gapless => "gapless",
         }
     }
@@ -60,6 +62,7 @@ pub struct ArmedTransition {
     pub fade_seconds: f64,
     pub token: u64,
     pub cancelled: Arc<AtomicBool>,
+    pub progress: Arc<AtomicU64>,
 }
 
 impl InnerPlayer {
@@ -104,6 +107,7 @@ impl InnerPlayer {
         next_end_seconds: Option<f64>,
         current_end_seconds: Option<f64>,
         automix: Option<AutoMixSettings>,
+        hybrid: bool,
     ) -> Result<Option<ArmedTransition>> {
         if self.state != PlayerState::Playing
             || self.is_finished()
@@ -111,7 +115,9 @@ impl InnerPlayer {
         {
             return Ok(None);
         }
-        if automix.is_some() && ((self.speed() - 1.0).abs() >= 0.0001 || self.pitch() != 0) {
+        if (automix.is_some() || hybrid)
+            && ((self.speed() - 1.0).abs() >= 0.0001 || self.pitch() != 0)
+        {
             return Ok(None);
         }
         let Some(output) = &self.output else {
@@ -132,6 +138,21 @@ impl InnerPlayer {
         {
             return Ok(None);
         }
+        let hybrid_bridge = if hybrid {
+            let matched = self.hybrid_bridge.take().filter(|bridge| {
+                bridge.id == id
+                    && bridge.source == source
+                    && bridge.sample_rate == output_sample_rate
+                    && bridge.channels == output_channels
+                    && !bridge.pcm.is_empty()
+            });
+            if matched.is_none() {
+                return Ok(None);
+            }
+            matched
+        } else {
+            None
+        };
         let Some(ready) = self.take_prepared(Some(id), source) else {
             return Ok(None);
         };
@@ -178,7 +199,23 @@ impl InnerPlayer {
             .min(next_remaining / f64::from(self.speed()) / 2.0);
         let mut auto_start_sample = None;
         let mut auto_rate = 1.0;
-        if let Some(plan) = &automix {
+        let has_hybrid = hybrid_bridge.is_some();
+        if let Some(bridge) = &hybrid_bridge {
+            if !bridge.out_start.is_finite()
+                || !bridge.in_start.is_finite()
+                || bridge.out_start < self.position() + 0.25
+                || bridge.out_start > current_end + 0.5
+                || (bridge.in_start - ready.start_position).abs() > 0.05
+            {
+                return Ok(None);
+            }
+            fade_secs = bridge.duration;
+            auto_start_sample = Some(
+                (((bridge.out_start - self.seek_base).max(0.0) * sample_rate as f64).round()
+                    as u64)
+                    * channels,
+            );
+        } else if let Some(plan) = &automix {
             // 区间判断已拒绝 NaN 与无穷，起点只参与可能放过 NaN 的比较，需单独校验
             ensure!(
                 plan.out_start.is_finite()
@@ -232,6 +269,7 @@ impl InnerPlayer {
                     .map(|plan| plan.envelopes.as_slice().try_into().unwrap()),
                 output_sample_rate,
                 gapless,
+                hybrid_pcm: hybrid_bridge.map(|bridge| bridge.pcm),
             },
         );
         let signals = match signals {
@@ -241,14 +279,18 @@ impl InnerPlayer {
                 return Err(error);
             }
         };
-        if let Some(plan) = &automix {
-            // 变速器需要足够的预热时间，太晚插入会吞掉旧曲尾部的一小段，最快也要 0.8 秒
-            let lead_secs = (plan.out_start - self.position() - 0.25).clamp(0.8, 2.4) as f32;
-            self.tempo
-                .lock()
-                .set_automix_ramp(1.0, auto_rate, lead_secs, false);
+        if !has_hybrid {
+            if let Some(plan) = &automix {
+                // 变速器需要足够的预热时间，太晚插入会吞掉旧曲尾部的一小段，最快也要 0.8 秒
+                let lead_secs = (plan.out_start - self.position() - 0.25).clamp(0.8, 2.4) as f32;
+                self.tempo
+                    .lock()
+                    .set_automix_ramp(1.0, auto_rate, lead_secs, false);
+            } else {
+                self.tempo.lock().set_automix_rate(auto_rate);
+            }
         } else {
-            self.tempo.lock().set_automix_rate(auto_rate);
+            self.tempo.lock().set_automix_rate(1.0);
         }
         self.transition_dsp = Some(TransitionDsp {
             id: id.to_owned(),
@@ -256,7 +298,9 @@ impl InnerPlayer {
             shared: Arc::clone(&ready.shared),
             equalizer: Arc::clone(&ready.equalizer),
             tempo: Arc::clone(&ready.tempo),
-            kind: if automix.is_some() {
+            kind: if has_hybrid {
+                TransitionKind::Hybrid
+            } else if automix.is_some() {
                 TransitionKind::AutoMix
             } else if gapless {
                 TransitionKind::Gapless
@@ -272,15 +316,16 @@ impl InnerPlayer {
             fade_seconds: fade_secs,
             token: self.load_token.load(Ordering::Acquire),
             cancelled: signals.cancelled,
+            progress: signals.progress,
         }))
     }
 
-    /// 用户改变速度或音调时撤回自动混音，交叉过渡维持原有行为
+    /// 用户改变速度或音调时撤回自动混音与 Hybrid 过渡，交叉过渡维持原有行为
     pub(super) fn cancel_automix(&self) {
         self.tempo.lock().set_automix_rate(1.0);
         if let Some(dsp) = &self.transition_dsp {
             dsp.tempo.lock().set_automix_rate(1.0);
-            if dsp.kind == TransitionKind::AutoMix {
+            if matches!(dsp.kind, TransitionKind::AutoMix | TransitionKind::Hybrid) {
                 if let Some(playback) = &self.playback {
                     playback.cancel_transition();
                 }

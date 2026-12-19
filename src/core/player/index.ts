@@ -1189,12 +1189,14 @@ export const trySmartTransition = async (
     return;
   }
   const gapless = settings.player.transitionMode === "none";
+  const isSmartMixSetting =
+    settings.player.transitionMode === "automix" || settings.player.transitionMode === "hybrid";
   const remainingMs = (gapless ? status.duration : (endPositionMs ?? status.duration)) - positionMs;
   const remainingWallMs = remainingMs / Math.max(status.speed, 0.1);
   if (
     !Number.isFinite(remainingWallMs) ||
     remainingWallMs >
-      (settings.player.transitionMode === "automix"
+      (isSmartMixSetting
         ? AUTOMIX_LOOKAHEAD_MS
         : TRANSITION_LOOKAHEAD_MS[gapless ? "standard" : settings.player.transitionPreference]) ||
     remainingWallMs <= 0 ||
@@ -1212,20 +1214,24 @@ export const trySmartTransition = async (
   if (!candidate) return;
   const slot = peekPreparedTrack(candidate.track);
   const autoMix = settings.player.transitionMode === "automix" && slot?.autoMixStartMs != null;
+  const hybridMix = settings.player.transitionMode === "hybrid" && slot?.autoMixStartMs != null;
+  const plannedMix = autoMix || hybridMix;
   const effectiveGapless = gapless || slot?.resolvedMode === "gapless";
-  const transitionModeArg: PlaybackTransitionMode | undefined = autoMix
-    ? "automix"
-    : effectiveGapless
-      ? "gapless"
-      : undefined;
-  // 同专辑连播走原味 gapless；其余不适合 AutoMix 的曲目对按设置改用交叉过渡或曲尾正常切歌
+  const transitionModeArg: PlaybackTransitionMode | undefined = hybridMix
+    ? "hybrid"
+    : autoMix
+      ? "automix"
+      : effectiveGapless
+        ? "gapless"
+        : undefined;
+  // 同专辑连播走原味 gapless；其余不适合 AutoMix / Hybrid 的曲目对按设置改用交叉过渡或曲尾正常切歌
   if (
-    (!autoMix &&
+    (!plannedMix &&
       !effectiveGapless &&
-      settings.player.transitionMode === "automix" &&
+      isSmartMixSetting &&
       !settings.player.automixCrossfadeFallback) ||
-    (autoMix && (Math.abs(status.speed - 1) >= 0.0001 || status.pitch !== 0)) ||
-    (!autoMix &&
+    (plannedMix && (Math.abs(status.speed - 1) >= 0.0001 || status.pitch !== 0)) ||
+    (!plannedMix &&
       !effectiveGapless &&
       remainingWallMs > TRANSITION_LOOKAHEAD_MS[settings.player.transitionPreference])
   )

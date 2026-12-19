@@ -404,29 +404,21 @@ const appearanceCategory: SettingCategory = {
             { value: "animation", labelKey: "settings.playerBgType.animation" },
             { value: "apple-music-classic", labelKey: "settings.playerBgType.appleMusicClassic" },
             { value: "apple-music-modern", labelKey: "settings.playerBgType.appleMusicModern" },
-            { value: "apple-music-reverse", labelKey: "settings.playerBgType.appleMusicReverse" },
-            { value: "apple-music-web", labelKey: "settings.playerBgType.appleMusicWeb" },
           ],
           defaultValue: "blur",
           confirm: {
             when: (next) =>
               next === "animation" ||
               next === "apple-music-classic" ||
-              next === "apple-music-modern" ||
-              next === "apple-music-reverse" ||
-              next === "apple-music-web",
+              next === "apple-music-modern",
             titleKey: "settings.confirm.highResourceTitle",
             contentKey: "settings.confirm.highResourceContent",
             type: "warning",
           },
           childrenCondition: () =>
-            [
-              "animation",
-              "apple-music-classic",
-              "apple-music-modern",
-              "apple-music-reverse",
-              "apple-music-web",
-            ].includes(useSettingsStore().player.playerBgType),
+            ["animation", "apple-music-classic", "apple-music-modern"].includes(
+              useSettingsStore().player.playerBgType,
+            ),
           hideChildren: true,
           children: [
             {
@@ -446,11 +438,11 @@ const appearanceCategory: SettingCategory = {
               key: "playerBgFlowSpeed",
               type: "slider",
               binding: { store: "settings", path: "player.playerBgFlowSpeed" },
-              min: 0.1,
-              max: 10,
-              step: 0.1,
-              defaultValue: 4,
-              marks: { 0.1: "0.1", 4: "4", 10: "10" },
+              min: 0.05,
+              max: 8,
+              step: 0.05,
+              defaultValue: 2.5,
+              marks: { 0.5: "0.5", 2.5: "2.5", 8: "8" },
             },
             {
               key: "playerBgRenderScale",
@@ -487,12 +479,54 @@ const appearanceCategory: SettingCategory = {
                 return (
                   p.playerBgType === "apple-music-classic" ||
                   p.playerBgType === "apple-music-modern" ||
-                  p.playerBgType === "apple-music-reverse" ||
-                  p.playerBgType === "apple-music-web" ||
                   (p.playerBgType === "animation" && p.playerBgRenderer === "mesh")
                 );
               },
               defaultValue: false,
+            },
+            {
+              key: "playerBgVibrationFrequency",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgVibrationFrequency" },
+              visible: () => useSettingsStore().player.playerBgType === "apple-music-modern",
+              min: 0.25,
+              max: 4,
+              step: 0.05,
+              defaultValue: 1,
+              marks: { 0.25: "0.25", 1: "1.0", 4: "4.0" },
+            },
+            {
+              key: "playerBgBlurStrength",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgBlurStrength" },
+              visible: () => useSettingsStore().player.playerBgType === "apple-music-modern",
+              min: 0.25,
+              max: 2.5,
+              step: 0.05,
+              defaultValue: 1,
+              marks: { 0.25: "0.25", 1: "1.0", 2.5: "2.5" },
+            },
+            {
+              key: "playerBgColorExtraction",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgColorExtraction" },
+              visible: () => useSettingsStore().player.playerBgType === "apple-music-modern",
+              min: 0,
+              max: 1,
+              step: 0.05,
+              defaultValue: 1,
+              marks: { 0: "0", 0.5: "0.5", 1: "1.0" },
+            },
+            {
+              key: "playerBgSaturationScale",
+              type: "slider",
+              binding: { store: "settings", path: "player.playerBgSaturationScale" },
+              visible: () => useSettingsStore().player.playerBgType === "apple-music-modern",
+              min: 0.2,
+              max: 2,
+              step: 0.05,
+              defaultValue: 1,
+              marks: { 0.2: "0.2", 1: "1.0", 2: "2.0" },
             },
           ],
         },

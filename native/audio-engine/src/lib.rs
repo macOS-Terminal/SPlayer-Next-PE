@@ -6,6 +6,7 @@ mod bindings;
 mod decoder;
 mod dsp;
 mod error;
+mod hybrid;
 mod joc;
 mod logger;
 mod metadata;

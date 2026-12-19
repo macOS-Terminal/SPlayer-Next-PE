@@ -45,7 +45,7 @@ beforeEach(() => {
     playing: true,
     hasLyrics: true,
     fps: 30,
-    flowSpeed: 4,
+    flowSpeed: 2.5,
     renderScale: 0.5,
     light: false,
   };
@@ -121,7 +121,7 @@ describe("背景会话生命周期", () => {
     await loading;
     frame(9100);
     expect(gpu.render.mock.lastCall![0].coverMix).toBe(0);
-    for (let time = 9100; time < 9900; time += 17) frame(time);
+    for (let time = 9100; time < 10100; time += 17) frame(time);
     expect(gpu.render.mock.lastCall![0].coverMix).toBe(1);
     expect(callbacks.size).toBe(0);
     expect(gpu.finishCoverTransition).toHaveBeenCalled();

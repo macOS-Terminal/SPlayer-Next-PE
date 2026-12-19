@@ -36,40 +36,6 @@ export declare class View {
   className(cls: string): this;
   style(obj: Partial<CSSStyleDeclaration>): this;
   onTap(fn: (e: MouseEvent) => void): this;
-
-  GlassKaraokeButton(opts?: {
-    active?: boolean;
-    vocalLevel?: number;
-    size?: number;
-    expandedHeight?: number;
-    fixed?: boolean;
-    icon?: string;
-    ariaLabel?: string;
-    activeBinding?: StateBinding<boolean>;
-    vocalBinding?: StateBinding<number>;
-    onToggle?: (active: boolean, vocalLevel: number) => void;
-    onVocalChange?: (vocalLevel: number) => void;
-  }): View & {
-    setActive(active: boolean): View;
-    getActive(): boolean;
-    setVocalLevel(level: number): View;
-    getVocalLevel(): number;
-    destroy(): void;
-  };
-  GlassTranslateButton(opts?: {
-    active?: boolean;
-    size?: number;
-    fixed?: boolean;
-    icon?: string;
-    ariaLabel?: string;
-    binding?: StateBinding<boolean>;
-    onChange?: (active: boolean) => void;
-  }): View & {
-    setActive(active: boolean): View;
-    getActive(): boolean;
-    destroy(): void;
-  };
-
   mount(target: string | Element): this;
   destroy?: () => void;
 }
@@ -329,6 +295,41 @@ export declare const LiquidGlassUI: {
     close: () => void;
     destroy?: () => void;
     el: HTMLElement;
+  };
+  GlassKaraokeButton(opts?: {
+    active?: boolean;
+    vocalLevel?: number;
+    size?: number;
+    expandedHeight?: number;
+    minFillRatio?: number;
+    fixed?: boolean;
+    icon?: string;
+    iconSvg?: string;
+    ariaLabel?: string;
+    activeBinding?: State<boolean>;
+    vocalBinding?: State<number>;
+    onToggle?: (active: boolean, vocalLevel: number) => void;
+    onVocalChange?: (vocalLevel: number) => void;
+  }): View & {
+    setActive(active: boolean): View;
+    getActive(): boolean;
+    setVocalLevel(level: number): View;
+    getVocalLevel(): number;
+    destroy(): void;
+  };
+  GlassTranslateButton(opts?: {
+    active?: boolean;
+    size?: number;
+    fixed?: boolean;
+    icon?: string;
+    iconSvg?: string;
+    ariaLabel?: string;
+    binding?: State<boolean>;
+    onChange?: (active: boolean) => void;
+  }): View & {
+    setActive(active: boolean): View;
+    getActive(): boolean;
+    destroy(): void;
   };
   GlassVolumeSlider(opts?: VolumeSliderOptions): VolumeSliderView;
   GlassCapsuleSlider(opts?: VolumeSliderOptions): VolumeSliderView;

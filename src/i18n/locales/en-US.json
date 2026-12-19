@@ -552,6 +552,7 @@
     "next": "Next",
     "transitioning": "Crossfade",
     "automixing": "AutoMix",
+    "hybridMixing": "Hybrid AutoMix",
     "automix": "AutoMix",
     "backToCover": "Back to Cover",
     "heartMode": {
@@ -1097,7 +1098,8 @@
       "description": "Adjust how songs sound when they change",
       "none": "No transition",
       "crossfade": "Crossfade",
-      "automix": "AutoMix"
+      "automix": "AutoMix",
+      "hybrid": "Hybrid AutoMix"
     },
     "automixCrossfadeFallback": {
       "label": "Crossfade when mixing fails",
@@ -1801,9 +1803,7 @@
       "solid": "Solid",
       "animation": "Fluid",
       "appleMusicClassic": "Apple Music Classic",
-      "appleMusicModern": "Apple Music (Device-like)",
-      "appleMusicReverse": "Apple Music (Reverse)",
-      "appleMusicWeb": "Apple Music Web"
+      "appleMusicModern": "Apple Music (New)"
     },
     "playerBgRenderer": {
       "label": "Render Engine",
@@ -1815,7 +1815,7 @@
     },
     "playerBgFlowSpeed": {
       "label": "Flow Speed",
-      "description": "Animation flow speed of the fluid background"
+      "description": "Animation flow speed of the fluid background (2.5 matches original Apple Music)"
     },
     "playerBgRenderScale": {
       "label": "Render Scale",
@@ -1832,6 +1832,22 @@
     "playerBgBeat": {
       "label": "Beat Pulse",
       "description": "Make the fluid background pulse with the low-frequency beat of the music"
+    },
+    "playerBgVibrationFrequency": {
+      "label": "Beat Vibration Frequency",
+      "description": "Scale beat pulse decay responsiveness (1.0 matches original)"
+    },
+    "playerBgBlurStrength": {
+      "label": "Blur Strength",
+      "description": "Scale the Gaussian blur radius for the new Apple Music background (1.0 matches original)"
+    },
+    "playerBgColorExtraction": {
+      "label": "Color Grading Strength",
+      "description": "Control the built-in 3D ArtworkLUT grading mix (0 disables LUT)"
+    },
+    "playerBgSaturationScale": {
+      "label": "Color Saturation",
+      "description": "Adjust saturation extrapolation scale for the new Apple Music background (1.0 matches original)"
     },
     "playerLayout": {
       "label": "Player Layout",

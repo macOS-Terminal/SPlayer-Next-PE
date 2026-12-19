@@ -18,6 +18,17 @@ pub struct JsAutoMixEnvelope {
     pub end_seconds: f64,
 }
 
+/// 纯 Rust Hybrid 智能混音预渲染计划，供主进程对齐预载起点与触发时机
+#[napi(object)]
+pub struct JsHybridTransitionPlan {
+    pub kind: String,
+    pub out_start_seconds: f64,
+    pub in_start_seconds: f64,
+    pub duration_seconds: f64,
+    pub score: f64,
+    pub reason: String,
+}
+
 /// 分析进程生成的有限声部窗口，路径不暴露给渲染进程
 #[napi(object)]
 pub struct JsAutoMixStemWindow {

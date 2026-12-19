@@ -15,9 +15,7 @@ export type PlayerBgType =
   | "solid"
   | "animation"
   | "apple-music-classic"
-  | "apple-music-modern"
-  | "apple-music-reverse"
-  | "apple-music-web";
+  | "apple-music-modern";
 /** 界面材质风格 */
 export type UiStyle = "native" | "liquidGlass";
 /** 流体背景渲染引擎 */
@@ -265,6 +263,14 @@ export interface PlayerSettings {
   playerBgFreezeOnPause: boolean;
   /** 流体背景随低频节拍脉动 */
   playerBgBeat: boolean;
+  /** 新版 Apple Music 背景节拍振动频率倍率（默认 1.0） */
+  playerBgVibrationFrequency: number;
+  /** 新版 Apple Music 背景模糊强度倍率（默认 1.0） */
+  playerBgBlurStrength: number;
+  /** 新版 Apple Music 背景 3D ArtworkLUT 取色强度（0~1，默认 1.0） */
+  playerBgColorExtraction: number;
+  /** 新版 Apple Music 背景饱和度外插倍率（默认 1.0） */
+  playerBgSaturationScale: number;
   /** 全屏播放器布局 */
   layout: PlayerLayout;
   /** 竖屏沉浸式封面生效模式 */

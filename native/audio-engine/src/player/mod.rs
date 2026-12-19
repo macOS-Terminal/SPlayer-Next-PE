@@ -31,6 +31,8 @@ pub use transition::{LoadedPlayback, SeekTake};
 pub struct InnerPlayer {
     pub(crate) joc: Arc<Mutex<crate::joc::Settings>>,
     pub(crate) preload: preload::PreloadSlot,
+    pub(crate) hybrid_bridge: Option<crate::hybrid::HybridBridge>,
+    pub(crate) hybrid_cancel: Option<Arc<AtomicBool>>,
     transitioning: Arc<AtomicBool>,
     transition_dsp: Option<crossfade::TransitionDsp>,
     /// 输出设备与配置句柄（不持有流），保证 InnerPlayer 整体是 Send 的
@@ -163,6 +165,8 @@ impl InnerPlayer {
         Ok(Self {
             joc: Arc::new(Mutex::new(crate::joc::Settings::default())),
             preload: preload::PreloadSlot::default(),
+            hybrid_bridge: None,
+            hybrid_cancel: None,
             transitioning: Arc::new(AtomicBool::new(false)),
             transition_dsp: None,
             output,
@@ -413,6 +417,7 @@ impl InnerPlayer {
     /// （`stop_internal` 是内部过渡用，不清；load() 会立即用新源覆盖）
     pub fn stop(&mut self) {
         self.preload.clear();
+        self.clear_hybrid_bridge();
         self.reset_seek_requests();
         // 使在途的 async load/seek 在 commit 时被拒绝，防止 stop 后被复活
         self.load_token.fetch_add(1, Ordering::AcqRel);

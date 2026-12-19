@@ -154,10 +154,14 @@ export const useSettingsStore = defineStore(
       playerBgType: "blur",
       playerBgRenderer: "mesh",
       playerBgFps: 60,
-      playerBgFlowSpeed: 4,
+      playerBgFlowSpeed: 2.5,
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: false,
       playerBgBeat: true,
+      playerBgVibrationFrequency: 1.0,
+      playerBgBlurStrength: 1.0,
+      playerBgColorExtraction: 1.0,
+      playerBgSaturationScale: 1.0,
       layout: "classic",
       portraitImmersiveCover: "always",
       landscapeImmersiveCover: "dynamic",
@@ -564,8 +568,36 @@ export const useSettingsStore = defineStore(
           player.playerBgType = "apple-music-modern";
           player.playerBgRenderer = "mesh";
         }
-        if ((player.playerBgType as string) === "apple-music") {
+        if (
+          (player.playerBgType as string) === "apple-music" ||
+          (player.playerBgType as string) === "apple-music-reverse" ||
+          (player.playerBgType as string) === "apple-music-web"
+        ) {
           player.playerBgType = "apple-music-modern";
+        }
+        if (
+          typeof player.playerBgVibrationFrequency !== "number" ||
+          !Number.isFinite(player.playerBgVibrationFrequency)
+        ) {
+          player.playerBgVibrationFrequency = 1.0;
+        }
+        if (
+          typeof player.playerBgBlurStrength !== "number" ||
+          !Number.isFinite(player.playerBgBlurStrength)
+        ) {
+          player.playerBgBlurStrength = 1.0;
+        }
+        if (
+          typeof player.playerBgColorExtraction !== "number" ||
+          !Number.isFinite(player.playerBgColorExtraction)
+        ) {
+          player.playerBgColorExtraction = 1.0;
+        }
+        if (
+          typeof player.playerBgSaturationScale !== "number" ||
+          !Number.isFinite(player.playerBgSaturationScale)
+        ) {
+          player.playerBgSaturationScale = 1.0;
         }
         const isImmersiveMode = (val: unknown): val is ImmersiveCoverMode =>
           val === "always" || val === "dynamic" || val === "off";
@@ -575,7 +607,11 @@ export const useSettingsStore = defineStore(
         if (!isImmersiveMode(player.landscapeImmersiveCover)) {
           player.landscapeImmersiveCover = "dynamic";
         }
-        if (player.transitionMode !== "crossfade" && player.transitionMode !== "automix") {
+        if (
+          player.transitionMode !== "crossfade" &&
+          player.transitionMode !== "automix" &&
+          player.transitionMode !== "hybrid"
+        ) {
           player.transitionMode = "none";
         }
         if (

@@ -8,23 +8,34 @@ export interface BackgroundState {
   playing: boolean;
   hasLyrics: boolean;
   fps: number;
+  /** 流动速度（原版 Apple Music 基准为 2.5） */
   flowSpeed: number;
   renderScale: number;
   light: boolean;
+  /** 是否处于横屏沉浸封面形态（匹配 iPhone Duo 色调） */
+  immersive?: boolean;
+  /** 节拍振动频率倍率（默认 1.0，缩放外部脉冲衰减） */
+  vibrationFrequency?: number;
+  /** 模糊强度倍率（默认 1.0） */
+  blurStrength?: number;
+  /** 封面取色 3D ArtworkLUT 强度（0~1，默认 1.0） */
+  colorExtraction?: number;
+  /** 饱和度外插倍率（默认 1.0） */
+  saturationScale?: number;
 }
 
-/** 封面缩略图最大边长（与 apple-music-bg 的 MAX_ARTWORK_DIMENSION 保持一致） */
+/** 封面缩略图最大边长（与 apple-music-bg 的 MAX_ARTWORK_DIMENSION 一致） */
 const MAX_COVER_SIZE = 300;
-/** 切歌封面交叉淡入时长（毫秒） */
-const COVER_TRANSITION_MS = 500;
-/** 歌词/纯封面模式过渡时长（毫秒） */
-const LYRICS_TRANSITION_MS = 250;
-/** AMLL 外部跳动脉冲的指数衰减时间常数（秒） */
+/** 切歌封面线性交叉淡入默认时长（毫秒，对齐真机 crossfadeDuration = 0.8s） */
+const COVER_TRANSITION_MS = 800;
+/** 歌词/纯封面模式线性过渡时长（毫秒，450ms） */
+const LYRICS_TRANSITION_MS = 450;
+/** AMLL 外部跳动脉冲的基准指数衰减时间常数（秒） */
 const EXTERNAL_PULSE_DECAY_SEC = 0.35;
-/** 节拍脉冲对图层缩放的强度系数（1 + 0.33 * p^2） */
-const IMAGE_PULSE_INTENSITY = 0.33;
+/** 原版 Apple Music 流动速度基准 */
+const ORIGINAL_FLOW_SPEED = 2.5;
 
-/** Apple Music 经典版（classic）旧版参数（100% 保留自 SPlayer-Next-PE-source.zip） */
+/** Apple Music 经典版（classic）旧版参数 */
 const CLASSIC_PALETTE_COUNT = 4;
 const CLASSIC_PALETTE_TRANSITION_MS = 800;
 const CLASSIC_SAMPLE_SIZE = 64;
@@ -36,18 +47,55 @@ const clamp = (value: number, min: number, max: number): number => {
   return Math.min(max, Math.max(min, value));
 };
 
-const smoothstep01 = (t: number): number => {
-  const x = clamp(t, 0, 1);
-  return x * x * (3 - 2 * x);
-};
-
 const lumaRgb = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
 /**
- * 换歌时对封面缩略图执行一次性像素级色彩谐和（运行于 CPU，仅 <=300px 缩略图，耗时 < 2ms）：
- * 1. 统计封面主导色中心、整体单色程度（monochromeMix）与平均亮度（avgLuma）
- * 2. 温和收敛极端跳脱的边缘异色噪点，同时保留正常多色层次
- * 3. 柔限过暗纯黑（保留暗彩色相比例不发灰）与过曝纯白
+ * 计算封面饱和度加权主色（归一化到最大分量为 1，对齐 ColorMonochrome inputColor）
+ * @param context - 封面缩略图 2D 上下文
+ * @param width - 缩略图宽度
+ * @param height - 缩略图高度
+ * @returns 归一化 RGB 三元组（[0, 1]）
+ */
+export const computeSaturationWeightedTint = (
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): [number, number, number] => {
+  if (width <= 0 || height <= 0 || typeof context.getImageData !== "function") {
+    return [1, 1, 1];
+  }
+  const { data } = context.getImageData(0, 0, width, height);
+  if (data.length < width * height * 4) return [1, 1, 1];
+
+  const n = 48;
+  let accR = 0;
+  let accG = 0;
+  let accB = 0;
+  let wsum = 0;
+  for (let y = 0; y < n; y++) {
+    const py = Math.min(height - 1, Math.floor((y * height) / n));
+    for (let x = 0; x < n; x++) {
+      const px = Math.min(width - 1, Math.floor((x * width) / n));
+      const idx = (py * width + px) * 4;
+      const r = data[idx]! / 255;
+      const g = data[idx + 1]! / 255;
+      const b = data[idx + 2]! / 255;
+      const mx = Math.max(r, g, b);
+      const mn = Math.min(r, g, b);
+      const w = (mx - mn) / (mx + 1e-3);
+      accR += r * w;
+      accG += g * w;
+      accB += b * w;
+      wsum += w;
+    }
+  }
+  if (wsum <= 1e-5) return [1, 1, 1];
+  const m = Math.max(accR, accG, accB, 1e-3);
+  return [accR / m, accG / m, accB / m];
+};
+
+/**
+ * 换歌时对封面缩略图执行一次性像素级色彩谐和（兼容现有测试与调用方）
  * @param context - 缩略图 2D 上下文
  * @param width - 缩略图宽度
  * @param height - 缩略图高度
@@ -161,10 +209,6 @@ export const harmonizeArtworkCanvas = (
   return { monochromeMix, avgLuma };
 };
 
-// ============================================================================
-// Apple Music 经典版（classic）原始 4 色提取器（100% 完整保留旧版源码实现）
-// ============================================================================
-
 const rgbBytesToHslDeg = (r: number, g: number, b: number): [number, number, number] => {
   const rn = r / 255;
   const gn = g / 255;
@@ -240,7 +284,7 @@ interface ScoredColor {
 }
 
 /**
- * Apple Music 经典版（classic）原始 4 色防撞色调色板提取器（完整保留旧版源码算法）
+ * Apple Music 经典版（classic）原始 4 色防撞色调色板提取器
  * @param context - 64×64 缩略图 2D 上下文
  * @param width - 画布宽度
  * @param height - 画布高度
@@ -279,7 +323,6 @@ export const extractSafePalette = (
     if (a < 16) continue;
     const [hDeg, s, l] = rgbBytesToHslDeg(data[i]!, data[i + 1]!, data[i + 2]!);
 
-    // 过滤纯白底与纯黑边干扰
     if (l > 0.9 || l < 0.06) continue;
 
     validCount++;
@@ -291,9 +334,7 @@ export const extractSafePalette = (
       tintWeight += s;
     }
 
-    if (s >= 0.12) {
-      chromaticCount++;
-    }
+    if (s >= 0.12) chromaticCount++;
 
     const hBin = Math.min(CLASSIC_HUE_BUCKETS - 1, Math.floor(hDeg / 20));
     const lBin = l < 0.36 ? 0 : l < 0.68 ? 1 : 2;
@@ -313,12 +354,10 @@ export const extractSafePalette = (
   const tintHueDeg =
     tintWeight > 1e-4 ? ((Math.atan2(tintSin, tintCos) * 180) / Math.PI + 360) % 360 : 220;
 
-  // 纯黑白/极低饱和封面分支：彩色像素占比 < 5% 时输出 4 档中性灰
   if (validCount === 0 || chromaticRatio < 0.05) {
     return buildMonochromePalette(tintHueDeg, Math.min(avgSat * 0.4, 0.05));
   }
 
-  // 计算每个非空桶的视觉显著性得分
   const scored: ScoredColor[] = [];
   for (const b of buckets) {
     if (b.count === 0 || b.weight <= 1e-4) continue;
@@ -336,19 +375,15 @@ export const extractSafePalette = (
 
   scored.sort((a, b) => b.score - a.score);
 
-  // 贪心选出 4 个满足色相距 ΔH >= 35° 或明度差 |ΔL| >= 0.18 的代表色
   const selected: Array<[number, number, number]> = [[scored[0]!.h, scored[0]!.s, scored[0]!.l]];
   for (let i = 1; i < scored.length && selected.length < CLASSIC_PALETTE_COUNT; i++) {
     const cand = scored[i]!;
     const distinct = selected.every(
       ([sh, , sl]) => hueRingDistance(cand.h, sh) >= 35 || Math.abs(cand.l - sl) >= 0.18,
     );
-    if (distinct) {
-      selected.push([cand.h, cand.s, cand.l]);
-    }
+    if (distinct) selected.push([cand.h, cand.s, cand.l]);
   }
 
-  // 单色系封面不足 4 色时，基于主色衍生深暗/明亮邻近色补全层次
   const [baseH, baseS, baseL] = selected[0]!;
   const fallbacks: Array<[number, number, number]> = [
     [(baseH - 15 + 360) % 360, baseS, baseL * 0.55],
@@ -360,7 +395,6 @@ export const extractSafePalette = (
     selected.push(fb);
   }
 
-  // 按原亮度从暗到亮排序并映射到 4 档安全明度与饱和度区间
   selected.sort((a, b) => a[2] - b[2]);
   const tierBounds: Array<[number, number]> = [
     [0.16, 0.24],
@@ -384,9 +418,9 @@ export const extractSafePalette = (
 };
 
 /**
- * Apple Music 动态背景会话（双模式完全隔离）：
- * - `modern`（Apple Music 新版）：4 层独立旋转 64×64 预模糊封面多流线引擎（色彩随时间演变、零颗粒、60/120 FPS）
- * - `classic`（Apple Music 经典版）：100% 恢复旧版 4 色防撞色调色板 + 256×256 单 Pass 域扭曲流体
+ * Apple Music 动态背景会话（双模式）：
+ * - `device-modern`（Apple Music 新版）：iOS 27.3 统一渲染管线（32³ ArtworkLUT、ColorMonochrome、三形态 ToneConfig、几何节拍脉冲、0.8s 线性切歌过渡与 AutoMix 动态时长）
+ * - `classic`（Apple Music 经典版）：4 色防撞色调色板 + 256×256 单 Pass 域扭曲流体
  */
 export class AppleMusicBackground {
   readonly canvas: HTMLCanvasElement;
@@ -396,9 +430,14 @@ export class AppleMusicBackground {
     playing: false,
     hasLyrics: true,
     fps: 60,
-    flowSpeed: 4,
+    flowSpeed: ORIGINAL_FLOW_SPEED,
     renderScale: 0.5,
     light: false,
+    immersive: false,
+    vibrationFrequency: 1.0,
+    blurStrength: 1.0,
+    colorExtraction: 1.0,
+    saturationScale: 1.0,
   };
   private readonly observer: ResizeObserver;
   private cssWidth = 0;
@@ -411,6 +450,8 @@ export class AppleMusicBackground {
 
   private coverMix = 1;
   private coverStartMs = -COVER_TRANSITION_MS;
+  private coverTransitionDurationMs = COVER_TRANSITION_MS;
+  private pendingCoverTransitionMs: number | undefined;
   private coverTransitioning = false;
 
   private lyricsMix = 1;
@@ -419,7 +460,12 @@ export class AppleMusicBackground {
   private lyricsStartMs = -LYRICS_TRANSITION_MS;
   private lyricsTransitioning = false;
 
-  // Classic 专用 4 色调色板平滑插值状态（与旧版 800ms 过渡一致）
+  // 新版封面主色（ColorMonochrome）平滑插值状态
+  private prevTint: [number, number, number] = [1, 1, 1];
+  private targetTint: [number, number, number] = [1, 1, 1];
+  private blendedTint: [number, number, number] = [1, 1, 1];
+
+  // Classic 专用 4 色调色板平滑插值状态
   private readonly classicPrevPalette = buildMonochromePalette(220, 0.03);
   private readonly classicTargetPalette = buildMonochromePalette(220, 0.03);
   private readonly classicBlendedPalette = buildMonochromePalette(220, 0.03);
@@ -465,20 +511,28 @@ export class AppleMusicBackground {
     this.cssWidth = box.width;
     this.cssHeight = box.height;
     try {
-      this.gpu = new BackgroundGpu(canvas, variant);
+      this.gpu = new BackgroundGpu(canvas, variant, () => {
+        if (this.disposed) return;
+        this.dirty = true;
+        this.schedule();
+      });
     } catch (error) {
       this.fail(error);
     }
   }
 
   /**
-   * 同步宿主播放、可见性、歌词态与帧率配置
+   * 同步宿主播放、可见性、歌词态与背景可调参数
    * @param next - 最新状态快照
    */
   update(next: BackgroundState): void {
     const wasVisible = this.state.visible;
     const wasPlaying = this.state.playing;
     const prevHasLyrics = this.state.hasLyrics;
+    const prevImmersive = this.state.immersive;
+    const prevBlur = this.state.blurStrength;
+    const prevExtraction = this.state.colorExtraction;
+    const prevSat = this.state.saturationScale;
     this.state = { ...next };
 
     if (next.hasLyrics !== prevHasLyrics) {
@@ -486,6 +540,15 @@ export class AppleMusicBackground {
       this.lyricsTarget = next.hasLyrics ? 1 : 0;
       this.lyricsStartMs = this.transitionTimeMs;
       this.lyricsTransitioning = true;
+      this.dirty = true;
+    }
+
+    if (
+      next.immersive !== prevImmersive ||
+      next.blurStrength !== prevBlur ||
+      next.colorExtraction !== prevExtraction ||
+      next.saturationScale !== prevSat
+    ) {
       this.dirty = true;
     }
 
@@ -497,6 +560,18 @@ export class AppleMusicBackground {
       this.dirty = true;
     }
     this.schedule();
+  }
+
+  /**
+   * 为下一次切歌指定动态交叉淡入时长（用于 AutoMix / Hybrid 长过渡）
+   * @param durationMs - 目标过渡时长（毫秒），不传或非法时恢复默认 800ms
+   */
+  startCoverTransition(durationMs?: number): void {
+    if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0) {
+      this.pendingCoverTransitionMs = clamp(durationMs, 100, 45000);
+    } else {
+      this.pendingCoverTransitionMs = undefined;
+    }
   }
 
   /**
@@ -521,7 +596,7 @@ export class AppleMusicBackground {
   }
 
   /**
-   * 触发一次 AMLL 歌词行高亮切换脉冲（按 350ms 指数衰减并按 1 + 0.33·p² 驱动图层跳动）
+   * 触发一次 AMLL 歌词行高亮切换脉冲（按 0.35s / vibrationFrequency 指数衰减）
    * @param strength - 脉冲强度（0~1），默认 1
    */
   pulse(strength = 1): void {
@@ -533,7 +608,7 @@ export class AppleMusicBackground {
   }
 
   /**
-   * 加载并解码专辑封面，按当前变体分别更新 modern 预模糊封面纹理或 classic 4 色调色板
+   * 加载并解码专辑封面，按当前变体更新新版纹理/主色或经典版 4 色调色板
    * @param url - 封面地址
    */
   async setAlbum(url: string): Promise<void> {
@@ -585,6 +660,12 @@ export class AppleMusicBackground {
       this.hasAlbum = true;
       this.cachedCoverCanvas = coverCanvas;
 
+      const nextDuration =
+        this.pendingCoverTransitionMs ??
+        (this.variant === "classic" ? CLASSIC_PALETTE_TRANSITION_MS : COVER_TRANSITION_MS);
+      this.pendingCoverTransitionMs = undefined;
+      this.coverTransitionDurationMs = nextDuration;
+
       if (this.variant === "classic") {
         const sampleCanvas = document.createElement("canvas");
         sampleCanvas.width = CLASSIC_SAMPLE_SIZE;
@@ -606,17 +687,27 @@ export class AppleMusicBackground {
           this.classicTargetPalette.set(nextClassic);
           this.classicBlendedPalette.set(nextClassic);
           this.coverMix = 1;
-          this.coverStartMs = this.transitionTimeMs - CLASSIC_PALETTE_TRANSITION_MS;
+          this.coverStartMs = this.transitionTimeMs - nextDuration;
           this.coverTransitioning = false;
         }
-      } else if (hadAlbum) {
-        this.coverMix = 0;
-        this.coverStartMs = this.transitionTimeMs;
-        this.coverTransitioning = true;
       } else {
-        this.coverMix = 1;
-        this.coverStartMs = this.transitionTimeMs - COVER_TRANSITION_MS;
-        this.coverTransitioning = false;
+        const nextTint: [number, number, number] = context
+          ? computeSaturationWeightedTint(context, thumbW, thumbH)
+          : [1, 1, 1];
+        if (hadAlbum) {
+          this.prevTint = [...this.blendedTint];
+          this.targetTint = nextTint;
+          this.coverMix = 0;
+          this.coverStartMs = this.transitionTimeMs;
+          this.coverTransitioning = true;
+        } else {
+          this.prevTint = [...nextTint];
+          this.targetTint = [...nextTint];
+          this.blendedTint = [...nextTint];
+          this.coverMix = 1;
+          this.coverStartMs = this.transitionTimeMs - nextDuration;
+          this.coverTransitioning = false;
+        }
       }
 
       if (!this.lost) {
@@ -654,7 +745,11 @@ export class AppleMusicBackground {
   private readonly contextRestored = (): void => {
     if (this.disposed) return;
     try {
-      this.gpu = new BackgroundGpu(this.canvas, this.variant);
+      this.gpu = new BackgroundGpu(this.canvas, this.variant, () => {
+        if (this.disposed) return;
+        this.dirty = true;
+        this.schedule();
+      });
       this.lost = false;
       this.failed = false;
       this.canvas.style.visibility = "";
@@ -710,8 +805,6 @@ export class AppleMusicBackground {
     this.transitionTimeMs += deltaMs;
 
     const isClassic = this.variant === "classic";
-    const isShaderSpeedVariant = this.variant === "reverse" || this.variant === "web";
-    const isOptimized = this.variant === "device-modern" || isShaderSpeedVariant;
     const rawBass =
       this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
     const smoothRate = isClassic
@@ -726,35 +819,41 @@ export class AppleMusicBackground {
       this.beatLevel = 0;
     }
 
+    const vibFreq = clamp(this.state.vibrationFrequency ?? 1.0, 0.05, 20.0);
     if (this.externalPulse > 0) {
-      this.externalPulse *= Math.exp(-(deltaMs * 0.001) / EXTERNAL_PULSE_DECAY_SEC);
+      const decaySec = EXTERNAL_PULSE_DECAY_SEC / vibFreq;
+      this.externalPulse *= Math.exp(-(deltaMs * 0.001) / decaySec);
       if (this.externalPulse < 1e-4) this.externalPulse = 0;
     }
 
-    // Hybrid 节拍合成：取内置 FFT 低频能量与 AMLL 外部脉冲的较大值
     const effectiveBeat = Math.max(this.beatLevel, this.externalPulse);
-    const flowFactor = clamp(this.state.flowSpeed / 4, 0.25, 2.5);
+    const flowFactor = clamp(this.state.flowSpeed / ORIGINAL_FLOW_SPEED, 0.05, 8.0);
 
     if (this.state.playing) {
-      if (isShaderSpeedVariant) {
-        // 逆向版与网页版由着色器 u_rotationScale 控制旋转速度，确保逆向版 5s 网格周期独立
-        this.animationTimeMs += deltaMs;
+      if (isClassic) {
+        this.animationTimeMs += deltaMs * flowFactor * (1.0 + effectiveBeat * 2.2);
       } else {
-        const beatBoost = isClassic ? 2.2 : 2.6;
-        this.animationTimeMs += deltaMs * flowFactor * (1.0 + effectiveBeat * beatBoost);
+        // 新版管线仅由时间与流速推进旋转，节拍只驱动着色器几何脉冲、对比度与饱和度
+        this.animationTimeMs += deltaMs * flowFactor;
       }
     }
 
     let transitionJustFinished = false;
     if (this.coverTransitioning) {
-      const durationMs = isClassic ? CLASSIC_PALETTE_TRANSITION_MS : COVER_TRANSITION_MS;
+      const durationMs = Math.max(1, this.coverTransitionDurationMs);
       const rawT = clamp((this.transitionTimeMs - this.coverStartMs) / durationMs, 0, 1);
-      this.coverMix = isOptimized ? rawT : smoothstep01(rawT);
+      // 真机 blended_fragment 为线性交叉淡入淡出
+      this.coverMix = rawT;
       if (isClassic) {
         for (let i = 0; i < this.classicBlendedPalette.length; i++) {
           this.classicBlendedPalette[i] =
             this.classicPrevPalette[i]! +
             (this.classicTargetPalette[i]! - this.classicPrevPalette[i]!) * this.coverMix;
+        }
+      } else {
+        for (let i = 0; i < 3; i++) {
+          this.blendedTint[i] =
+            this.prevTint[i]! + (this.targetTint[i]! - this.prevTint[i]!) * this.coverMix;
         }
       }
       if (rawT >= 1) {
@@ -766,10 +865,9 @@ export class AppleMusicBackground {
     }
 
     if (this.lyricsTransitioning) {
-      const lyricsDuration = LYRICS_TRANSITION_MS;
-      const rawT = clamp((this.transitionTimeMs - this.lyricsStartMs) / lyricsDuration, 0, 1);
-      const eased = smoothstep01(rawT);
-      this.lyricsMix = this.lyricsFrom + (this.lyricsTarget - this.lyricsFrom) * eased;
+      const rawT = clamp((this.transitionTimeMs - this.lyricsStartMs) / LYRICS_TRANSITION_MS, 0, 1);
+      // 真机 warpMix / pinchMix 为线性插值
+      this.lyricsMix = this.lyricsFrom + (this.lyricsTarget - this.lyricsFrom) * rawT;
       if (rawT >= 1) {
         this.lyricsMix = this.lyricsTarget;
         this.lyricsTransitioning = false;
@@ -778,8 +876,7 @@ export class AppleMusicBackground {
     }
 
     const targetFps = Math.max(1, this.state.fps);
-    // 逆向版与网页版在默认 <=60fps 配置下采用核显性能档 30fps，把 GPU/CPU 预算留给 60fps AMLL 歌词动画
-    const effectiveFps = isOptimized && targetFps <= 60 ? Math.min(targetFps, 30) : targetFps;
+    const effectiveFps = !isClassic && targetFps <= 60 ? Math.min(targetFps, 30) : targetFps;
     const shouldDraw =
       this.dirty ||
       transitionJustFinished ||
@@ -790,15 +887,18 @@ export class AppleMusicBackground {
       this.lastDraw = now;
       try {
         this.gpu?.resize(this.cssWidth, this.cssHeight, this.state.renderScale);
-        const frameImageScale = isOptimized
-          ? this.imageScale * (1 + IMAGE_PULSE_INTENSITY * effectiveBeat * effectiveBeat)
-          : this.imageScale;
         this.gpu?.render({
           timeMs: this.animationTimeMs,
           coverMix: this.coverMix,
           lyricsMix: this.lyricsMix,
-          imageScale: frameImageScale,
+          imageScale: this.imageScale,
           beat: effectiveBeat,
+          spectrum: [effectiveBeat, this.beatLevel, effectiveBeat],
+          artworkTint: this.blendedTint,
+          immersive: Boolean(this.state.immersive),
+          blurStrength: this.state.blurStrength ?? 1.0,
+          colorExtraction: this.state.colorExtraction ?? 1.0,
+          saturationScale: this.state.saturationScale ?? 1.0,
           monochromeMix: 0,
           avgLuma: 0.45,
           light: this.state.light,

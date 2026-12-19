@@ -17,6 +17,18 @@ const props = defineProps<{
   flowSpeed: number;
   renderScale: number;
   enableBeat: boolean;
+  /** 是否处于横屏沉浸封面形态 */
+  immersive?: boolean;
+  /** 节拍振动频率倍率 */
+  vibrationFrequency?: number;
+  /** 模糊强度倍率 */
+  blurStrength?: number;
+  /** 封面 3D ArtworkLUT 取色强度 */
+  colorExtraction?: number;
+  /** 饱和度外插倍率 */
+  saturationScale?: number;
+  /** 自动混音或交叉淡入过渡时长（毫秒，0 表示使用默认 800ms） */
+  transitionDurationMs?: number;
 }>();
 const wrapper = ref<HTMLDivElement>();
 const pageVisible = useDocumentVisibility();
@@ -71,6 +83,11 @@ function syncState(): void {
     fps: props.fps > 0 ? props.fps : 60,
     flowSpeed: props.flowSpeed,
     renderScale: props.renderScale,
+    immersive: props.immersive,
+    vibrationFrequency: props.vibrationFrequency,
+    blurStrength: props.blurStrength,
+    colorExtraction: props.colorExtraction,
+    saturationScale: props.saturationScale,
     // 全屏播放器使用白色歌词与暗色材质，不跟随设置页面的明暗主题
     light: false,
   });
@@ -88,6 +105,9 @@ onMounted(() => {
 watch(
   () => props.album,
   (album) => {
+    if (props.transitionDurationMs && props.transitionDurationMs > 0) {
+      renderer?.startCoverTransition(props.transitionDurationMs);
+    }
     void renderer?.setAlbum(album);
   },
 );
@@ -119,6 +139,11 @@ watch(
     props.flowSpeed,
     props.renderScale,
     props.enableBeat,
+    props.immersive,
+    props.vibrationFrequency,
+    props.blurStrength,
+    props.colorExtraction,
+    props.saturationScale,
     pageVisible.value,
     renderFailed.value,
   ],

@@ -1,5 +1,6 @@
 import { getPlayer, onPlayerReset } from "@main/services/engine";
 import * as songCache from "@main/services/songCache";
+import { store } from "@main/store";
 import { playerLog } from "@main/utils/logger";
 import type { TransitionPreference } from "@shared/types/player";
 import {
@@ -7,7 +8,11 @@ import {
   AUTOMIX_LOOKAHEAD_MS,
   TRANSITION_LOOKAHEAD_MS,
 } from "@shared/constants/playback";
-import type { AutoMixPlan, AutoMixPrepareOptions } from "@shared/types/automix";
+import type {
+  AutoMixPlan,
+  AutoMixPrepareOptions,
+  HybridTransitionPlan,
+} from "@shared/types/automix";
 import { canAutoMix, planAutoMix, planAutoMixBridge } from "./automix/planner";
 import { analyzeAutoMixTracks } from "./automix/analysisHost";
 import { enhanceAutoMixPlan } from "./automix/enhancement";
@@ -19,6 +24,7 @@ let prepared: {
   preference?: TransitionPreference;
   gapless: boolean;
   automix?: AutoMixPlan;
+  hybrid?: HybridTransitionPlan;
   /** 槽位取消、曲目范围变化和播放器重建都会终止该信号 */
   analysis: AbortController;
 } | null = null;
@@ -54,6 +60,14 @@ export const setCurrentTransitionRange = (
  */
 export const getPreparedAutoMixPlan = (id: string): AutoMixPlan | undefined =>
   prepared?.id === id && !prepared.analysis.signal.aborted ? prepared.automix : undefined;
+
+/**
+ * 获取仍属于当前备用槽位的纯 Rust Hybrid 智能混音计划
+ * @param id - 备用槽位标识
+ * @returns 已完成预渲染的 Hybrid 计划
+ */
+export const getPreparedHybridPlan = (id: string): HybridTransitionPlan | undefined =>
+  prepared?.id === id && !prepared.analysis.signal.aborted ? prepared.hybrid : undefined;
 
 /**
  * 在提交交接前绑定当前解码会话，跳转进度后也能沿用已分析的声部
@@ -98,14 +112,16 @@ export const getTransitionEndMs = (fallbackMs: number, positionMs = 0, speed = 1
  * @returns 尚未通知的就绪槽位标识
  */
 export const takeTransitionReady = (remainingMs: number, speed = 1, pitch = 0): string | null => {
-  if (prepared?.automix && !canAutoMix(speed, pitch)) return null;
+  const plannedOutStartMs = prepared?.automix?.outStartMs ?? prepared?.hybrid?.outStartMs;
+  if (plannedOutStartMs != null && !canAutoMix(speed, pitch)) return null;
   const remainingWallMs = remainingMs / speed;
-  const lookahead = prepared?.automix
-    ? Math.min(
-        AUTOMIX_LOOKAHEAD_MS,
-        (currentRange?.endMs ?? 0) - prepared.automix.outStartMs + AUTOMIX_ARM_LEAD_MS,
-      )
-    : TRANSITION_LOOKAHEAD_MS[prepared?.preference ?? "standard"];
+  const lookahead =
+    plannedOutStartMs != null
+      ? Math.min(
+          AUTOMIX_LOOKAHEAD_MS,
+          (currentRange?.endMs ?? 0) - plannedOutStartMs + AUTOMIX_ARM_LEAD_MS,
+        )
+      : TRANSITION_LOOKAHEAD_MS[prepared?.preference ?? "standard"];
   if (remainingWallMs > lookahead) notifiedId = null;
   if (
     !Number.isFinite(remainingWallMs) ||
@@ -164,6 +180,7 @@ export const prepareNextTrack = async (
     gapless: options?.mode === "gapless",
     analysis: new AbortController(),
     automix: undefined as AutoMixPlan | undefined,
+    hybrid: undefined as HybridTransitionPlan | undefined,
   };
   prepared = task;
   songCache.pinPreload(id, source);
@@ -213,24 +230,78 @@ export const prepareNextTrack = async (
         }
       }
     }
+    if (
+      options?.mode === "hybrid" &&
+      range?.source &&
+      canAutoMix(player.getSpeed(), player.getPitch())
+    ) {
+      const hybridPlan = await player
+        .prepareHybridTransition(
+          id,
+          range.source,
+          range.startMs / 1000,
+          range.endMs / 1000,
+          source,
+          startMs / 1000,
+          options.endMs == null ? undefined : options.endMs / 1000,
+          false,
+          !store.get("player.loudnessNormalization"),
+        )
+        .catch((error) => {
+          if (!task.analysis.signal.aborted) playerLog.warn("Hybrid 混音分析不可用", error);
+          return null;
+        });
+      if (task.analysis.signal.aborted) return false;
+      if (hybridPlan) {
+        task.hybrid = {
+          kind: hybridPlan.kind,
+          outStartMs: hybridPlan.outStartSeconds * 1000,
+          inStartMs: hybridPlan.inStartSeconds * 1000,
+          durationMs: hybridPlan.durationSeconds * 1000,
+          score: hybridPlan.score,
+          reason: hybridPlan.reason,
+        };
+        playerLog.info(
+          `Hybrid 混音就绪：${hybridPlan.kind} · ${hybridPlan.durationSeconds.toFixed(1)} 秒`,
+          {
+            outStartMs: Math.round(task.hybrid.outStartMs),
+            inStartMs: Math.round(task.hybrid.inStartMs),
+            score: Number(hybridPlan.score.toFixed(3)),
+            reason: hybridPlan.reason,
+          },
+        );
+      }
+    }
     if (task.analysis.signal.aborted) return false;
     if (options?.mode === "automix" && !task.automix)
       playerLog.info("AutoMix 本次不可用，按设置交叉过渡或直接切歌");
+    if (options?.mode === "hybrid" && !task.hybrid)
+      playerLog.info("Hybrid 本次不可用，按设置交叉过渡或直接切歌");
     const plan = task.automix;
+    const hybrid = task.hybrid;
     const ready = plan
       ? await player.prepareNext(id, source, plan.inStartMs / 1000, {
           path: plan.stems.incoming.path,
           startSeconds: plan.stems.incoming.startMs / 1000,
           frames: plan.stems.incoming.frames,
         })
-      : await player.prepareNext(id, source, startMs / 1000);
+      : hybrid
+        ? await player.prepareNext(id, source, hybrid.inStartMs / 1000)
+        : await player.prepareNext(id, source, startMs / 1000);
     if (!ready || task.analysis.signal.aborted) {
       player.cancelPrepared(id);
       cancelPreparedTrack(id);
       return false;
     }
     task.ready = true;
-    if (!task.automix && options?.mode !== "gapless" && preference && range && !range.analyzed) {
+    if (
+      !task.automix &&
+      !task.hybrid &&
+      options?.mode !== "gapless" &&
+      preference &&
+      range &&
+      !range.analyzed
+    ) {
       range.analyzed = true;
       const began = performance.now();
       void player
