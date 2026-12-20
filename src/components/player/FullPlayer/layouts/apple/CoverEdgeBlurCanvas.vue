@@ -41,12 +41,14 @@ const props = withDefaults(
   },
 );
 
-/** 微画布最长边像素上限（不乘 DPR，兼顾柔焦质感与零 GPU 负担） */
-const MAX_CANVAS_SIDE = 88;
+/** 横屏边缘微画布最长边像素上限（不乘 DPR，兼顾柔焦质感与低 Skia 模糊开销） */
+const MAX_CANVAS_SIDE = 56;
+/** 基准模糊半径对应的参考画布边长（确保降采样后屏幕视觉模糊宽度保持一致） */
+const BASE_BLUR_REF_SIDE = 88;
 /** 竖屏延展迷雾画布最长边像素（略大以平滑承载两段式渐进模糊过渡） */
 const MAX_MIST_SIDE = 128;
-/** 动态封面模糊层刷新间隔（约 16fps，柔焦边缘肉眼丝滑且开销极低） */
-const VIDEO_REDRAW_INTERVAL_MS = 62;
+/** 动态封面模糊层刷新间隔（横屏柔焦边约 10fps 肉眼丝滑，大幅降低视频纹理回读） */
+const VIDEO_REDRAW_INTERVAL_MS = 100;
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const visibility = useDocumentVisibility();
@@ -269,8 +271,10 @@ const drawCoverFrame = (
 
   const cw = canvas.width;
   const ch = canvas.height;
+  // 按画布降采样比例等比缩放模糊半径，保持屏幕最终视觉柔焦宽度不变
+  const scaledBlurPx = props.blurPx * (MAX_CANVAS_SIDE / BASE_BLUR_REF_SIDE);
   // 适度向外扩边，避免 blur 采样画布边界外透明黑导致边缘发灰
-  const bleed = Math.ceil(props.blurPx * 2.2) + 2;
+  const bleed = Math.ceil(scaledBlurPx * 2.2) + 2;
   const destW = cw + bleed * 2;
   const destH = ch + bleed * 2;
   const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, destW, destH);
@@ -278,7 +282,7 @@ const drawCoverFrame = (
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "medium";
-  ctx.filter = `blur(${props.blurPx}px)`;
+  ctx.filter = `blur(${scaledBlurPx.toFixed(2)}px)`;
   ctx.drawImage(source, sx, sy, sw, sh, -bleed, -bleed, destW, destH);
   ctx.restore();
 };
@@ -441,10 +445,10 @@ onBeforeUnmount(() => {
 <template>
   <canvas
     ref="canvasRef"
-    width="88"
-    height="88"
+    width="56"
+    height="56"
     class="pointer-events-none block size-full"
-    style="transform: translateZ(0)"
+    :style="props.extendMist ? 'transform: translateZ(0)' : undefined"
     aria-hidden="true"
   />
 </template>

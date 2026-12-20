@@ -13,17 +13,19 @@ import {
   deviceModernBlurFragment,
 } from "./shaders";
 
-/** Apple Music 新版输出画布最长边上限（适配核显与 AMLL 共存） */
-const MAX_OPTIMIZED_OUTPUT_SIZE = 640;
+/** Apple Music 新版输出画布最长边上限（低频模糊背景 480px 双线性放大观感等价，横屏显著降填像素） */
+const MAX_OPTIMIZED_OUTPUT_SIZE = 480;
 /** 输出画布最短边下限 */
 const MIN_OUTPUT_SIZE = 160;
 /** classic 固定 256×256 缓冲区 */
 const CLASSIC_BUFFER_SIZE = 256;
 
-/** 预计算双线性高斯核单侧最大采样对数 */
-const MAX_DEVICE_MODERN_BLUR_PAIRS = 48;
+/** 预计算双线性高斯核单侧最大采样对数（96px 模糊缓冲下 28 对已覆盖全幅） */
+const MAX_DEVICE_MODERN_BLUR_PAIRS = 28;
 /** 模糊缓冲相对输出画布的下采样倍数（1/4） */
 const BLUR_DOWNSAMPLE = 4;
+/** RGBA16F 模糊离屏缓冲最长边上限（等比保持 tone.blurRatio 物理模糊宽度，大幅降低横屏核显带宽） */
+const MAX_BLUR_BUFFER_DIM = 96;
 /** 3D ArtworkLUT 维度（32³） */
 const LUT_SIZE = 32;
 
@@ -708,7 +710,7 @@ export class BackgroundGpu {
   }
 
   /**
-   * 更新输出画布尺寸（classic 固定 256×256；新版按核显性能上限 640px 降采样）
+   * 更新输出画布尺寸（classic 固定 256×256；新版按核显性能上限 480px 降采样）
    * @param width - 容器 CSS 宽度
    * @param height - 容器 CSS 高度
    * @param renderScale - 渲染缩放倍率，默认 1
@@ -985,8 +987,11 @@ export class BackgroundGpu {
       Math.max(0, Number.isFinite(frame.saturationScale) ? frame.saturationScale! : 1),
     );
 
-    const bufferW = Math.max(2, Math.floor(this.outWidth / BLUR_DOWNSAMPLE));
-    const bufferH = Math.max(2, Math.floor(this.outHeight / BLUR_DOWNSAMPLE));
+    const rawBufW = Math.max(2, Math.floor(this.outWidth / BLUR_DOWNSAMPLE));
+    const rawBufH = Math.max(2, Math.floor(this.outHeight / BLUR_DOWNSAMPLE));
+    const bufCapScale = Math.min(1, MAX_BLUR_BUFFER_DIM / Math.max(rawBufW, rawBufH));
+    const bufferW = Math.max(2, Math.round(rawBufW * bufCapScale));
+    const bufferH = Math.max(2, Math.round(rawBufH * bufCapScale));
     const layerTarget = this.ensureTarget(0, bufferW, bufferH, true);
     const blurA = this.ensureTarget(1, bufferW, bufferH, true);
     const blurB = this.ensureTarget(2, bufferW, bufferH, true);

@@ -164,6 +164,7 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
     <div
       data-player-layout="lyric"
       :data-lyric-blend="settings.lyric.lyricBlendMode"
+      :data-portrait="props.portrait ? 'true' : undefined"
       class="lyric-area relative flex-1 min-h-0"
       :style="{
         '--lp-credit-opacity': '1',
@@ -234,6 +235,14 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
     rgba(0, 0, 0, 0.05) 96%,
     rgba(0, 0, 0, 0) 100%
   );
+}
+
+.lyric-area[data-portrait="true"] :deep(.amll-lyric-player) {
+  --lyric-line-padding-x: 4px !important;
+}
+
+.lyric-area[data-portrait="true"] :deep(.lp-root) {
+  --lp-line-padding: 0.56em 4px !important;
 }
 
 .lyric-area[data-lyric-blend="apple-music"] {

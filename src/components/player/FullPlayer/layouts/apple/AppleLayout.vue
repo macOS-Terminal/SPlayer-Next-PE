@@ -262,7 +262,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       v-else-if="lyricVisible"
       class="absolute inset-0 z-10 flex flex-col pb-[var(--portrait-footer-h)]"
     >
-      <div class="shrink-0 px-[6vw] pt-[clamp(36px,4.8vh,54px)] pb-[clamp(10px,1.4vh,16px)]">
+      <div class="shrink-0 px-[8.75vw] pt-[clamp(36px,4.8vh,54px)] pb-[clamp(10px,1.4vh,16px)]">
         <AppleControls portrait header-only>
           <template #leading>
             <button
@@ -282,25 +282,25 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </AppleControls>
       </div>
 
-      <!-- 歌词主体与底缘工具（左音译/翻译、右 K歌） -->
-      <div class="group relative flex-1 min-h-0 flex flex-col px-[6vw] pt-1 pb-2">
+      <!-- 歌词主体与底缘工具（左音译/翻译、右 K歌；扣除 4px 字形防裁缓冲以与 8.75vw 全局左右基准线严格齐平） -->
+      <div class="group relative flex-1 min-h-0 flex flex-col px-[calc(8.75vw-4px)] pt-1 pb-2">
         <PlayerLyric :visible="lyricVisible" :enable-blur="true" portrait />
         <LyricActions />
         <div
-          class="pointer-events-none absolute inset-x-[6vw] bottom-2 z-20 transition-[opacity,transform] duration-300"
+          class="pointer-events-none absolute inset-x-[8.75vw] bottom-2 z-20 transition-[opacity,transform] duration-300"
           :class="isImmersive ? 'opacity-0 translate-y-2 [&_*]:!pointer-events-none' : ''"
         >
           <AppleLyricTools mode="portrait" :hidden="isImmersive" />
         </div>
       </div>
 
-      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~83%），沉浸模式下平滑收起 -->
+      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73.5%、音量 ~83%），沉浸模式下平滑收起 -->
       <div
         class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity,padding] duration-300"
         :class="
           isImmersive
             ? 'h-0 opacity-0 pointer-events-none py-0'
-            : 'h-[clamp(192px,25.5vh,268px)] opacity-100 pt-1 pb-0'
+            : 'h-[clamp(192px,24.2vh,258px)] opacity-100 pt-1 pb-0'
         "
       >
         <AppleControls portrait controls-only show-quality spread />
@@ -363,9 +363,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，开关歌词与队列时按钮位置严格不变 -->
+    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，开关歌词与队列时按钮位置严格不变（居中约 90% 高度） -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start justify-center px-[8.75vw] pt-[clamp(6px,1vh,12px)] pb-[clamp(22px,3.8vh,36px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start justify-center px-[8.75vw] pt-[clamp(4px,0.6vh,8px)] pb-[clamp(24px,4vh,38px)]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -500,7 +500,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(72px, 11.5vh, 96px);
+  --portrait-footer-h: clamp(80px, 12.8vh, 106px);
 }
 
 .portrait-cover-stage {
@@ -604,6 +604,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   height: var(--apple-col-w);
   border-radius: 12px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.38);
+  contain: layout style paint;
   transform: translateX(0) scale(1);
   z-index: 10;
   transition:
@@ -738,7 +739,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   left: var(--apple-left-inset);
   width: var(--apple-col-w);
   isolation: isolate;
-  transform: translateX(0);
+  contain: layout style;
+  transform: translateX(0) translateZ(0);
+  will-change: transform;
   z-index: 10;
   transition:
     top 620ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -748,19 +751,19 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-controls-stage[data-solo="true"] {
-  transform: translateX(var(--apple-solo-shift));
+  transform: translateX(var(--apple-solo-shift)) translateZ(0);
 }
 
 .landscape-controls-stage[data-immersive="true"] {
   top: calc(100vh - clamp(84px, 10.5vh, 112px) - var(--apple-controls-h));
-  transform: translateX(0);
+  transform: translateX(0) translateZ(0);
 }
 
 [data-reduced-motion="true"] {
   transition: none !important;
 }
 
-:deep(.s-button) {
+:deep(.s-button:not(.apple-mode-btn)) {
   border-radius: 0 !important;
   background: transparent !important;
   backdrop-filter: none !important;
