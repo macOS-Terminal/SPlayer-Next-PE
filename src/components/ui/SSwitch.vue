@@ -26,7 +26,7 @@ const glassHostRef = ref<HTMLElement | null>(null);
 let toggleView: ReturnType<typeof LiquidGlassUI.GlassToggle> | null = null;
 let syncingFromProp = false;
 
-/** 在 Liquid Glass 模式下挂载 Kube 唇形光学折射开关 */
+/** 在 Liquid Glass 模式下挂载 iOS 27 原生尺寸液态玻璃开关（63x28 轨道 + 抬起折射拇指） */
 const mountGlassToggle = (): void => {
   const host = glassHostRef.value;
   if (!host) return;
@@ -39,9 +39,6 @@ const mountGlassToggle = (): void => {
     },
   });
   LiquidGlassUI.mount(host, toggleView);
-  // 放大 20% 至 0.384 倍缩放，完整保留 Kube 胶囊滑动与光学变形手感
-  toggleView.el.style.transform = "scale(0.384)";
-  toggleView.el.style.transformOrigin = "right center";
 };
 
 const unmountGlassToggle = (): void => {
@@ -76,13 +73,16 @@ onBeforeUnmount(unmountGlassToggle);
 <template>
   <div
     v-if="isLiquidGlass"
-    class="lg-compact-toggle-host relative inline-flex items-center justify-end w-[62px] h-[26px] shrink-0 overflow-visible"
+    class="lg-compact-toggle-host relative inline-flex items-center justify-end w-[63px] h-[28px] shrink-0 overflow-visible"
     :class="disabled ? 'opacity-40 pointer-events-none cursor-not-allowed' : ''"
     role="switch"
     :aria-checked="modelValue"
     :aria-disabled="disabled"
   >
-    <div ref="glassHostRef" class="flex items-center justify-end w-[160px] h-[67px] shrink-0" />
+    <div
+      ref="glassHostRef"
+      class="inline-flex items-center justify-end w-[63px] h-[28px] shrink-0 overflow-visible"
+    />
   </div>
   <SwitchRoot
     v-else

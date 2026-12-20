@@ -324,9 +324,10 @@
   flex: 1 1 0%;
 }
 
-/* 紧凑型 Kube Liquid Glass 开关与滑块在设置行内按比例柔和缩放，闲置时不常驻独立 GPU 合成层 */
-.lg-compact-toggle-host .lg-switch-track {
-  transform-origin: right center;
+/* iOS 27 原生 63x28 液态玻璃开关与滑块容器，闲置时不常驻独立 GPU 合成层 */
+.lg-compact-toggle-host {
+  width: 63px;
+  height: 28px;
 }
 
 .lg-compact-toggle-host .lg-switch-thumb,
@@ -334,7 +335,11 @@
   will-change: auto;
 }
 
-.lg-compact-toggle-host:active .lg-switch-thumb,
+.lg-compact-toggle-host .lg-switch-thumb.is-lifted,
+.lg-compact-toggle-host:active .lg-switch-thumb {
+  will-change: transform, width, height;
+}
+
 .lg-compact-slider-host:active .lg-slider-thumb {
   will-change: transform;
 }
@@ -357,27 +362,9 @@
   border-color: rgba(var(--s-on-surface), 0.14);
 }
 
-/* 悬浮底座：与主内容同层通透滚动，薄透深浅磨砂+加粗高对比文本强化可读性 */
+/* 悬浮底座：沿用 v3.2.0 unified-glass 液态融合与 --lg-dock-bg 透明度曲线，同时保持高对比文本可读性 */
 .lg-dock-host .lg-dock-bar {
   bottom: 16px;
-}
-
-.lg-dock-host .lg-dock-left,
-.lg-dock-host .lg-dock-right {
-  background: rgba(252, 253, 255, 0.42) !important;
-}
-
-:root.dark .lg-dock-host .lg-dock-left,
-:root.dark .lg-dock-host .lg-dock-right {
-  background: rgba(16, 18, 24, 0.48) !important;
-}
-
-.lg-dock-host .lg-mini-player {
-  background: rgba(252, 253, 255, 0.46) !important;
-}
-
-:root.dark .lg-dock-host .lg-mini-player {
-  background: rgba(16, 18, 24, 0.52) !important;
 }
 
 .lg-dock-host .lg-mini-title {
@@ -398,15 +385,21 @@
   color: rgba(255, 255, 255, 0.84) !important;
 }
 
-.lg-dock-host .lg-dock-tab {
+.lg-dock-host .lg-dock-tabs-base .lg-dock-tab {
   font-weight: 700;
   color: rgba(14, 16, 21, 0.9);
 }
 
-:root.dark .lg-dock-host .lg-dock-tab {
+:root.dark .lg-dock-host .lg-dock-tabs-base .lg-dock-tab {
   color: rgba(255, 255, 255, 0.96);
 }
 
+.lg-dock-host .lg-dock-lens-grid .lg-dock-tab {
+  font-weight: 700;
+}
+
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.is-selected,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed,
 :root[data-lg-follow-theme="true"]
@@ -414,11 +407,15 @@
   .lg-dock-bar.minimized:not(.search-mode)
   .lg-dock-collapsed,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab svg,
+:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.is-selected svg,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active svg,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed svg {
   color: rgb(var(--lg-dock-accent, var(--s-primary))) !important;
 }
 
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.is-selected,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed,
 :root[data-lg-follow-theme="false"]
@@ -426,16 +423,23 @@
   .lg-dock-bar.minimized:not(.search-mode)
   .lg-dock-collapsed,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab svg,
+:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.is-selected svg,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active svg,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed svg {
   color: var(--lg-accent, rgb(var(--s-primary))) !important;
 }
 
-/* 类 iPadOS 分段药丸栏收紧高度与内边距 */
+/* 类 iPadOS 分段药丸栏收紧高度与内边距（同步双层基轨与透镜层高度） */
 .lg-pad-tabs-host .lg-pad-pill {
   height: 34px;
   padding: 3px;
   border-radius: 17px;
+}
+
+.lg-pad-tabs-host .lg-pad-tabs-base,
+.lg-pad-tabs-host .lg-pad-lens-grid {
+  height: 28px;
 }
 
 .lg-pad-tabs-host .lg-pad-lens {
@@ -455,13 +459,13 @@
   overflow: hidden;
 }
 
-@media (max-width: 438px) {
+@media (max-width: 386px) {
   .lg-dock-host .lg-dock-left {
-    width: calc(100% - 70px);
+    width: calc(100% - 59px);
   }
 
   .lg-dock-host .lg-dock-bar.search-mode .lg-dock-right {
-    width: calc(100% - 70px);
+    width: calc(100% - 59px);
   }
 }
 

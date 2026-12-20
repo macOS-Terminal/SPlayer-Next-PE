@@ -58,6 +58,7 @@ export interface QuickAction {
 export interface TabItem {
   label: string;
   icon?: string;
+  activeIcon?: string;
   description?: string;
   longPressActions?: MenuItem[];
 }

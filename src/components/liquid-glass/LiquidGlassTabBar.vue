@@ -77,16 +77,14 @@ const PAUSE_SVG =
 
 type ExtendedTabBarView = ReturnType<typeof LiquidGlassUI.GlassTabBar> & {
   isMinimized?: () => boolean;
+  setSelected?: (idx: number) => void;
+  setMiniPlayerVisible?: (vis: boolean) => void;
   resetThemeCache?: () => void;
 };
 
 let dockView: ExtendedTabBarView | null = null;
 let bindingState: ReturnType<typeof LiquidGlassUI.State<number>> | null = null;
-
-/** 仅记录已松手落定的页签索引，拖动经过中间页签时不提前高亮或切换页面 */
-let committedIndex = 0;
-let pendingDragIndex = 0;
-let isDraggingDock = false;
+let syncingExternalTab = false;
 let cleanupDockListeners: (() => void) | null = null;
 
 const lastScrollTopByEl = new WeakMap<HTMLElement, number>();
@@ -97,12 +95,16 @@ const syncMiniPlayerDom = (): void => {
   const barEl = dockView?.el;
   if (!barEl) return;
   const visible = props.showMiniPlayer && Boolean(media.track);
-  barEl.classList.toggle("has-mini", visible);
+  if (dockView?.setMiniPlayerVisible) {
+    dockView.setMiniPlayerVisible(visible);
+  } else {
+    barEl.classList.toggle("has-mini", visible);
+    const miniFallback = barEl.querySelector<HTMLElement>(".lg-mini-player");
+    if (miniFallback) miniFallback.style.display = visible ? "" : "none";
+  }
 
   const miniEl = barEl.querySelector<HTMLElement>(".lg-mini-player");
-  if (!miniEl) return;
-  miniEl.style.display = visible ? "" : "none";
-  if (!visible || !media.track) return;
+  if (!miniEl || !visible || !media.track) return;
 
   const titleEl = miniEl.querySelector<HTMLElement>(".lg-mini-title");
   const subEl = miniEl.querySelector<HTMLElement>(".lg-mini-sub");
@@ -137,46 +139,27 @@ const syncMiniPlayerDom = (): void => {
   }
 };
 
-/** 更新页签实心/空心图标与主题高亮，拖动中途仅更新透镜位置而不改变当前激活页签高亮 */
-const applyTabVisuals = (idx: number, moveLens = true): void => {
-  const barEl = dockView?.el;
-  if (!barEl || idx < 0 || idx >= props.tabs.length) return;
-  const tabEls = barEl.querySelectorAll<HTMLElement>(".lg-dock-tab");
-  tabEls.forEach((el, i) => {
-    const isActive = i === idx;
-    el.classList.toggle("active", isActive);
-    const tabPath = props.tabs[i]?.path ?? "/";
-    const pair = TAB_ICONS[tabPath] ?? TAB_ICONS["/"];
-    const nextSvgHtml = isActive ? pair.filled : pair.outline;
-    const oldSvg = el.querySelector("svg");
-    if (oldSvg) oldSvg.outerHTML = nextSvgHtml;
-  });
-
-  const activePair = TAB_ICONS[props.tabs[idx]?.path ?? "/"] ?? TAB_ICONS["/"];
-  const collapsedEl = barEl.querySelector<HTMLElement>(".lg-dock-collapsed");
-  if (collapsedEl) collapsedEl.innerHTML = activePair.filled;
-
-  if (moveLens) {
-    const lensEl = barEl.querySelector<HTMLElement>(".lg-dock-lens");
-    const gridEl = barEl.querySelector<HTMLElement>(".lg-dock-grid");
-    if (lensEl && gridEl && gridEl.clientWidth > 8) {
-      const cellW = (gridEl.clientWidth - 8) / props.tabs.length;
-      lensEl.style.transform = `translate3d(${(idx * cellW).toFixed(2)}px, 0, 0) scale(1, 1)`;
-    }
-  }
-};
-
-/** 从外部路由同步当前页签高亮与透镜位置 */
+/**
+ * 从外部路由同步当前页签高亮与透镜位置
+ * @param idx - 目标页签索引
+ */
 const syncActiveTab = (idx: number): void => {
   if (idx < 0 || idx >= props.tabs.length) return;
-  committedIndex = idx;
-  pendingDragIndex = idx;
-  isDraggingDock = false;
+  syncingExternalTab = true;
   if (bindingState) bindingState.value = idx;
-  (
-    dockView as (ExtendedTabBarView & { setSelected?: (index: number) => void }) | null
-  )?.setSelected?.(idx);
-  applyTabVisuals(idx, true);
+  dockView?.setSelected?.(idx);
+  syncingExternalTab = false;
+};
+
+/** 卸载当前挂载的 GlassTabBar 实例及其长按浮层 */
+const unmountTabBar = (): void => {
+  cleanupDockListeners?.();
+  cleanupDockListeners = null;
+  dockView?.destroy?.();
+  dockView?.el.remove();
+  dockView = null;
+  bindingState = null;
+  if (hostRef.value) hostRef.value.innerHTML = "";
 };
 
 /** 捕获阶段全局监听主内容区任意子容器滚动，确保首页/资料库/歌单/搜索均能触发底栏收缩与展开 */
@@ -203,32 +186,41 @@ const onDocumentScroll = (event: Event): void => {
   else if (delta < -10) dockView.setMinimized(false);
 };
 
-/** 根据水平指针坐标换算命中的页签索引 */
-const resolveTabIndexAtX = (clientX: number): number => {
-  const gridEl = dockView?.el.querySelector<HTMLElement>(".lg-dock-grid");
-  if (!gridEl || gridEl.clientWidth <= 8) return pendingDragIndex;
-  const rect = gridEl.getBoundingClientRect();
-  const cellW = (rect.width - 8) / props.tabs.length;
-  return Math.max(
-    0,
-    Math.min(props.tabs.length - 1, Math.floor((clientX - rect.left - 4) / cellW)),
+/**
+ * 根据指针横坐标命中底栏基层的页签索引
+ * @param barEl - GlassTabBar 根节点
+ * @param clientX - 指针视口横坐标
+ * @returns 命中的页签索引，未命中返回 -1
+ */
+const resolveBaseTabIndexAtX = (barEl: HTMLElement, clientX: number): number => {
+  const baseTabs = Array.from(
+    barEl.querySelectorAll<HTMLElement>(".lg-dock-tabs-base .lg-dock-tab"),
   );
+  let best = -1;
+  let bestDist = Infinity;
+  baseTabs.forEach((el, idx) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0) return;
+    const dist = Math.abs(clientX - (r.left + r.width * 0.5));
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = idx;
+    }
+  });
+  return best;
 };
 
-/** 挂载官方 liquid-glass-ui GlassTabBar 并接管松手落定选页与播放控制 */
+/** 挂载官方 liquid-glass-ui v3.2.0 GlassTabBar（双层透镜选页、空心/实心自动切换与液态融合搜索球） */
 const mountTabBar = (): void => {
-  cleanupDockListeners?.();
-  cleanupDockListeners = null;
+  unmountTabBar();
   if (!hostRef.value) return;
-  hostRef.value.innerHTML = "";
   LiquidGlassUI.init({ theme: theme.isDark ? "dark" : "light" });
 
-  committedIndex = Math.max(0, props.activeIndex);
-  pendingDragIndex = committedIndex;
-  bindingState = LiquidGlassUI.State(committedIndex);
+  const initialIndex = Math.max(0, Math.min(props.tabs.length - 1, props.activeIndex));
+  bindingState = LiquidGlassUI.State(initialIndex);
 
   const router = useRouter();
-  const libTabs = props.tabs.map((tab, idx) => {
+  const libTabs = props.tabs.map((tab) => {
     const pair = TAB_ICONS[tab.path] ?? TAB_ICONS["/"];
     // 仅为真实具备二级功能入口的页面挂载长按快捷菜单，无对应动作时留空避免空壳弹窗
     let longPressActions: Array<{ value: string; label: string; icon: string }> | undefined;
@@ -284,7 +276,8 @@ const mountTabBar = (): void => {
     }
     return {
       label: tab.label,
-      icon: idx === committedIndex ? pair.filled : pair.outline,
+      icon: pair.outline,
+      activeIcon: pair.filled,
       ...(longPressActions ? { longPressActions } : {}),
     };
   });
@@ -306,20 +299,9 @@ const mountTabBar = (): void => {
       },
     },
     onSelect: (idx) => {
-      pendingDragIndex = idx;
-      if (isDraggingDock) {
-        // 拖动期间保持已提交页签的高亮与实心图标，不随手指滑动实时跳转页面
-        requestAnimationFrame(() => {
-          if (isDraggingDock) applyTabVisuals(committedIndex, false);
-        });
-        return;
-      }
+      if (syncingExternalTab) return;
       const target = props.tabs[idx];
-      if (target) {
-        committedIndex = idx;
-        applyTabVisuals(idx, true);
-        emit("select", target.path);
-      }
+      if (target) emit("select", target.path);
     },
     onSearch: (q) => {
       clearTimeout(searchCommitTimer);
@@ -332,8 +314,6 @@ const mountTabBar = (): void => {
       emit("search", q.trim());
     },
     onTabAction: (_idx, action) => {
-      isDraggingDock = false;
-      pendingDragIndex = committedIndex;
       if (action?.value) void router.push(action.value);
     },
   }) as ExtendedTabBarView;
@@ -345,42 +325,38 @@ const mountTabBar = (): void => {
   const disposers: Array<() => void> = [];
 
   if (leftShell) {
-    const onPointerDownCapture = (e: PointerEvent): void => {
+    let tapStartX = 0;
+    let tapStartY = 0;
+    let trackingTap = false;
+    const onPointerDown = (e: PointerEvent): void => {
       if (barEl.classList.contains("search-mode") || barEl.classList.contains("minimized")) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      isDraggingDock = true;
-      pendingDragIndex = resolveTabIndexAtX(e.clientX);
+      trackingTap = true;
+      tapStartX = e.clientX;
+      tapStartY = e.clientY;
     };
-    const onPointerUpCapture = (e: PointerEvent): void => {
-      if (!isDraggingDock) return;
-      isDraggingDock = false;
-      // 长按菜单已弹出时由菜单项接管跳转，禁止抬指误触发原页签选中
-      if (document.querySelector(".lg-dock-ctx.open")) {
-        pendingDragIndex = committedIndex;
-        applyTabVisuals(committedIndex, true);
-        return;
-      }
-      const finalIdx = resolveTabIndexAtX(e.clientX);
-      const target = props.tabs[finalIdx];
-      committedIndex = finalIdx;
-      pendingDragIndex = finalIdx;
-      applyTabVisuals(finalIdx, true);
-      if (target) emit("select", target.path);
+    const onPointerUp = (e: PointerEvent): void => {
+      if (!trackingTap) return;
+      trackingTap = false;
+      if (document.querySelector(".lg-dock-ctx.open")) return;
+      if (Math.hypot(e.clientX - tapStartX, e.clientY - tapStartY) >= 10) return;
+      // 已停留在二级子路由（如 /daily）时轻点同一主标签可返回该标签根路径
+      const hitIdx = resolveBaseTabIndexAtX(barEl, e.clientX);
+      if (hitIdx !== props.activeIndex) return;
+      const target = props.tabs[hitIdx];
+      if (target && route.path !== target.path) emit("select", target.path);
     };
-    const onPointerCancelCapture = (): void => {
-      if (!isDraggingDock) return;
-      isDraggingDock = false;
-      pendingDragIndex = committedIndex;
-      applyTabVisuals(committedIndex, true);
+    const onPointerCancel = (): void => {
+      trackingTap = false;
     };
 
-    leftShell.addEventListener("pointerdown", onPointerDownCapture, { capture: true });
-    leftShell.addEventListener("pointerup", onPointerUpCapture, { capture: true });
-    leftShell.addEventListener("pointercancel", onPointerCancelCapture, { capture: true });
+    leftShell.addEventListener("pointerdown", onPointerDown);
+    leftShell.addEventListener("pointerup", onPointerUp);
+    leftShell.addEventListener("pointercancel", onPointerCancel);
     disposers.push(() => {
-      leftShell.removeEventListener("pointerdown", onPointerDownCapture, { capture: true });
-      leftShell.removeEventListener("pointerup", onPointerUpCapture, { capture: true });
-      leftShell.removeEventListener("pointercancel", onPointerCancelCapture, { capture: true });
+      leftShell.removeEventListener("pointerdown", onPointerDown);
+      leftShell.removeEventListener("pointerup", onPointerUp);
+      leftShell.removeEventListener("pointercancel", onPointerCancel);
     });
   }
 
@@ -404,6 +380,7 @@ const mountTabBar = (): void => {
   }
 
   cleanupDockListeners = () => {
+    clearTimeout(searchCommitTimer);
     for (const dispose of disposers) dispose();
   };
 
@@ -419,7 +396,7 @@ onMounted(() => {
 watch(
   () => props.activeIndex,
   (idx) => {
-    if (!isDraggingDock) syncActiveTab(idx);
+    syncActiveTab(idx);
   },
 );
 
@@ -459,10 +436,7 @@ defineExpose({ openSearchMode });
 
 onBeforeUnmount(() => {
   document.removeEventListener("scroll", onDocumentScroll, { capture: true });
-  cleanupDockListeners?.();
-  cleanupDockListeners = null;
-  dockView?.el.remove();
-  dockView = null;
+  unmountTabBar();
 });
 </script>
 

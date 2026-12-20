@@ -915,6 +915,11 @@ const playbackContext = computed<PlaybackContext>(() => ({
   border-radius: 19px;
 }
 
+.portrait-search-tabs :deep(.lg-pad-tabs-base),
+.portrait-search-tabs :deep(.lg-pad-lens-grid) {
+  height: 32px;
+}
+
 .portrait-search-tabs :deep(.lg-pad-lens) {
   top: 3px;
   left: 3px;

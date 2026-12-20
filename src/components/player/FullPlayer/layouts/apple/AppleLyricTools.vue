@@ -336,7 +336,7 @@ const mountTranslate = (): void => {
       if (platter.classList.contains("open")) {
         delete mainCard.dataset.lgExactFilter;
         applyExactGlass(mainCard, "amTranslateMenu", {
-          maxRadius: 26,
+          maxRadius: 34,
           blur: 10,
           tier: "fixed",
           rimMode: "fixed",
