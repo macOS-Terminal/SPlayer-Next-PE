@@ -31,8 +31,10 @@ const props = withDefaults(
     controlsOnly?: boolean;
     /** 在 controlsOnly 模式下仍显示无损/全景声音质徽标 */
     showQuality?: boolean;
+    /** 在 controlsOnly 模式下按竖屏封面页的舒展纵向占比排布进度条、三键与音量条 */
+    spread?: boolean;
   }>(),
-  { portrait: false, headerOnly: false, controlsOnly: false, showQuality: false },
+  { portrait: false, headerOnly: false, controlsOnly: false, showQuality: false, spread: false },
 );
 
 const { t } = useI18n();
@@ -122,7 +124,7 @@ const {
       props.headerOnly
         ? 'gap-0 text-[15px]'
         : props.portrait
-          ? props.controlsOnly
+          ? props.controlsOnly && !props.spread
             ? 'gap-[clamp(10px,1.6vh,18px)] text-[clamp(16px,4.2vw,20px)]'
             : 'h-full flex flex-col text-[clamp(16px,4.2vw,20px)]'
           : 'gap-[1.45vh] text-[max(2vh,14px)]'
@@ -197,8 +199,8 @@ const {
           type="cover"
           variant="text"
           size="auto"
-          class="rounded-full p-1.5 text-white/95 hover:text-white transition-[transform,opacity,background-color] duration-150 active:scale-90"
-          :class="props.portrait ? '' : 'hover:bg-white/12'"
+          class="rounded-full p-1.5 !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white transition-[transform,opacity,background-color] duration-150 active:scale-90"
+          :class="props.portrait ? 'disabled:!opacity-95' : 'hover:!bg-white/12'"
           :disabled="!hasTrack || !fav.isSupported(displayTrack)"
           @click="fav.toggle(displayTrack)"
         >
@@ -207,7 +209,12 @@ const {
             :class="props.portrait ? 'size-[21px]' : 'size-[22px]'"
           >
             <template #on><IconSpAmStarFilled class="text-white" /></template>
-            <template #off><IconSpAmStar class="text-white" /></template>
+            <template #off>
+              <IconSpAmStar
+                class="text-white"
+                :class="props.portrait ? '[&_path]:stroke-current [&_path]:[stroke-width:0.65]' : ''"
+              />
+            </template>
           </SIconSwap>
         </SButton>
         <SDropdownMenu
@@ -224,8 +231,8 @@ const {
               type="cover"
               variant="text"
               size="auto"
-              class="rounded-full p-1.5 text-white/95 hover:text-white transition-[transform,opacity,background-color] duration-150 active:scale-90"
-              :class="props.portrait ? '' : 'hover:bg-white/12'"
+              class="rounded-full p-1.5 !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white transition-[transform,opacity,background-color] duration-150 active:scale-90"
+              :class="props.portrait ? '' : 'hover:!bg-white/12'"
             >
               <IconLucideEllipsis :class="props.portrait ? 'size-[21px]' : 'size-[22px]'" />
             </SButton>
@@ -368,11 +375,11 @@ const {
       </div>
     </div>
 
-    <!-- 竖屏播放控制（iPhone Apple Music：纯三键精巧收拢至 26% / 50% / 74%，收窄暂停双竖条） -->
+    <!-- 竖屏播放控制（iPhone Apple Music：纯三键精巧收拢至 26% / 50% / 74%，收窄并压低暂停双竖条） -->
     <div
       v-if="!props.headerOnly && props.portrait"
       class="flex items-center justify-center text-white"
-      :class="props.controlsOnly ? 'py-0.5' : 'flex-1'"
+      :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1'"
     >
       <div class="grid grid-cols-3 items-center justify-items-center w-[72vw] max-w-[340px]">
         <SButton
@@ -397,7 +404,15 @@ const {
           <SIconSwap v-else :active="isPlaying" class="size-[clamp(32px,8.2vw,40px)]">
             <template #on>
               <span class="inline-flex items-center justify-center">
-                <IconSpAmPause class="w-[82%] h-[90%]" />
+                <svg
+                  viewBox="0 0 38 38"
+                  class="w-[72%] h-[78%]"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <rect x="7.8" y="5" width="8.2" height="28" rx="3.2" />
+                  <rect x="22" y="5" width="8.2" height="28" rx="3.2" />
+                </svg>
               </span>
             </template>
             <template #off><IconSpAmPlay /></template>
@@ -495,7 +510,10 @@ const {
       class="flex items-center"
       :class="
         props.portrait
-          ? [props.controlsOnly ? '' : 'mb-[clamp(14px,2.2vh,22px)]', 'gap-2.5 text-white/65']
+          ? [
+              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(14px,2.2vh,22px)]',
+              'gap-2.5 text-white/65',
+            ]
           : 'gap-2.5 text-cover/55'
       "
     >

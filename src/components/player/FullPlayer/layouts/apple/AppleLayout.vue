@@ -294,16 +294,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底部播控与音量：沉浸模式下平滑收起，保留共享底栏 -->
+      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~83%），沉浸模式下平滑收起 -->
       <div
-        class="shrink-0 px-[6.5vw] overflow-hidden transition-[max-height,opacity,padding] duration-300"
+        class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity,padding] duration-300"
         :class="
           isImmersive
-            ? 'max-h-0 opacity-0 pointer-events-none py-0'
-            : 'max-h-[38vh] opacity-100 pt-2 pb-1'
+            ? 'h-0 opacity-0 pointer-events-none py-0'
+            : 'h-[clamp(192px,25.5vh,268px)] opacity-100 pt-1 pb-0'
         "
       >
-        <AppleControls portrait controls-only show-quality />
+        <AppleControls portrait controls-only show-quality spread />
       </div>
     </div>
 

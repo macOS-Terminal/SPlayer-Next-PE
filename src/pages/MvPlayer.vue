@@ -20,7 +20,6 @@ import {
   startMvDownload,
 } from "@/apis/mv";
 import { useStatusStore } from "@/stores/status";
-import { useSettingsStore } from "@/stores/settings";
 import { useFloatingPlayerBar } from "@/composables/useFloatingPlayerBar";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { useCopyText } from "@/composables/useCopyText";
@@ -34,12 +33,9 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const status = useStatusStore();
-const settings = useSettingsStore();
 const { isFloatingBar } = useFloatingPlayerBar();
 const { isPortrait } = usePortraitMode();
 const { copy } = useCopyText();
-
-const isLiquidGlass = computed(() => settings.appearance.uiStyle === "liquidGlass");
 
 const mvSource = computed<MvPlatform>(() => {
   const raw = String(route.params.source ?? "");
@@ -945,12 +941,7 @@ onBeforeUnmount(() => {
                   @select="onDownloadMenuSelect"
                 >
                   <template #trigger>
-                    <SButton
-                      type="primary"
-                      round
-                      size="small"
-                      :class="isLiquidGlass ? 'lg-glass-btn' : ''"
-                    >
+                    <SButton type="primary" round size="small">
                       <template #icon><IconLucideDownload /></template>
                       {{ t("mv.download") }}
                     </SButton>
