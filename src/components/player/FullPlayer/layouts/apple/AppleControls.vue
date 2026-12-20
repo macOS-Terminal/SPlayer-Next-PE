@@ -47,6 +47,21 @@ const { isPlaying, isLoading, position, duration, repeatMode, shuffleMode, heart
 const { timeDisplay, toggleTimeFormat } = useTimeFormat();
 const { snapToNearestLyric } = useProgressLyric();
 
+/**
+ * 拆分时间文本的前导负号与数字主体，统一使用光学居中的等宽负号排版
+ * @param text - 原始格式化时间字符串（如 "0:01" 或 "-3:43"）
+ * @returns 是否为负值及纯数字文本
+ */
+const splitTimeText = (text: string): { negative: boolean; digits: string } => {
+  if (text.startsWith("-")) {
+    return { negative: true, digits: text.slice(1) };
+  }
+  return { negative: false, digits: text };
+};
+
+const leadingTime = computed(() => splitTimeText(timeDisplay[0].value));
+const trailingTime = computed(() => splitTimeText(timeDisplay[1].value));
+
 /** 加载中的歌曲使用队列当前项兜底 */
 const displayTrack = computed(() => media.track ?? status.currentTrack);
 const hasTrack = computed(() => Boolean(displayTrack.value));
@@ -289,25 +304,20 @@ const {
         :step="100"
         :track-height="props.portrait ? 7.5 : 8"
         :hover-track-height="props.portrait ? 13 : 20"
-        :class="props.portrait ? 'apple-cover-slider -my-[4px]' : 'apple-cover-slider'"
+        class="apple-cover-slider -my-[4px]"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
       <div
-        class="grid grid-cols-[1fr_auto_1fr] items-center tabular-nums mt-[7px]"
-        :class="
-          props.portrait
-            ? 'min-h-[20px] text-[11.5px] font-normal'
-            : 'min-h-[20px] text-[clamp(11.5px,1.4vh,13px)] font-medium'
-        "
+        class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]"
       >
         <span
-          class="cursor-pointer select-none leading-none"
-          :class="props.portrait ? 'text-white/52' : 'text-white/54'"
+          class="apple-time-label justify-self-start text-left cursor-pointer select-none"
+          :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
           @click="toggleTimeFormat"
         >
-          {{ timeDisplay[0] }}
+          <span v-if="leadingTime.negative" class="apple-time-minus">−</span>{{ leadingTime.digits }}
         </span>
         <span
           v-if="
@@ -374,11 +384,12 @@ const {
         </span>
         <span v-else />
         <span
-          class="text-right cursor-pointer select-none leading-none"
-          :class="props.portrait ? 'text-white/52' : 'text-white/54'"
+          class="apple-time-label justify-self-end text-right cursor-pointer select-none"
+          :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
           @click="toggleTimeFormat"
         >
-          {{ timeDisplay[1] }}
+          <span v-if="trailingTime.negative" class="apple-time-minus">−</span
+          >{{ trailingTime.digits }}
         </span>
       </div>
     </div>
@@ -625,6 +636,34 @@ const {
   font-weight: 700 !important;
   font-synthesis: weight;
   -webkit-font-smoothing: antialiased;
+}
+
+/* 进度条两侧时间数字：等宽 Medium 字重 + 柔和清晰白度，确保与音质徽章严格垂直居中 */
+.apple-time-label {
+  display: inline-flex;
+  align-items: center;
+  font-family:
+    "SF Pro Text",
+    "SF Pro Display",
+    "Segoe UI Variable",
+    "Segoe UI",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.66);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 剩余时间前导数学负号：与数字视觉中线齐平并留出清晰微距 */
+.apple-time-minus {
+  display: inline-block;
+  margin-right: 0.06em;
+  line-height: 1;
 }
 
 .apple-mode-btn {
