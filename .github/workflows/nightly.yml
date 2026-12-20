@@ -1,4 +1,5 @@
 # Nightly 每夜定时构建与滚动发布
+# 与正式版使用同一套平台矩阵、Android 构建与 Arch 打包流程
 name: Nightly Build
 
 on:
@@ -18,7 +19,7 @@ env:
   NODE_VERSION: 24.x
 
 jobs:
-  # 智能检查 dev 分支自上次发布以来是否有新提交
+  # 检查 master 自上次 Nightly 以来是否有新提交，并生成本次版本号
   check-commits:
     name: Check for new commits
     runs-on: ubuntu-latest
@@ -26,11 +27,19 @@ jobs:
       has_new_commits: ${{ steps.check.outputs.has_new_commits }}
       build_sha: ${{ steps.check.outputs.build_sha }}
       prev_sha: ${{ steps.check.outputs.prev_sha }}
+      version: ${{ steps.check.outputs.version }}
     steps:
-      - name: Check out dev branch
+      - name: Check out master branch
         uses: actions/checkout@v5
         with:
-          ref: dev
+          ref: master
+          # 版本号由提交数推导，必须拿到完整历史
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Compare commit with latest nightly release
         id: check
@@ -39,25 +48,29 @@ jobs:
           echo "build_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           NIGHTLY_TAG="nightly"
           REMOTE_TAG_SHA=$(git ls-remote origin "refs/tags/$NIGHTLY_TAG" | awk '{print $1}')
-          CURRENT_DEV_SHA=$(git rev-parse HEAD)
+          CURRENT_SHA=$(git rev-parse HEAD)
 
-          echo "当前 dev 最新 Commit: $CURRENT_DEV_SHA"
-          echo "上次 Nightly Tag Commit: $REMOTE_TAG_SHA"
+          echo "当前 master 最新 Commit: $CURRENT_SHA"
+          echo "上次 Nightly Tag Commit: ${REMOTE_TAG_SHA:-<无>}"
           echo "prev_sha=$REMOTE_TAG_SHA" >> "$GITHUB_OUTPUT"
 
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "手动触发构建，直接继续执行"
             echo "has_new_commits=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" = "$CURRENT_DEV_SHA" ]; then
+          elif [ -n "$REMOTE_TAG_SHA" ] && [ "$REMOTE_TAG_SHA" = "$CURRENT_SHA" ]; then
             echo "自上次 Nightly 构建以来无新代码提交，跳过本次夜间构建"
             echo "has_new_commits=false" >> "$GITHUB_OUTPUT"
           else
             echo "检测到新提交代码，启动夜间多平台构建"
             echo "has_new_commits=true" >> "$GITHUB_OUTPUT"
           fi
+
+          # 版本号必须在构建前固定，Android 与各平台共用同一个值
+          node --test scripts/gen-version.test.cjs
+          node scripts/gen-version.cjs nightly
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "本次版本号: $VERSION"
 
   # 平台独立构建
   build:
@@ -136,10 +149,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 动态注入递增的 Nightly 构建版本号
+      # 与 check-commits 生成相同的版本号，保证各架构产物版本一致
       - name: Generate Nightly Version
         shell: bash
-        run: node scripts/gen-version.cjs nightly
+        run: |
+          node scripts/gen-version.cjs nightly
+          ACTUAL="$(node -p "require('./package.json').version")"
+          if [ "$ACTUAL" != "${{ needs.check-commits.outputs.version }}" ]; then
+            echo "版本号不一致: $ACTUAL != ${{ needs.check-commits.outputs.version }}"
+            exit 1
+          fi
 
       # 构建并生成更新清单
       - name: Build ${{ matrix.name }}
@@ -163,16 +182,33 @@ jobs:
               pnpm build:mac --arm64 --publish never
               ;;
             linux-x64)
-              pnpm build:linux --x64 --publish never
+              pnpm build:linux
               ;;
             linux-arm64)
-              pnpm build:linux --arm64 --publish never
+              pnpm build:linux
               ;;
             *)
               echo "Unsupported target: ${{ matrix.target }}"
               exit 1
               ;;
           esac
+
+      # Arch 包会把应用目录改造成 system-wide electron 形态，若与常规目标混在一个
+      # appOutDir 中构建，会把 deb/rpm/AppImage/tar.gz 一并改坏。这里拦住回归
+      - name: 校验 Linux 常规包未被 Arch 形态污染
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL=$(ls -1 dist/*.tar.gz | head -n 1)
+          echo "校验 $TARBALL"
+          for entry in chrome-sandbox icudtl.dat resources.pak; do
+            if ! tar tzf "$TARBALL" | grep -q "/$entry"; then
+              echo "::error::$TARBALL 缺少 Chromium 运行时 $entry，说明被 system-wide electron 转换污染"
+              exit 1
+            fi
+          done
+          echo "OK：常规 Linux 包自带完整 Chromium 运行时"
 
       # 上传产物以供后续聚合发布
       - name: Upload Artifact
@@ -183,14 +219,26 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # 合并多架构更新清单并滚动覆盖发布至单一固定 Tag
+  # Android 复用统一的 APK 构建定义，版本号与各平台保持一致
+  android:
+    name: Build Android APK
+    needs: check-commits
+    if: needs.check-commits.outputs.has_new_commits == 'true'
+    uses: ./.github/workflows/android.yml
+    # 签名证书通过 Secrets 注入，跨工作流调用必须显式继承
+    secrets: inherit
+    with:
+      ref: ${{ needs.check-commits.outputs.build_sha }}
+      version: ${{ needs.check-commits.outputs.version }}
+
+  # 合并多架构更新清单与 APK，滚动覆盖发布至单一固定 Tag
   release:
     name: Publish Nightly Release
-    needs: [check-commits, build]
+    needs: [check-commits, build, android]
     if: needs.check-commits.outputs.has_new_commits == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Check out dev branch
+      - name: Check out master branch
         uses: actions/checkout@v5
         with:
           ref: ${{ needs.check-commits.outputs.build_sha }}
@@ -206,22 +254,27 @@ jobs:
         with:
           path: artifacts
 
-      # 读取注入的 Nightly 版本号
-      - name: Read Nightly Version
+      # APK 落在独立的 artifact 目录中，与桌面产物平铺到一起参与资源整理
+      - name: Flatten Android artifact
         shell: bash
         run: |
-          node scripts/gen-version.cjs nightly
-          VERSION="$(node -p "require('./package.json').version")"
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ -d artifacts/SPlayer-Next-android ]; then
+            mv artifacts/SPlayer-Next-android/*.apk artifacts/ 2>/dev/null || true
+            rmdir artifacts/SPlayer-Next-android 2>/dev/null || true
+          fi
+          ls -1 artifacts
 
       - name: Generate Nightly release notes
         env:
           PREV_COMMIT_SHA: ${{ needs.check-commits.outputs.prev_sha }}
+          APP_VERSION: ${{ needs.check-commits.outputs.version }}
         run: node scripts/gen-nightly-notes.cjs notes.md
 
       # 整理待发布资源并执行清单合并单元测试
       - name: Prepare release assets
         shell: bash
+        env:
+          APP_VERSION: ${{ needs.check-commits.outputs.version }}
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/jsyaml" js-yaml@4.1.0
           NODE_PATH="$RUNNER_TEMP/jsyaml/node_modules" \
@@ -231,15 +284,16 @@ jobs:
           echo "待发布资源："
           ls -1 release-assets
 
-      # 滚动覆盖发布到固定 Tag nightly
+      # 滚动覆盖发布到固定 Tag nightly，不生成草稿
       - name: Publish or Update Nightly Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NIGHTLY_TAG: nightly
+          APP_VERSION: ${{ needs.check-commits.outputs.version }}
         shell: bash
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "macOS-Terminal"
+          git config user.email "chou114514chou@outlook.com"
           git tag -f "$NIGHTLY_TAG"
           git push -f origin "$NIGHTLY_TAG"
 

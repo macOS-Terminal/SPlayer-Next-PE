@@ -7,6 +7,48 @@ plugins {
 }
 
 /**
+ * 从仓库根的 package.json 读取应用版本
+ *
+ * 版本号由 gen-version.cjs 在 CI 中改写，硬编码会让 Nightly / Beta 的 APK
+ * 全部标记成同一个正式版号，既无法覆盖安装也区分不出通道
+ * @returns 语义版本字符串
+ */
+fun readAppVersion(): String {
+  val pkgFile = rootProject.projectDir.parentFile.resolve("package.json")
+  if (!pkgFile.exists()) throw GradleException("未找到 package.json: ${pkgFile.absolutePath}")
+  val version = Regex(""""version"\s*:\s*"([^"]+)"""")
+    .find(pkgFile.readText())
+    ?.groupValues
+    ?.get(1)
+  return version ?: throw GradleException("package.json 中没有 version 字段")
+}
+
+/**
+ * 由语义版本推导 Android 的整型版本号
+ *
+ * 主次修订各占固定数位，预发布序号接在其后；预发布序号最多占四位，
+ * 超出后截断以避免侵占修订位导致版本号倒挂
+ * @param version - 语义版本
+ * @returns Android 的整型版本号
+ */
+fun deriveVersionCode(version: String): Int {
+  val stable = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(version)
+    ?: throw GradleException("无法解析版本号: $version")
+  val (major, minor, patch) = stable.destructured
+  // 预发布序号为 0 表示正式版本身
+  val preNumber = Regex("""-[a-z]+\.(\d+)$""").find(version)?.groupValues?.get(1)?.toInt() ?: 0
+  return major.toInt() * 100_000_000 +
+    minor.toInt() * 1_000_000 +
+    patch.toInt() * 10_000 +
+    preNumber.coerceAtMost(9_999)
+}
+
+val appVersionName: String = readAppVersion()
+val appVersionCode: Int = deriveVersionCode(appVersionName)
+
+logger.lifecycle("[Android] 应用版本 $appVersionName (versionCode=$appVersionCode)")
+
+/**
  * release 签名信息
  *
  * 优先读取环境变量（CI 从仓库 Secrets 注入），其次读取 android/keystore.properties（本地构建）。
@@ -52,8 +94,8 @@ android {
     applicationId = "top.imsyy.splayer_next"
     minSdk = 24
     targetSdk = 34
-    versionCode = 210
-    versionName = "2.1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
   }
 
   signingConfigs {

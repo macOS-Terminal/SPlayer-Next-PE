@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """从 GitHub Release 下载构建产物到指定目录。
 
-正式版 Release 建为草稿，gh release download 不会列出草稿资源，
-因此直接走 REST API 列举 assets 并逐个下载。
+列举 releases 再按 tag 匹配后逐个下载 assets：Release 创建后即为已发布状态，
+但列举式匹配对草稿与历史版本同样适用，不依赖具体发布状态。
 """
 
 import json
@@ -69,7 +69,7 @@ def main() -> int:
 
     os.makedirs(out_dir, exist_ok=True)
 
-    # 草稿 Release 不在 tags 端点返回，改为列举全部再按 tag 匹配
+    # 列举全部再按 tag 匹配，兼容草稿与历史版本
     releases = json.loads(request(f"{API}/repos/{repo}/releases?per_page=100", token))
     release_id = None
     for item in releases:

@@ -2,8 +2,10 @@
 name: Publish to GitHub Packages
 
 on:
+  # 仅在正式版 / Beta 发布完成后汇总产物；Android 已并入 Release 工作流，
+  # 不再单独监听 APK 构建，否则 Nightly 的 APK 会被当成正式版发布
   workflow_run:
-    workflows: ["Release", "Build Android APK"]
+    workflows: ["Release"]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -69,17 +71,6 @@ jobs:
           python3 scripts/download-release-assets.py \
             "${GITHUB_REPOSITORY}" "v${VERSION}" artifacts
           ls -1 artifacts
-
-      # Android APK 由独立的构建工作流产出，从其运行产物中取
-      - name: Download Android APK
-        uses: actions/download-artifact@v8
-        with:
-          name: SPlayer-Next-android
-          path: artifacts
-          merge-multiple: true
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-        continue-on-error: true
 
       - name: Upload artifacts to GitHub Packages
         env:

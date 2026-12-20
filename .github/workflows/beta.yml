@@ -1,4 +1,5 @@
 # 每周把当前 Nightly 晋升为 Beta：打 tag 后交给 release.yml 构建发布
+# Beta 与正式版走完全相同的构建流程（含 Android 与 Arch 包），仅通道标记不同
 name: Beta Release
 
 on:

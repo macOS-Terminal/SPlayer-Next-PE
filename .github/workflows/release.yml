@@ -148,16 +148,33 @@ jobs:
               pnpm build:mac --arm64 --publish never
               ;;
             linux-x64)
-              pnpm build:linux --x64 --publish never
+              pnpm build:linux
               ;;
             linux-arm64)
-              pnpm build:linux --arm64 --publish never
+              pnpm build:linux
               ;;
             *)
               echo "Unsupported target: ${{ matrix.target }}"
               exit 1
               ;;
           esac
+
+      # Arch 包会把应用目录改造成 system-wide electron 形态，若与常规目标混在一个
+      # appOutDir 中构建，会把 deb/rpm/AppImage/tar.gz 一并改坏。这里拦住回归
+      - name: 校验 Linux 常规包未被 Arch 形态污染
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARBALL=$(ls -1 dist/*.tar.gz | head -n 1)
+          echo "校验 $TARBALL"
+          for entry in chrome-sandbox icudtl.dat resources.pak; do
+            if ! tar tzf "$TARBALL" | grep -q "/$entry"; then
+              echo "::error::$TARBALL 缺少 Chromium 运行时 $entry，说明被 system-wide electron 转换污染"
+              exit 1
+            fi
+          done
+          echo "OK：常规 Linux 包自带完整 Chromium 运行时"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
@@ -167,10 +184,20 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  # 合并多架构更新清单并创建 GitHub 草稿 Release
+  # Android 复用统一的 APK 构建定义，与各桌面平台同时产出
+  android:
+    name: Build Android APK
+    uses: ./.github/workflows/android.yml
+    # 签名证书通过 Secrets 注入，跨工作流调用必须显式继承
+    secrets: inherit
+    with:
+      ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      version: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
+  # 合并多架构更新清单并创建 GitHub Release
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -214,6 +241,16 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: artifacts
+
+      # APK 落在独立的 artifact 目录中，与桌面产物平铺到一起参与资源整理
+      - name: Flatten Android artifact
+        shell: bash
+        run: |
+          if [ -d artifacts/SPlayer-Next-android ]; then
+            mv artifacts/SPlayer-Next-android/*.apk artifacts/ 2>/dev/null || true
+            rmdir artifacts/SPlayer-Next-android 2>/dev/null || true
+          fi
+          ls -1 artifacts
 
       # 整理待发布资源
       - name: Prepare release assets

@@ -15,6 +15,19 @@ on:
       - "pnpm-lock.yaml"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+  # 供 Release / Nightly 复用，产物落在调用方的 workflow run 中
+  workflow_call:
+    inputs:
+      ref:
+        description: "要构建的 git 引用，留空则使用调用方的引用"
+        required: false
+        type: string
+        default: ""
+      version:
+        description: "覆盖 package.json 的版本号，留空则沿用仓库内版本"
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: android-build-${{ github.event_name }}-${{ github.ref }}
@@ -33,6 +46,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -63,6 +79,18 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # 调用方传入版本号时覆盖 package.json，让 APK 的 versionName 与 Release 一致
+      - name: 应用调用方指定的版本号
+        if: inputs.version != ''
+        shell: bash
+        run: |
+          # 允许传入 tag 形式的 v1.2.3，package.json 只接受纯版本号
+          VERSION="${VERSION_INPUT#v}"
+          npm pkg set version="$VERSION"
+          echo "APK 版本号: $VERSION"
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
 
       # 有证书就注入，没有则 Gradle 会回退到 debug 证书（产物依然可安装）
       - name: 准备 release 签名证书

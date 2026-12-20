@@ -116,7 +116,7 @@ jobs:
               pnpm build:mac --arm64 --publish never
               ;;
             linux-x64)
-              pnpm build:linux --x64 --publish never
+              pnpm build:linux
               ;;
             *)
               echo "Unsupported target: ${{ matrix.target }}"

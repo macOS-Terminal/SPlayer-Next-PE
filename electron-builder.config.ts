@@ -197,7 +197,9 @@ const config: Configuration = {
     artifactName: LINUX_ARTIFACT_NAME,
     maintainer: "macOS-Terminal",
     category: "Audio;Music;AudioVideo;",
-    target: ["AppImage", "deb", "rpm", "tar.gz", "pacman"],
+    // Arch 包必须独立构建：它会把应用目录改造成 system-wide electron 形态，
+    // 与其它 target 共用 appOutDir 时会把 deb/rpm/AppImage/tar.gz 一起改坏
+    target: ["AppImage", "deb", "rpm", "tar.gz"],
     syncDesktopName: true,
     desktop: {
       entry: LINUX_DESKTOP_ENTRY,
