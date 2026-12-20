@@ -131,61 +131,67 @@ interface ToneConfig {
   bottomScrimStart: number;
   blurRatio: number;
   replicaZoom: number;
-  topGain: readonly [number, number, number];
+  /** 顶部中性提亮（等量作用于 RGB） */
+  topLift: number;
+  /** 顶部色度强度（按封面顶部色带的色度比施加，中性封面≈0） */
+  topAmp: number;
   topEnd: number;
   radialScrim: number;
   layerAngles: readonly [number, number, number];
 }
 
-/** 竖屏歌词（iPhone 18 Pro Max）：大模糊 + 底部压暗 + 满幅顶部暖色渐变；无主色单色化 */
+/** 竖屏歌词（iPhone 18 Pro Max）：大模糊 + 底部压暗 + 顶部按封面顶部色度提亮；无主色单色化 */
 const TONE_PORTRAIT: ToneConfig = {
-  saturation: 1.7968,
-  blackScrim: 0.6085,
-  whiteScrim: 0.217,
-  lutMix: 0.2102,
+  saturation: 2.0356,
+  blackScrim: 0.5723,
+  whiteScrim: 0.2153,
+  lutMix: 0.0144,
   monoMix: 0,
   tintGain: 1.0,
-  bottomScrim: 0.4181,
-  bottomScrimStart: 0.3445,
-  blurRatio: 0.6841,
+  bottomScrim: 0.4369,
+  bottomScrimStart: 0.3505,
+  blurRatio: 0.572,
   replicaZoom: 1.0,
-  topGain: [0.4562, -0.0079, -0.0423],
+  topLift: 0.013,
+  topAmp: 0.39,
   topEnd: 0.95,
   radialScrim: 0.0,
   layerAngles: [0, 0, 0],
 };
 
-/** 横屏歌词（iPad Pro M5） */
+/** 横屏歌词（iPad Pro M5）：强压黑 + 半强度 ArtworkLUT（中性灰跳过）+ 中性顶部提亮 */
 const TONE_LANDSCAPE: ToneConfig = {
-  saturation: 1.7846,
-  blackScrim: 0.8873,
-  whiteScrim: 0.2281,
-  lutMix: 0.8324,
+  saturation: 1.6292,
+  blackScrim: 0.6739,
+  whiteScrim: 0.1604,
+  lutMix: 0.5,
   monoMix: 0,
   tintGain: 1.0,
-  bottomScrim: 0.1106,
-  bottomScrimStart: 0.0364,
-  blurRatio: 0.2325,
+  bottomScrim: 0.1462,
+  bottomScrimStart: 0.0077,
+  blurRatio: 0.3653,
   replicaZoom: 1.0,
-  topGain: [0.4969, 0.1055, 0.0071],
-  topEnd: 0.9497,
+  topLift: 0.0765,
+  topAmp: 0,
+  topEnd: 0.95,
   radialScrim: 0.0,
   layerAngles: [0, 0, 0],
 };
 
-/** 横屏沉浸封面（iPhone Duo） */
+/** 横屏沉浸封面（iPhone Duo）：小模糊（保封面构图）+ 底部压暗 + 顶部轻压暗 */
 const TONE_IMMERSIVE: ToneConfig = {
-  saturation: 1.456,
-  blackScrim: 0.7276,
-  whiteScrim: 0.0704,
-  lutMix: 0.9063,
+  saturation: 1.4122,
+  blackScrim: 0.7291,
+  whiteScrim: 0.0718,
+  lutMix: 0.8099,
   monoMix: 0,
   tintGain: 1.0,
-  bottomScrim: 0.5356,
-  bottomScrimStart: 0.1228,
-  blurRatio: 0.124,
+  bottomScrim: 0.5423,
+  bottomScrimStart: 0.1056,
+  blurRatio: 0.1266,
   replicaZoom: 1.0,
-  topGain: [-0.2396, -0.139, -0.022],
+  topLift: -0.1982,
+  topAmp: 0,
   topEnd: 0.3501,
   radialScrim: 0.0,
   layerAngles: [0, 0, 0],
@@ -281,6 +287,8 @@ export interface Frame {
   spectrum?: readonly [number, number, number];
   /** 当前封面饱和度加权主色（RGB 0~1，ColorMonochrome 使用） */
   artworkTint?: readonly [number, number, number];
+  /** 封面顶部 30% 色带平均色的色度比（亮度归一化，中性=1） */
+  artworkTopChroma?: readonly [number, number, number];
   /** 是否处于横屏沉浸封面形态（匹配 iPhone Duo 色调） */
   immersive?: boolean;
   /** 色调档位显式指定（默认 auto：竖屏/歌词态用竖屏档，沉浸或纯封面用沉浸档） */
@@ -365,6 +373,8 @@ export class BackgroundGpu {
 
   /** 复用的 3 层仿射矩阵缓冲，避免每帧堆分配 */
   private readonly layerMatrices = new Float32Array(27);
+  /** 复用的顶部三通道增益缓冲，避免每帧堆分配 */
+  private readonly topGainScratch: [number, number, number] = [0, 0, 0];
   /** 预计算双线性高斯核缓存 */
   private deviceModernBlurSigma = -1;
   private deviceModernBlurKernel: BilinearGaussianKernel | undefined;
@@ -907,6 +917,7 @@ export class BackgroundGpu {
     tintG: number,
     tintB: number,
     lutMix: number,
+    topGain: readonly [number, number, number],
     tone: ToneConfig,
   ): void {
     const gl = this.gl;
@@ -920,7 +931,7 @@ export class BackgroundGpu {
     if (u.lutMix) gl.uniform1f(u.lutMix, lutMix);
     if (u.bottomScrim) gl.uniform1f(u.bottomScrim, tone.bottomScrim);
     if (u.bottomScrimStart) gl.uniform1f(u.bottomScrimStart, tone.bottomScrimStart);
-    if (u.topGain) gl.uniform3f(u.topGain, tone.topGain[0], tone.topGain[1], tone.topGain[2]);
+    if (u.topGain) gl.uniform3f(u.topGain, topGain[0], topGain[1], topGain[2]);
     if (u.topEnd) gl.uniform1f(u.topEnd, tone.topEnd);
     if (u.radialScrim) gl.uniform1f(u.radialScrim, tone.radialScrim);
     if (u.dither) gl.uniform1f(u.dither, 1 / 255);
@@ -1096,6 +1107,18 @@ export class BackgroundGpu {
     const tintG = Math.min(2, Math.max(0, rawTint[1] * tone.tintGain));
     const tintB = Math.min(2, Math.max(0, rawTint[2] * tone.tintGain));
     const lutMix = Math.min(1, Math.max(0, tone.lutMix * colorExtraction));
+    // 顶部增益：中性提亮 + 按封面顶部色带色度比施加（白色/中性封面≈0，不产生色偏）
+    const topChroma = frame.artworkTopChroma ?? WHITE_TINT;
+    const d0 = topChroma[0] - 1;
+    const d1 = topChroma[1] - 1;
+    const d2 = topChroma[2] - 1;
+    const devMax = Math.max(Math.abs(d0), Math.abs(d1), Math.abs(d2));
+    const soft = Math.min(1, Math.max(0, (devMax - 0.03) / 0.12));
+    const factor = devMax > 1e-4 ? (tone.topAmp * soft) / devMax : 0;
+    const topGain = this.topGainScratch;
+    topGain[0] = Math.min(0.45, Math.max(-0.2, tone.topLift + factor * d0));
+    topGain[1] = Math.min(0.45, Math.max(-0.2, tone.topLift + factor * d1));
+    topGain[2] = Math.min(0.45, Math.max(-0.2, tone.topLift + factor * d2));
 
     if (lyrics <= 0.001) {
       gl.useProgram(this.deviceModernFlatProgram);
@@ -1108,6 +1131,7 @@ export class BackgroundGpu {
         tintG,
         tintB,
         lutMix,
+        topGain,
         tone,
       );
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1129,6 +1153,7 @@ export class BackgroundGpu {
         tintG,
         tintB,
         lutMix,
+        topGain,
         tone,
       );
       gl.bindVertexArray(this.meshVao ?? null);

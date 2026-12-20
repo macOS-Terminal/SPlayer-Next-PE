@@ -99,6 +99,52 @@ export const computeSaturationWeightedTint = (
 };
 
 /**
+ * 计算封面顶部 30% 色带平均色的色度比（按亮度归一化，1.0 = 中性），用于驱动顶部色度增益并避免白/灰封面产生色偏
+ * @param context - 封面缩略图 2D 上下文
+ * @param width - 缩略图宽度
+ * @param height - 缩略图高度
+ * @returns 亮度归一化后的顶部色度比 RGB 三元组（[0.4, 2.2]）
+ */
+export const computeTopBandChroma = (
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): [number, number, number] => {
+  if (width <= 0 || height <= 0 || typeof context.getImageData !== "function") {
+    return [1, 1, 1];
+  }
+  const { data } = context.getImageData(0, 0, width, height);
+  if (data.length < width * height * 4) return [1, 1, 1];
+  const nx = 48;
+  const ny = Math.max(4, Math.floor((48 * 30) / 100));
+  const rows = Math.max(1, Math.floor((height * 30) / 100));
+  let accR = 0;
+  let accG = 0;
+  let accB = 0;
+  for (let y = 0; y < ny; y++) {
+    const py = Math.min(height - 1, Math.floor((y * rows) / ny));
+    for (let x = 0; x < nx; x++) {
+      const px = Math.min(width - 1, Math.floor((x * width) / nx));
+      const idx = (py * width + px) * 4;
+      accR += data[idx]! / 255;
+      accG += data[idx + 1]! / 255;
+      accB += data[idx + 2]! / 255;
+    }
+  }
+  const n = nx * ny;
+  const r = accR / n;
+  const g = accG / n;
+  const b = accB / n;
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  if (luma <= 1e-4) return [1, 1, 1];
+  return [
+    clamp(r / luma, 0.4, 2.2),
+    clamp(g / luma, 0.4, 2.2),
+    clamp(b / luma, 0.4, 2.2),
+  ];
+};
+
+/**
  * 换歌时对封面缩略图执行一次性像素级色彩谐和（兼容现有测试与调用方）
  * @param context - 缩略图 2D 上下文
  * @param width - 缩略图宽度
@@ -469,6 +515,11 @@ export class AppleMusicBackground {
   private targetTint: [number, number, number] = [1, 1, 1];
   private blendedTint: [number, number, number] = [1, 1, 1];
 
+  // 封面顶部色带色度平滑插值状态
+  private prevTopChroma: [number, number, number] = [1, 1, 1];
+  private targetTopChroma: [number, number, number] = [1, 1, 1];
+  private blendedTopChroma: [number, number, number] = [1, 1, 1];
+
   // Classic 专用 4 色调色板平滑插值状态
   private readonly classicPrevPalette = buildMonochromePalette(220, 0.03);
   private readonly classicTargetPalette = buildMonochromePalette(220, 0.03);
@@ -700,9 +751,14 @@ export class AppleMusicBackground {
         const nextTint: [number, number, number] = context
           ? computeSaturationWeightedTint(context, thumbW, thumbH)
           : [1, 1, 1];
+        const nextTopChroma: [number, number, number] = context
+          ? computeTopBandChroma(context, thumbW, thumbH)
+          : [1, 1, 1];
         if (hadAlbum) {
           this.prevTint = [...this.blendedTint];
           this.targetTint = nextTint;
+          this.prevTopChroma = [...this.blendedTopChroma];
+          this.targetTopChroma = nextTopChroma;
           this.coverMix = 0;
           this.coverStartMs = this.transitionTimeMs;
           this.coverTransitioning = true;
@@ -710,6 +766,9 @@ export class AppleMusicBackground {
           this.prevTint = [...nextTint];
           this.targetTint = [...nextTint];
           this.blendedTint = [...nextTint];
+          this.prevTopChroma = [...nextTopChroma];
+          this.targetTopChroma = [...nextTopChroma];
+          this.blendedTopChroma = [...nextTopChroma];
           this.coverMix = 1;
           this.coverStartMs = this.transitionTimeMs - nextDuration;
           this.coverTransitioning = false;
@@ -860,6 +919,9 @@ export class AppleMusicBackground {
         for (let i = 0; i < 3; i++) {
           this.blendedTint[i] =
             this.prevTint[i]! + (this.targetTint[i]! - this.prevTint[i]!) * this.coverMix;
+          this.blendedTopChroma[i] =
+            this.prevTopChroma[i]! +
+            (this.targetTopChroma[i]! - this.prevTopChroma[i]!) * this.coverMix;
         }
       }
       if (rawT >= 1) {
@@ -901,6 +963,7 @@ export class AppleMusicBackground {
           beat: effectiveBeat,
           spectrum: [effectiveBeat, this.beatLevel, effectiveBeat],
           artworkTint: this.blendedTint,
+          artworkTopChroma: this.blendedTopChroma,
           immersive: Boolean(this.state.immersive),
           tonePreset: this.state.tonePreset,
           blurStrength: this.state.blurStrength ?? 1.0,

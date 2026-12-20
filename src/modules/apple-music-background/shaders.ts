@@ -205,11 +205,13 @@ void main() {
   // 白 scrim
   col = mix(col, vec3(1.0), clamp(u_white, 0.0, 1.0));
 
-  // 内置 32³ ArtworkLUT 硬件三线性调色（真机 pinch_fragment 输出阶段满强度执行，位于后处理之前）
+  // 内置 32³ ArtworkLUT 调色（只作用于有彩度的像素；纯白/中性灰色度≈0 时跳过，避免中性灰偏品红把白底封面染粉）
   if (u_lutMix > 0.001) {
     vec3 uvw = clamp(col, vec3(0.0), vec3(1.0));
+    float chroma = max(max(uvw.r, uvw.g), uvw.b) - min(min(uvw.r, uvw.g), uvw.b);
+    float lutW = clamp(chroma * 6.0, 0.0, 1.0);
     vec3 graded = texture(u_lut, uvw).rgb;
-    col = mix(col, graded, clamp(u_lutMix, 0.0, 1.0));
+    col = mix(col, graded, clamp(u_lutMix, 0.0, 1.0) * lutW);
   }
 
   // 可选 ColorMonochrome 单色化（真机 pinch_fragment 反汇编确认无此阶段；默认 monoMix=0 关闭，
