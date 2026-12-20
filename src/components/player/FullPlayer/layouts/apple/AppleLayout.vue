@@ -294,13 +294,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73.5%、音量 ~83%），沉浸模式下平滑收起 -->
+      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~83%），沉浸模式下平滑收起 -->
       <div
         class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity,padding] duration-300"
         :class="
           isImmersive
             ? 'h-0 opacity-0 pointer-events-none py-0'
-            : 'h-[clamp(192px,24.2vh,258px)] opacity-100 pt-1 pb-0'
+            : 'h-[clamp(188px,23.5vh,272px)] opacity-100 pt-1 pb-0'
         "
       >
         <AppleControls portrait controls-only show-quality spread />
@@ -363,9 +363,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，开关歌词与队列时按钮位置严格不变（居中约 90% 高度） -->
+    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 89%–90% 高度 -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start justify-center px-[8.75vw] pt-[clamp(4px,0.6vh,8px)] pb-[clamp(24px,4vh,38px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start justify-center px-[8.75vw] pt-[clamp(2px,0.4vh,6px)] pb-[clamp(28px,4.5vh,52px)]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -500,7 +500,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(80px, 12.8vh, 106px);
+  --portrait-footer-h: clamp(92px, 13.5vh, 152px);
 }
 
 .portrait-cover-stage {
@@ -763,7 +763,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transition: none !important;
 }
 
-:deep(.s-button:not(.apple-mode-btn)) {
+:deep(.s-button:not(.apple-mode-btn):not(.apple-portrait-bar-active)) {
   border-radius: 0 !important;
   background: transparent !important;
   backdrop-filter: none !important;

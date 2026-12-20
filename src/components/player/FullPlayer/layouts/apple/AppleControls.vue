@@ -287,8 +287,8 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 6.5 : 8"
-        :hover-track-height="props.portrait ? 12 : 20"
+        :track-height="props.portrait ? 7.5 : 8"
+        :hover-track-height="props.portrait ? 13 : 20"
         :class="props.portrait ? 'apple-cover-slider -my-[4px]' : 'apple-cover-slider'"
         hide-thumb
         cover
@@ -298,8 +298,8 @@ const {
         class="grid grid-cols-[1fr_auto_1fr] items-center tabular-nums mt-[7px]"
         :class="
           props.portrait
-            ? 'min-h-[17px] text-[11.5px] font-normal'
-            : 'min-h-[18px] text-[clamp(11.5px,1.4vh,13px)] font-medium'
+            ? 'min-h-[20px] text-[11.5px] font-normal'
+            : 'min-h-[20px] text-[clamp(11.5px,1.4vh,13px)] font-medium'
         "
       >
         <span
@@ -316,35 +316,40 @@ const {
           class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
           :class="[
             status.transitioning
-              ? 'overflow-hidden cursor-default h-[17px] px-[6px] py-[2px] rounded-[4px] text-[10.5px] font-medium text-white/[0.76]'
+              ? 'overflow-hidden cursor-default h-[20px] px-[7px] py-[2px] rounded-[4px] text-[12px] font-medium text-white/[0.78]'
               : isDolby
-                ? 'cursor-pointer bg-transparent px-0 py-0 text-white/[0.74]'
-                : 'overflow-hidden cursor-pointer h-[17px] px-[6px] py-[2px] rounded-[4px] bg-white/[0.16] text-[10.5px] font-medium text-white/[0.75]',
+                ? 'cursor-pointer bg-transparent px-0 py-0 text-[12px] font-medium text-white/[0.76]'
+                : 'overflow-hidden cursor-pointer h-[20px] px-[7px] py-[2px] rounded-[4px] bg-white/[0.16] text-[12px] font-medium text-white/[0.78]',
           ]"
           @click="!status.transitioning && (status.audioInfoOpen = true)"
         >
           <span
-            class="[grid-area:1/1] inline-flex items-center gap-[3.5px] transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
+            class="[grid-area:1/1] inline-flex items-center gap-[4px] shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
             :class="status.transitioning ? 'opacity-0 -translate-y-1' : 'opacity-100 translate-y-0'"
             :aria-hidden="status.transitioning"
           >
             <template v-if="showQualityBadge">
               <template v-if="isDolby">
-                <IconSpDolbyAtmos
-                  :class="
-                    props.portrait
-                      ? 'h-[11px] w-auto shrink-0'
-                      : 'h-[clamp(11px,1.3vh,12.5px)] w-auto shrink-0'
-                  "
-                  aria-label="Dolby Atmos"
-                />
+                <svg
+                  viewBox="0 7.9 28.6 20.1"
+                  class="w-[16px] h-[11.5px] shrink-0"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2.95973 27.9533H0V7.93701H2.95973C8.48624 7.93701 12.9927 12.4323 12.9927 17.9451C12.9927 23.4579 8.48624 27.9533 2.95973 27.9533ZM25.5841 7.93701H28.5439V27.9533H25.5841C20.0576 27.9533 15.5511 23.4579 15.5511 17.9451C15.5511 12.4323 20.0576 7.93701 25.5841 7.93701Z"
+                  />
+                </svg>
+                <span class="leading-none whitespace-nowrap">Dolby Atmos</span>
               </template>
               <template v-else>
                 <IconSpLossless
                   v-if="isLosslessQuality(quality)"
-                  class="shrink-0 h-[10.5px] w-auto"
+                  class="shrink-0 w-[20px] h-[12.5px]"
                 />
-                <span class="leading-none">{{ getPlayerQualityLabel(quality) }}</span>
+                <span class="leading-none whitespace-nowrap">{{
+                  getPlayerQualityLabel(quality)
+                }}</span>
               </template>
             </template>
           </span>
@@ -378,22 +383,22 @@ const {
       </div>
     </div>
 
-    <!-- 竖屏播放控制（iPhone Apple Music：放大三键恢复主次比例，暂停键圆润挺实 34–38px） -->
+    <!-- 竖屏播放控制（iPhone Apple Music：三列锚点 25% / 50% / 75% 与底栏三图标严格垂直居中对齐，整体放大 20%–25%） -->
     <div
       v-if="!props.headerOnly && props.portrait"
       class="flex items-center justify-center text-white"
       :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1'"
     >
-      <div class="grid grid-cols-3 items-center justify-items-center w-[78vw] max-w-[360px]">
+      <div class="grid grid-cols-3 items-center justify-items-center w-[75vw] max-w-[460px] mx-auto">
         <SButton
           type="cover"
           variant="text"
           size="auto"
-          class="p-1.5 transition-transform duration-150 active:scale-90"
+          class="p-1 transition-transform duration-150 active:scale-90"
           :disabled="!hasTrack || fmMode"
           @click="player.prevTrack()"
         >
-          <IconSpAmRewind class="size-[clamp(62px,15.8vw,74px)]" />
+          <IconSpAmRewind class="size-[clamp(74px,19vw,88px)]" />
         </SButton>
         <SButton
           type="cover"
@@ -403,8 +408,8 @@ const {
           :disabled="!hasTrack && !isLoading"
           @click="player.togglePlay()"
         >
-          <SLoading v-if="isLoading" class="size-[clamp(38px,9.6vw,44px)]" />
-          <SIconSwap v-else :active="isPlaying" class="size-[clamp(38px,9.6vw,44px)]">
+          <SLoading v-if="isLoading" class="size-[clamp(41px,10.8vw,46px)]" />
+          <SIconSwap v-else :active="isPlaying" class="size-[clamp(41px,10.8vw,46px)]">
             <template #on>
               <svg
                 viewBox="0 0 38 38"
@@ -412,8 +417,8 @@ const {
                 fill="currentColor"
                 aria-hidden="true"
               >
-                <rect x="5.5" y="2" width="10.4" height="34" rx="4.2" />
-                <rect x="22.1" y="2" width="10.4" height="34" rx="4.2" />
+                <rect x="4.8" y="2" width="11.4" height="34" rx="4.4" />
+                <rect x="21.8" y="2" width="11.4" height="34" rx="4.4" />
               </svg>
             </template>
             <template #off><IconSpAmPlay /></template>
@@ -423,11 +428,11 @@ const {
           type="cover"
           variant="text"
           size="auto"
-          class="p-1.5 transition-transform duration-150 active:scale-90"
+          class="p-1 transition-transform duration-150 active:scale-90"
           :disabled="!hasTrack"
           @click="player.nextTrack()"
         >
-          <IconSpAmForward class="size-[clamp(62px,15.8vw,74px)]" />
+          <IconSpAmForward class="size-[clamp(74px,19vw,88px)]" />
         </SButton>
       </div>
     </div>
@@ -523,26 +528,30 @@ const {
       :class="
         props.portrait
           ? [
-              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(18px,2.8vh,26px)]',
+              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(14px,2.2vh,24px)]',
               'gap-2.5 text-white/65',
             ]
           : 'gap-2.5 text-white/55'
       "
     >
-      <IconSpAmSpeaker class="shrink-0 h-[14px] w-auto" />
+      <IconSpAmSpeaker
+        :class="props.portrait ? 'shrink-0 w-[10.5px] h-[15.5px]' : 'shrink-0 w-[9.5px] h-[14px]'"
+      />
       <SSlider
         :model-value="volumePosition"
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="props.portrait ? 6.5 : 8"
-        :hover-track-height="props.portrait ? 12 : 20"
+        :track-height="props.portrait ? 7.5 : 8"
+        :hover-track-height="props.portrait ? 13 : 20"
         class="apple-cover-slider flex-1"
         hide-thumb
         cover
         @change="player.setVolume(volumePositionToGain($event))"
       />
-      <IconSpAmSpeakerMax class="shrink-0 h-[14.5px] w-auto" />
+      <IconSpAmSpeakerMax
+        :class="props.portrait ? 'shrink-0 w-[22px] h-[16px]' : 'shrink-0 w-[20px] h-[14.5px]'"
+      />
     </div>
   </div>
   <PlaylistPickerDialog v-model:open="pickerOpen" :mode="pickerMode" :tracks="pickerTracks" />
@@ -572,33 +581,34 @@ const {
   font-style: normal;
   unicode-range: U+2E80-9FFF, U+3000-303F, U+F900-FAFF, U+FF00-FFEF;
   src:
-    local("PingFang SC Medium"),
-    local("PingFangSC-Medium"),
     local("PingFang SC Semibold"),
     local("PingFangSC-Semibold"),
     local("Hiragino Sans GB W6"),
-    local("Noto Sans CJK SC Medium"),
-    local("NotoSansCJKsc-Medium"),
-    local("Noto Sans SC Medium"),
-    local("Source Han Sans SC Medium"),
-    local("SourceHanSansSC-Medium"),
-    local("Source Han Sans CN Medium"),
-    local("HarmonyOS Sans SC Medium"),
-    local("HarmonyOS_Sans_SC_Medium"),
+    local("Noto Sans CJK SC Bold"),
+    local("NotoSansCJKsc-Bold"),
+    local("Noto Sans SC Bold"),
+    local("Source Han Sans SC Bold"),
+    local("SourceHanSansSC-Bold"),
+    local("Source Han Sans CN Bold"),
+    local("HarmonyOS Sans SC Bold"),
+    local("HarmonyOS_Sans_SC_Bold"),
+    local("MiSans Semibold"),
+    local("MiSans-Semibold"),
     local("MiSans Demibold"),
-    local("MiSans Medium"),
-    local("Alibaba PuHuiTi 3.0 65 Medium"),
+    local("Alibaba PuHuiTi 3.0 75 SemiBold"),
     local("Microsoft YaHei UI Bold"),
     local("MicrosoftYaHeiUI-Bold"),
     local("Microsoft YaHei Bold"),
     local("MicrosoftYaHei-Bold"),
     local("微软雅黑 Bold"),
-    local("DengXian Bold");
+    local("DengXian Bold"),
+    local("PingFang SC Medium"),
+    local("PingFangSC-Medium");
 }
 </style>
 
 <style scoped>
-/* 歌名在具备真实 Medium 中文字体的系统命中 Medium，在仅含 400/700 的 Windows 微软雅黑下稳妥命中 Bold */
+/* 歌名优先命中真实 Semibold/Bold 中文字体，确保视觉笔画明显厚实于下方 Regular 歌手名 */
 .apple-title-weight {
   font-family:
     "SPlayerAppleTitle",
@@ -613,6 +623,7 @@ const {
     "Microsoft YaHei",
     sans-serif;
   font-weight: 700 !important;
+  font-synthesis: weight;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -639,12 +650,13 @@ const {
   background: rgba(255, 255, 255, 0.26) !important;
 }
 
+/* 填充段叠加在 0.22 底槽之上时，0.66 叠加合成有效白度约 0.735（柔和半透明白，避免纯白刺眼） */
 .apple-cover-slider :deep(.s-slider-track) {
-  background-color: rgba(255, 255, 255, 0.24) !important;
+  background-color: rgba(255, 255, 255, 0.22) !important;
 }
 
 .apple-cover-slider :deep(.s-slider-fill) {
-  background-color: rgba(255, 255, 255, 0.8) !important;
+  background-color: rgba(255, 255, 255, 0.66) !important;
 }
 
 .apple-transition-shine {

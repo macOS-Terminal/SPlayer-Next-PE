@@ -237,6 +237,38 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
   );
 }
 
+/* 竖屏歌词页拉柔并略下移顶部透明渐隐，避免顶部滚出歌词行在迷你封面下方产生生硬截断感 */
+.lyric-area[data-portrait="true"] {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 2%,
+    rgba(0, 0, 0, 0.28) 7%,
+    rgba(0, 0, 0, 0.72) 13%,
+    #000 18%,
+    #000 65%,
+    rgba(0, 0, 0, 0.84) 73%,
+    rgba(0, 0, 0, 0.52) 82%,
+    rgba(0, 0, 0, 0.2) 90%,
+    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 2%,
+    rgba(0, 0, 0, 0.28) 7%,
+    rgba(0, 0, 0, 0.72) 13%,
+    #000 18%,
+    #000 65%,
+    rgba(0, 0, 0, 0.84) 73%,
+    rgba(0, 0, 0, 0.52) 82%,
+    rgba(0, 0, 0, 0.2) 90%,
+    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
 .lyric-area[data-portrait="true"] :deep(.amll-lyric-player) {
   --lyric-line-padding-x: 4px !important;
 }
