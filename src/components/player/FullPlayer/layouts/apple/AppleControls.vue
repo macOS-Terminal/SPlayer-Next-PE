@@ -309,15 +309,14 @@ const {
         cover
         @drag-end="onSeekDragEnd"
       />
-      <div
-        class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]"
-      >
+      <div class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]">
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
           :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
           @click="toggleTimeFormat"
         >
-          <span v-if="leadingTime.negative" class="apple-time-minus">−</span>{{ leadingTime.digits }}
+          <span v-if="leadingTime.negative" class="apple-time-minus">−</span>
+          {{ leadingTime.digits }}
         </span>
         <span
           v-if="
@@ -357,9 +356,9 @@ const {
                   v-if="isLosslessQuality(quality)"
                   class="shrink-0 w-[20px] h-[12.5px]"
                 />
-                <span class="leading-none whitespace-nowrap">{{
-                  getPlayerQualityLabel(quality)
-                }}</span>
+                <span class="leading-none whitespace-nowrap">
+                  {{ getPlayerQualityLabel(quality) }}
+                </span>
               </template>
             </template>
           </span>
@@ -388,8 +387,8 @@ const {
           :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
           @click="toggleTimeFormat"
         >
-          <span v-if="trailingTime.negative" class="apple-time-minus">−</span
-          >{{ trailingTime.digits }}
+          <span v-if="trailingTime.negative" class="apple-time-minus">−</span>
+          {{ trailingTime.digits }}
         </span>
       </div>
     </div>
@@ -400,7 +399,9 @@ const {
       class="flex items-center justify-center text-white"
       :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1'"
     >
-      <div class="grid grid-cols-3 items-center justify-items-center w-[75vw] max-w-[460px] mx-auto">
+      <div
+        class="grid grid-cols-3 items-center justify-items-center w-[75vw] max-w-[460px] mx-auto"
+      >
         <SButton
           type="cover"
           variant="text"
@@ -422,12 +423,7 @@ const {
           <SLoading v-if="isLoading" class="size-[clamp(41px,10.8vw,46px)]" />
           <SIconSwap v-else :active="isPlaying" class="size-[clamp(41px,10.8vw,46px)]">
             <template #on>
-              <svg
-                viewBox="0 0 38 38"
-                class="w-full h-full"
-                fill="currentColor"
-                aria-hidden="true"
-              >
+              <svg viewBox="0 0 38 38" class="w-full h-full" fill="currentColor" aria-hidden="true">
                 <rect x="4.8" y="2" width="11.4" height="34" rx="4.4" />
                 <rect x="21.8" y="2" width="11.4" height="34" rx="4.4" />
               </svg>
@@ -576,14 +572,9 @@ const {
   font-style: normal;
   unicode-range: U+0000-024F, U+2000-206F;
   src:
-    local("SF Pro Display Medium"),
-    local("SFProDisplay-Medium"),
-    local("SF Pro Text Semibold"),
-    local("SFProText-Semibold"),
-    local("Segoe UI Semibold"),
-    local("SegoeUI-Semibold"),
-    local("Inter Medium"),
-    local("Helvetica Neue Medium");
+    local("SF Pro Display Medium"), local("SFProDisplay-Medium"), local("SF Pro Text Semibold"),
+    local("SFProText-Semibold"), local("Segoe UI Semibold"), local("SegoeUI-Semibold"),
+    local("Inter Medium"), local("Helvetica Neue Medium");
 }
 
 @font-face {
@@ -592,29 +583,15 @@ const {
   font-style: normal;
   unicode-range: U+2E80-9FFF, U+3000-303F, U+F900-FAFF, U+FF00-FFEF;
   src:
-    local("PingFang SC Semibold"),
-    local("PingFangSC-Semibold"),
-    local("Hiragino Sans GB W6"),
-    local("Noto Sans CJK SC Bold"),
-    local("NotoSansCJKsc-Bold"),
-    local("Noto Sans SC Bold"),
-    local("Source Han Sans SC Bold"),
-    local("SourceHanSansSC-Bold"),
-    local("Source Han Sans CN Bold"),
-    local("HarmonyOS Sans SC Bold"),
-    local("HarmonyOS_Sans_SC_Bold"),
-    local("MiSans Semibold"),
-    local("MiSans-Semibold"),
-    local("MiSans Demibold"),
-    local("Alibaba PuHuiTi 3.0 75 SemiBold"),
-    local("Microsoft YaHei UI Bold"),
-    local("MicrosoftYaHeiUI-Bold"),
-    local("Microsoft YaHei Bold"),
-    local("MicrosoftYaHei-Bold"),
-    local("微软雅黑 Bold"),
-    local("DengXian Bold"),
-    local("PingFang SC Medium"),
-    local("PingFangSC-Medium");
+    local("PingFang SC Semibold"), local("PingFangSC-Semibold"), local("Hiragino Sans GB W6"),
+    local("Noto Sans CJK SC Bold"), local("NotoSansCJKsc-Bold"), local("Noto Sans SC Bold"),
+    local("Source Han Sans SC Bold"), local("SourceHanSansSC-Bold"),
+    local("Source Han Sans CN Bold"), local("HarmonyOS Sans SC Bold"),
+    local("HarmonyOS_Sans_SC_Bold"), local("MiSans Semibold"), local("MiSans-Semibold"),
+    local("MiSans Demibold"), local("Alibaba PuHuiTi 3.0 75 SemiBold"),
+    local("Microsoft YaHei UI Bold"), local("MicrosoftYaHeiUI-Bold"), local("Microsoft YaHei Bold"),
+    local("MicrosoftYaHei-Bold"), local("微软雅黑 Bold"), local("DengXian Bold"),
+    local("PingFang SC Medium"), local("PingFangSC-Medium");
 }
 </style>
 
@@ -622,16 +599,8 @@ const {
 /* 歌名优先命中真实 Semibold/Bold 中文字体，确保视觉笔画明显厚实于下方 Regular 歌手名 */
 .apple-title-weight {
   font-family:
-    "SPlayerAppleTitle",
-    "SF Pro Display",
-    "PingFang SC",
-    "Noto Sans CJK SC",
-    "Source Han Sans SC",
-    "Source Han Sans CN",
-    "HarmonyOS Sans SC",
-    "MiSans",
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
+    "SPlayerAppleTitle", "SF Pro Display", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Source Han Sans CN", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei",
     sans-serif;
   font-weight: 700 !important;
   font-synthesis: weight;

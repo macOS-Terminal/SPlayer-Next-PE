@@ -482,8 +482,10 @@ const onRowPointerDown = (event: MouseEvent | TouchEvent, index: number, item: T
   const startY = isTouch ? (event.touches[0]?.clientY ?? 0) : event.clientY;
 
   const onMove = (moveEvent: MouseEvent | TouchEvent): void => {
-    const mx = "touches" in moveEvent ? (moveEvent.touches[0]?.clientX ?? startX) : moveEvent.clientX;
-    const my = "touches" in moveEvent ? (moveEvent.touches[0]?.clientY ?? startY) : moveEvent.clientY;
+    const mx =
+      "touches" in moveEvent ? (moveEvent.touches[0]?.clientX ?? startX) : moveEvent.clientX;
+    const my =
+      "touches" in moveEvent ? (moveEvent.touches[0]?.clientY ?? startY) : moveEvent.clientY;
     if (Math.hypot(mx - startX, my - startY) > LONG_PRESS_MOVE_PX) {
       cancelLongPressMenu();
     }

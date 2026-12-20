@@ -43,6 +43,8 @@ vi.mock("@main/services/engine", () => {
     load: mocks.load,
     stop: mocks.stop,
     pauseImmediately: mocks.pauseImmediately,
+    setFadeDuration: vi.fn(),
+    setExclusiveMode: vi.fn().mockResolvedValue(undefined),
     setOutputDevice: vi.fn(),
     seek: mocks.seek,
     getDuration: () => 10,

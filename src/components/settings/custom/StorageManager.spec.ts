@@ -54,6 +54,7 @@ beforeEach(() => {
   mocks.confirm.mockResolvedValue(true);
   mocks.reset.mockImplementation(async () => {
     backend = structuredClone(defaultSystemConfig);
+    return structuredClone(backend);
   });
   mocks.clearAllData.mockResolvedValue(undefined);
   pinia = createPinia().use(persistedState);
@@ -93,6 +94,7 @@ describe("存储管理的真实设置消费者", () => {
     mocks.reset.mockImplementationOnce(async () => {
       await resetReady.promise;
       backend = structuredClone(defaultSystemConfig);
+      return structuredClone(backend);
     });
 
     await wrapper.findAll("button")[2]!.trigger("click");
@@ -143,7 +145,7 @@ describe("存储管理的真实设置消费者", () => {
     await flushPromises();
     expect(settings.lyric.fontSize).toBe(90);
     expect(mocks.success).not.toHaveBeenCalled();
-    expect(mocks.error).toHaveBeenCalledWith("device unavailable");
+    expect(mocks.error).toHaveBeenCalledWith("settings.saveFailed");
   });
 
   it("取消确认不会修改内存或持久化设置", async () => {

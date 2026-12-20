@@ -67,11 +67,7 @@ export const normalizeQQMusicVip = (
   return {
     isVip: flags.some((value) => Number(value) > 0),
     vipLevel: Number(
-      base?.svip_level ||
-        base?.vip_level ||
-        identity?.level ||
-        data?.userinfo?.music_level ||
-        0,
+      base?.svip_level || base?.vip_level || identity?.level || data?.userinfo?.music_level || 0,
     ),
   };
 };

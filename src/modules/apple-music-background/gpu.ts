@@ -1178,8 +1178,7 @@ export class BackgroundGpu {
 
     const timeSec = (Number.isFinite(frame.timeMs) ? frame.timeMs : 0) * 0.001;
     const beat = Number.isFinite(frame.beat) ? Math.min(1, Math.max(0, frame.beat)) : 0;
-    const aspect =
-      Number.isFinite(frame.aspect) && (frame.aspect ?? 0) > 0 ? frame.aspect! : 1.6;
+    const aspect = Number.isFinite(frame.aspect) && (frame.aspect ?? 0) > 0 ? frame.aspect! : 1.6;
     const colors =
       frame.classicColors && frame.classicColors.length === 12
         ? frame.classicColors

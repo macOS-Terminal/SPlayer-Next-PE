@@ -320,7 +320,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :cover-src="blurCoverSrc"
           :motion-ready="portraitMotionReady"
           :get-video="getPortraitVideo"
-          :active="portraitCover && status.isPlayerExpanded && !status.fullQueueOpen && !lyricVisible"
+          :active="
+            portraitCover && status.isPlayerExpanded && !status.fullQueueOpen && !lyricVisible
+          "
           :playing="status.isPlaying"
           :object-pos-x="0.5"
           :object-pos-y="0.18"

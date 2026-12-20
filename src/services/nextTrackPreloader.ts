@@ -44,7 +44,7 @@ const UNSUITED_AUTOMIX_GENRE_RE =
   /\b(rock|metal|punk|grunge|jazz|bebop|swing|classical|symphony|concerto|sonata|opera|chamber|orchestra|acoustic|unplugged)\b|摇滚|重金属|朋克|爵士|古典|交响|协奏|奏鸣|室内乐|不插电|纯音乐/i;
 /** 歌名与专辑名只识别明确的现场/不插电标注，避免误杀含 rock/live/swing 等常见词的流行或电子曲目 */
 const EXPLICIT_LIVE_TITLE_RE =
-  /[(\[（【][^)\]）】]*\b(live|unplugged|acoustic|orchestra|symphony)\b[^)\]）】]*[)\]）】]|\b(live\s+at|live\s+in|live\s+version|unplugged)\b|现场版|演唱会|不插电|交响乐团|纯音乐/i;
+  /[([（【][^)\]）】]*\b(live|unplugged|acoustic|orchestra|symphony)\b[^)\]）】]*[)\]）】]|\b(live\s+at|live\s+in|live\s+version|unplugged)\b|现场版|演唱会|不插电|交响乐团|纯音乐/i;
 
 /**
  * 评估 AutoMix 场景是否应高克制回退：整张专辑顺序连播保原味无缝，或摇滚/爵士/古典等曲风改用短平滑淡化
@@ -53,7 +53,7 @@ const EXPLICIT_LIVE_TITLE_RE =
  * @returns 高克制回退的过渡模式与偏好，允许常规 AutoMix 时返回 `"automix"`
  */
 const resolveRestrainedTransition = (
-  currentTrack: Track | undefined,
+  currentTrack: Track | null | undefined,
   nextTrack: Track,
 ): { mode: "automix" | "crossfade" | "gapless"; preference?: "conservative" } => {
   const status = useStatusStore();
@@ -302,7 +302,9 @@ export const scheduleNextTrackPreload = (): void => {
   const songCache = settings.system.cache.songCache;
   if (
     candidateTrack.source !== "local" &&
-    (!songCache.enabled || (isStreaming && !songCache.cacheStreaming))
+    (!songCache.enabled ||
+      (isStreaming && !songCache.cacheStreaming) ||
+      (settings.player.transitionMode === "none" && !songCache.cacheStreaming))
   ) {
     invalidateNextTrackPreload();
     return;

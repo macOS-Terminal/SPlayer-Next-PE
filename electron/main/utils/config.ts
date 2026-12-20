@@ -20,11 +20,7 @@ export const isDev = !isPackaged();
  * @returns 原生引擎可读取的文件路径
  */
 export const getJocHrtfPath = (hrtf: JocSettings["hrtf"]): string =>
-  path.join(
-    resourcesRoot(),
-    "joc",
-    `joc-hrtf-${hrtf}.jochrtf`,
-  );
+  path.join(resourcesRoot(), "joc", `joc-hrtf-${hrtf}.jochrtf`);
 
 /** 是否为 Windows 系统 */
 export const isWin = process.platform === "win32";

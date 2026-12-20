@@ -110,10 +110,10 @@ describe("旧设置存档迁移", () => {
     expect(saved.player.landscapeImmersiveCover).toBe("dynamic");
   });
 
-  it("保留交叉淡化、无缝与 AutoMix 过渡模式", () => {
+  it("废弃过渡模式迁至关闭，但保留交叉淡化与 AutoMix", () => {
     localStorage.setItem("settings", JSON.stringify({ player: { transitionMode: "gapless" } }));
     const settings = useSettingsStore(pinia);
-    expect(settings.player.transitionMode).toBe("gapless");
+    expect(settings.player.transitionMode).toBe("none");
     settings.player.transitionMode = "crossfade";
     settings.$persist();
     settings.$hydrate();

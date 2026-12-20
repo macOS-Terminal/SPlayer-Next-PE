@@ -91,9 +91,7 @@ const openLoginWindow = async (
     try {
       const host = new URL(url).hostname;
       if (
-        config.allowPopupHosts.some(
-          (allowed) => host === allowed || host.endsWith(`.${allowed}`),
-        )
+        config.allowPopupHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
       ) {
         return {
           action: "allow",
@@ -291,8 +289,7 @@ const QQMUSIC_CONFIG: LoginPlatformConfig = {
       if (hit?.value) raw[key] = hit.value;
     }
     const key = raw.qm_keyst || raw.qqmusic_key || raw.musickey;
-    const rawUin =
-      raw.qm_str_musicid || raw.uin || raw.wxuin || raw.p_uin || raw.musicid || "";
+    const rawUin = raw.qm_str_musicid || raw.uin || raw.wxuin || raw.p_uin || raw.musicid || "";
     const cleanUin = rawUin.replace(/^o0*/, "");
     if (!key || !cleanUin || cleanUin === "0") return null;
 

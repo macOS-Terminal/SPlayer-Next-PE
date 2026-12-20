@@ -108,11 +108,7 @@ export function createMesh(variant: BackgroundVariant, portrait: boolean, slot: 
       presets.LandscapePreset4To,
     ][slot];
   }
-  for (
-    let level = 0;
-    level < (variant === "device-modern" ? 2 : 3);
-    level++
-  ) {
+  for (let level = 0; level < (variant === "device-modern" ? 2 : 3); level++) {
     from = subdivide(from, size);
     to = subdivide(to, size);
     size = size * 2 - 1;

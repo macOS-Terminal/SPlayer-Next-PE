@@ -18,7 +18,6 @@ const {
   formatArtists,
   playAt,
   removeAt,
-  clearConfirmOpen,
   clearAll,
   scrollToCurrent,
 } = useQueuePanel({ listRef });

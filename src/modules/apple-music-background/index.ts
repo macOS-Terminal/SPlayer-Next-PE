@@ -137,11 +137,7 @@ export const computeTopBandChroma = (
   const b = accB / n;
   const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   if (luma <= 1e-4) return [1, 1, 1];
-  return [
-    clamp(r / luma, 0.4, 2.2),
-    clamp(g / luma, 0.4, 2.2),
-    clamp(b / luma, 0.4, 2.2),
-  ];
+  return [clamp(r / luma, 0.4, 2.2), clamp(g / luma, 0.4, 2.2), clamp(b / luma, 0.4, 2.2)];
 };
 
 /**
@@ -414,8 +410,7 @@ export const extractSafePalette = (
     const avgH = ((Math.atan2(b.sinH, b.cosH) * 180) / Math.PI + 360) % 360;
     const avgS = b.sumS / b.weight;
     const avgL = b.sumL / b.weight;
-    const score =
-      Math.sqrt(b.count) * (0.35 + avgS * 1.4) * (1.0 - Math.abs(avgL - 0.5) * 0.8);
+    const score = Math.sqrt(b.count) * (0.35 + avgS * 1.4) * (1.0 - Math.abs(avgL - 0.5) * 0.8);
     scored.push({ h: avgH, s: avgS, l: avgL, score });
   }
 
@@ -870,8 +865,7 @@ export class AppleMusicBackground {
     this.transitionTimeMs += deltaMs;
 
     const isClassic = this.variant === "classic";
-    const rawBass =
-      this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
+    const rawBass = this.state.playing && this.beatProvider ? clamp(this.beatProvider(), 0, 1) : 0;
     const smoothRate = isClassic
       ? rawBass > this.beatLevel
         ? 0.35

@@ -630,8 +630,7 @@ defineExpose({
   font-weight: inherit;
 }
 
-.amll-lyrics-container.is-apple-music-blend
-  :deep([class*="lyricBgLine"][class*="gradientMask"]),
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"][class*="gradientMask"]),
 .amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"][class*="active"]) {
   --bright-mask-alpha: 1 !important;
   --dark-mask-alpha: 0.48 !important;

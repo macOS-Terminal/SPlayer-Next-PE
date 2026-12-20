@@ -152,11 +152,7 @@ const ensureMistOffscreen = (width: number, height: number): boolean => {
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
  */
-const drawExtendedMistFrame = (
-  source: CanvasImageSource,
-  srcW: number,
-  srcH: number,
-): void => {
+const drawExtendedMistFrame = (source: CanvasImageSource, srcW: number, srcH: number): void => {
   const canvas = canvasRef.value;
   if (!canvas || srcW <= 0 || srcH <= 0) return;
   syncCanvasSize();
@@ -254,11 +250,7 @@ const drawExtendedMistFrame = (
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
  */
-const drawCoverFrame = (
-  source: CanvasImageSource,
-  srcW: number,
-  srcH: number,
-): void => {
+const drawCoverFrame = (source: CanvasImageSource, srcW: number, srcH: number): void => {
   if (props.extendMist) {
     drawExtendedMistFrame(source, srcW, srcH);
     return;
@@ -320,12 +312,7 @@ const stopLoop = (): void => {
  */
 const tick = (now: number): void => {
   rafId = 0;
-  if (
-    !props.active ||
-    !props.motionReady ||
-    !props.playing ||
-    visibility.value !== "visible"
-  ) {
+  if (!props.active || !props.motionReady || !props.playing || visibility.value !== "visible") {
     return;
   }
   if (now - lastVideoDraw >= VIDEO_REDRAW_INTERVAL_MS) {

@@ -321,14 +321,15 @@ const onSpeedMenuSelect = (key: string): void => {
  * @param qualityKey - 清晰度键
  */
 const triggerDownload = async (qualityKey: string): Promise<void> => {
-  const src =
-    detail.value?.sources.find((s) => s.qualityKey === qualityKey) ?? currentSource.value;
+  const src = detail.value?.sources.find((s) => s.qualityKey === qualityKey) ?? currentSource.value;
   if (!src) {
     toast.error(t("mv.noPlayableSource"));
     return;
   }
   if (activeDownloadTaskId.value) {
-    toast.info(t("mv.downloading", { percent: Math.round((downloadProgress.value?.progress ?? 0) * 100) }));
+    toast.info(
+      t("mv.downloading", { percent: Math.round((downloadProgress.value?.progress ?? 0) * 100) }),
+    );
     return;
   }
   const res = await startMvDownload({
@@ -626,13 +627,7 @@ onBeforeUnmount(() => {
     >
       <!-- 顶栏导航 -->
       <header class="mb-4 flex items-center gap-3">
-        <SButton
-          variant="secondary"
-          round
-          size="small"
-          class="shrink-0"
-          @click="router.back()"
-        >
+        <SButton variant="secondary" round size="small" class="shrink-0" @click="router.back()">
           <template #icon><IconLucideArrowLeft /></template>
           {{ t("mv.back") }}
         </SButton>
@@ -877,7 +872,9 @@ onBeforeUnmount(() => {
                 <h2 class="m-0 text-lg sm:text-xl font-bold text-on-surface leading-snug">
                   {{ displayTitle }}
                 </h2>
-                <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-on-surface-variant/75">
+                <div
+                  class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-on-surface-variant/75"
+                >
                   <!-- 参演歌手 -->
                   <div v-if="detail?.artists.length" class="flex flex-wrap items-center gap-1.5">
                     <button
@@ -885,7 +882,11 @@ onBeforeUnmount(() => {
                       :key="`${artist.id ?? artist.name}-${idx}`"
                       type="button"
                       class="inline-flex items-center gap-1.5 rounded-full bg-on-surface/6 px-2.5 py-1 text-xs font-medium text-on-surface border-0 transition-colors"
-                      :class="artist.id ? 'cursor-pointer hover:bg-primary/14 hover:text-primary' : 'cursor-default'"
+                      :class="
+                        artist.id
+                          ? 'cursor-pointer hover:bg-primary/14 hover:text-primary'
+                          : 'cursor-default'
+                      "
                       @click="openArtistPage(artist)"
                     >
                       <SImg
@@ -1003,7 +1004,11 @@ onBeforeUnmount(() => {
               <SLoading class="size-6 text-primary" />
             </div>
             <div v-else-if="comments.length > 0" class="flex flex-col divide-y divide-on-surface/6">
-              <div v-for="item in comments" :key="item.id" class="flex gap-3 py-3 first:pt-0 last:pb-0">
+              <div
+                v-for="item in comments"
+                :key="item.id"
+                class="flex gap-3 py-3 first:pt-0 last:pb-0"
+              >
                 <SImg
                   :src="item.avatar"
                   :alt="item.userName"
@@ -1014,7 +1019,10 @@ onBeforeUnmount(() => {
                     <span class="truncate text-xs font-semibold text-on-surface">
                       {{ item.userName }}
                     </span>
-                    <span v-if="item.timeStr" class="shrink-0 text-[11px] text-on-surface-variant/50">
+                    <span
+                      v-if="item.timeStr"
+                      class="shrink-0 text-[11px] text-on-surface-variant/50"
+                    >
                       {{ item.timeStr }}
                     </span>
                   </div>
@@ -1062,7 +1070,9 @@ onBeforeUnmount(() => {
               class="group flex items-center gap-3 cursor-pointer"
               @click="openRelatedMv(item)"
             >
-              <div class="relative w-32 aspect-video shrink-0 overflow-hidden rounded-lg bg-on-surface/8">
+              <div
+                class="relative w-32 aspect-video shrink-0 overflow-hidden rounded-lg bg-on-surface/8"
+              >
                 <SImg :src="item.cover" :alt="item.title" class="size-full object-cover" />
                 <span
                   v-if="item.duration > 0"
@@ -1072,7 +1082,9 @@ onBeforeUnmount(() => {
                 </span>
               </div>
               <div class="min-w-0 flex-1">
-                <div class="text-sm font-medium text-on-surface line-clamp-2 leading-snug group-hover:text-primary transition-colors">
+                <div
+                  class="text-sm font-medium text-on-surface line-clamp-2 leading-snug group-hover:text-primary transition-colors"
+                >
                   {{ item.title }}
                 </div>
                 <div class="mt-1 truncate text-xs text-on-surface-variant/65">
@@ -1087,7 +1099,11 @@ onBeforeUnmount(() => {
               </div>
             </SCard>
           </div>
-          <SCard v-else-if="!loading" radius="lg" class="py-8 text-center text-xs text-on-surface-variant/50">
+          <SCard
+            v-else-if="!loading"
+            radius="lg"
+            class="py-8 text-center text-xs text-on-surface-variant/50"
+          >
             {{ t("mv.noRelated") }}
           </SCard>
         </aside>
@@ -1117,7 +1133,9 @@ onBeforeUnmount(() => {
   background: transparent;
   color: rgba(255, 255, 255, 0.9);
   cursor: pointer;
-  transition: background-color 150ms ease, transform 120ms ease;
+  transition:
+    background-color 150ms ease,
+    transform 120ms ease;
 }
 
 .mv-ctrl-btn:hover {
@@ -1141,7 +1159,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
 }
 
 .mv-pill-btn:hover {

@@ -163,7 +163,6 @@ const cachedViews = [
 ];
 
 const mainContainerRef = shallowRef<HTMLElement | null>(null);
-const sidebarElRef = ref<HTMLElement | null>(null);
 const playerBarFooterRef = ref<HTMLElement | null>(null);
 let dockGlassObserver: ResizeObserver | null = null;
 let dockGlassTimer: ReturnType<typeof setTimeout> | null = null;
@@ -345,7 +344,6 @@ const playerBarInnerClass = computed(() => {
     <!-- 侧边栏：桌面常驻可折叠；原生竖屏转为左侧抽屉；Liquid Glass 竖屏改为 iOS 26/27 悬浮底栏 -->
     <aside
       v-if="!(isPortrait && isLiquidGlass)"
-      ref="sidebarElRef"
       class="bg-surface-panel overflow-y-auto [contain:layout_style] transition-[width,margin,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
       :class="
         isPortrait

@@ -78,8 +78,9 @@ impl Spectral {
             let chan_wave = &waveform[channel * frames..(channel + 1) * frames];
             let re_base = (channel * 2) * half * CELLS;
             let im_base = (channel * 2 + 1) * half * CELLS;
-            let re_slice = &mut spectrum[re_base..re_base + half * CELLS];
-            let im_slice = &mut spectrum[im_base..im_base + half * CELLS];
+            let (before_im, from_im) = spectrum.split_at_mut(im_base);
+            let re_slice = &mut before_im[re_base..re_base + half * CELLS];
+            let im_slice = &mut from_im[..half * CELLS];
             for cell in 0..CELLS {
                 let cell_start = (cell * HOP) as isize - pad;
                 if cell_start >= 0 && (cell_start as usize + SIZE) <= frames {

@@ -74,7 +74,17 @@ beforeEach(() => {
   );
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation((type: string) =>
-    type === "2d" ? ({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D) : null,
+    type === "2d"
+      ? ({
+          drawImage: vi.fn(),
+          getImageData: (_x: number, _y: number, width: number, height: number) => ({
+            data: new Uint8ClampedArray(width * height * 4),
+            width,
+            height,
+          }),
+          putImageData: vi.fn(),
+        } as unknown as CanvasRenderingContext2D)
+      : null,
   );
   const container = document.createElement("div");
   vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
@@ -83,6 +93,7 @@ beforeEach(() => {
   } as DOMRect);
   document.body.appendChild(container);
   renderer = new AppleMusicBackground(container, "device-modern", errors);
+  renderer.update(state);
 });
 
 afterEach(() => {
@@ -189,6 +200,7 @@ describe("背景会话生命周期", () => {
     } as DOMRect);
     document.body.appendChild(container);
     const classic = new AppleMusicBackground(container, "classic", errors);
+    classic.update(state);
     const loading = classic.setAlbum("classic-cover");
     decodes[0].resolve();
     await loading;
