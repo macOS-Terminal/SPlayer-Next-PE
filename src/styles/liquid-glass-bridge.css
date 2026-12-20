@@ -106,34 +106,43 @@
   }
 }
 
-/* 顶部自适应玻璃导航栏（不覆盖内部子按钮自身的 SVG 折射滤镜） */
+/* 顶部自适应玻璃导航栏（不覆盖内部子按钮自身的 SVG 折射滤镜，克制模糊半径降 GPU 负担） */
 :root[data-ui-style="liquidGlass"] .lg-glass-bar {
-  background: rgba(var(--s-surface-panel, 250 250 252), 0.72) !important;
-  backdrop-filter: blur(22px) saturate(1.7);
-  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  background: rgba(var(--s-surface-panel, 250 250 252), 0.78) !important;
+  backdrop-filter: blur(14px) saturate(1.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  contain: layout style;
 }
 
 :root[data-ui-style="liquidGlass"].dark .lg-glass-bar {
-  background: rgba(var(--s-surface-panel, 20 22 28), 0.66) !important;
+  background: rgba(var(--s-surface-panel, 20 22 28), 0.72) !important;
 }
 
-/* 横屏模式侧边栏固定低透明 Liquid Glass（不随透明度滑块改变，保留通透层次） */
+/* 横屏模式侧边栏：纯色底主题省去无效的全高 backdrop-filter，图片背景模式下按需启用柔和磨砂 */
 :root[data-ui-style="liquidGlass"] .lg-landscape-sidebar {
-  background: rgba(var(--s-surface-panel, 250 250 252), 0.56) !important;
-  backdrop-filter: blur(22px) saturate(1.45);
-  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  background: rgba(var(--s-surface-panel, 250 250 252), 0.86) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     inset 0 -1px 0 rgba(255, 255, 255, 0.1),
     0 12px 32px rgba(0, 0, 0, 0.12);
 }
 
+:root[data-ui-style="liquidGlass"][data-appearance-style="image"] .lg-landscape-sidebar {
+  background: rgba(var(--s-surface-panel, 250 250 252), 0.56) !important;
+  backdrop-filter: blur(16px) saturate(1.45);
+  -webkit-backdrop-filter: blur(16px) saturate(1.45);
+}
+
 :root[data-ui-style="liquidGlass"].dark .lg-landscape-sidebar {
-  background: rgba(20, 22, 28, 0.48) !important;
+  background: rgba(20, 22, 28, 0.84) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
     inset 0 -1px 0 rgba(255, 255, 255, 0.06),
     0 14px 36px rgba(0, 0, 0, 0.3);
+}
+
+:root[data-ui-style="liquidGlass"][data-appearance-style="image"].dark .lg-landscape-sidebar {
+  background: rgba(20, 22, 28, 0.5) !important;
 }
 
 /* 横屏底部播放控制栏 Liquid Glass 容器（薄透深浅磨砂底膜 + 高对比前景文字） */
@@ -245,18 +254,16 @@
   animation: lg-spring-pop-out 0.15s cubic-bezier(0.4, 0, 1, 1) forwards !important;
 }
 
-/* Liquid Glass 模态对话框（SDialog）全域覆盖：对齐 iOS 26 玻璃面板圆角、高光缘与柔和磨砂底膜 */
+/* Liquid Glass 模态对话框（SDialog）：移除全屏遮罩模糊，大尺寸实底弹窗跳过 backdrop-filter 彻底消除滚动掉帧 */
 :root[data-ui-style="liquidGlass"] .lg-dialog-overlay {
-  background: rgba(0, 0, 0, 0.34) !important;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.38) !important;
 }
 
 :root[data-ui-style="liquidGlass"] .lg-dialog-content {
   border-radius: 28px !important;
-  background: rgba(248, 249, 252, 0.78) !important;
-  backdrop-filter: blur(28px) saturate(1.55);
-  -webkit-backdrop-filter: blur(28px) saturate(1.55);
+  background: rgba(248, 249, 252, 0.84) !important;
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
   border: 1px solid rgba(255, 255, 255, 0.72) !important;
   box-shadow:
     0 24px 60px rgba(0, 0, 0, 0.2),
@@ -265,12 +272,19 @@
 }
 
 :root[data-ui-style="liquidGlass"].dark .lg-dialog-content {
-  background: rgba(28, 30, 38, 0.74) !important;
+  background: rgba(28, 30, 38, 0.82) !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
   box-shadow:
     0 26px 68px rgba(0, 0, 0, 0.52),
     inset 0 1.2px 1.2px rgba(255, 255, 255, 0.36),
     inset 0 -1px 1px rgba(0, 0, 0, 0.24) !important;
+}
+
+:root[data-ui-style="liquidGlass"] .lg-dialog-content.lg-dialog-solid {
+  background: rgb(var(--s-surface-alt)) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  contain: layout style;
 }
 
 :root[data-ui-style="liquidGlass"] .lg-dialog-footer button {
@@ -310,9 +324,19 @@
   flex: 1 1 0%;
 }
 
-/* 紧凑型 Kube Liquid Glass 开关与滑块在设置行内按比例柔和缩放 */
+/* 紧凑型 Kube Liquid Glass 开关与滑块在设置行内按比例柔和缩放，闲置时不常驻独立 GPU 合成层 */
 .lg-compact-toggle-host .lg-switch-track {
   transform-origin: right center;
+}
+
+.lg-compact-toggle-host .lg-switch-thumb,
+.lg-compact-slider-host .lg-slider-thumb {
+  will-change: auto;
+}
+
+.lg-compact-toggle-host:active .lg-switch-thumb,
+.lg-compact-slider-host:active .lg-slider-thumb {
+  will-change: transform;
 }
 
 .lg-compact-slider-host .lg-slider-wrap {

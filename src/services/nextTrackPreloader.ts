@@ -25,7 +25,7 @@ export interface NextTrackPreloadResult {
   /** 仅在 AutoMix 就绪时存在，使用当前曲的展示时间轴 */
   autoMixStartMs?: number;
   /** 高克制策略判定的实际过渡模式（例如同专辑连播强制 gapless） */
-  resolvedMode?: "automix" | "hybrid" | "crossfade" | "gapless";
+  resolvedMode?: "automix" | "crossfade" | "gapless";
   source: ResolvedTrackSource | null;
   contextKey: string;
 }
@@ -47,17 +47,15 @@ const EXPLICIT_LIVE_TITLE_RE =
   /[(\[（【][^)\]）】]*\b(live|unplugged|acoustic|orchestra|symphony)\b[^)\]）】]*[)\]）】]|\b(live\s+at|live\s+in|live\s+version|unplugged)\b|现场版|演唱会|不插电|交响乐团|纯音乐/i;
 
 /**
- * 评估 AutoMix / Hybrid 场景是否应高克制回退：整张专辑顺序连播保原味无缝，或摇滚/爵士/古典等曲风改用短平滑淡化
+ * 评估 AutoMix 场景是否应高克制回退：整张专辑顺序连播保原味无缝，或摇滚/爵士/古典等曲风改用短平滑淡化
  * @param currentTrack - 当前曲目
  * @param nextTrack - 下一曲候选
- * @param requestedMode - 用户选择的高级混音模式（`"automix"` 或 `"hybrid"`）
- * @returns 高克制回退的过渡模式与偏好，允许常规混音时返回 `requestedMode`
+ * @returns 高克制回退的过渡模式与偏好，允许常规 AutoMix 时返回 `"automix"`
  */
 const resolveRestrainedTransition = (
   currentTrack: Track | undefined,
   nextTrack: Track,
-  requestedMode: "automix" | "hybrid",
-): { mode: "automix" | "hybrid" | "crossfade" | "gapless"; preference?: "conservative" } => {
+): { mode: "automix" | "crossfade" | "gapless"; preference?: "conservative" } => {
   const status = useStatusStore();
   const media = useMediaStore();
   if (status.shuffleMode !== "on" && currentTrack) {
@@ -90,7 +88,7 @@ const resolveRestrainedTransition = (
   if (UNSUITED_AUTOMIX_GENRE_RE.test(genreText) || EXPLICIT_LIVE_TITLE_RE.test(titleText)) {
     return { mode: "crossfade", preference: "conservative" };
   }
-  return { mode: requestedMode };
+  return { mode: "automix" };
 };
 
 /**
@@ -119,9 +117,7 @@ const buildContextKey = (track: Track): string => {
     settings.player.transitionPreference,
     ...(settings.player.transitionMode === "automix"
       ? [isAutoMixReady(), status.speed, status.pitch, status.currentTrack?.id, status.shuffleMode]
-      : settings.player.transitionMode === "hybrid"
-        ? [status.speed, status.pitch, status.currentTrack?.id, status.shuffleMode]
-        : []),
+      : []),
     settings.player.allowTrialPlay,
     streaming.activeServerId ?? "",
     plugins.list
@@ -355,35 +351,28 @@ export const scheduleNextTrackPreload = (): void => {
       }
       let preparedId: string | undefined;
       let autoMixStartMs: number | undefined;
-      let resolvedMode: "automix" | "hybrid" | "crossfade" | "gapless" | undefined;
+      let resolvedMode: "automix" | "crossfade" | "gapless" | undefined;
       if (source.provider === "local" || source.provider === "download" || source.fromCache) {
-        const isSmartMix =
-          settings.player.transitionMode === "automix" ||
-          settings.player.transitionMode === "hybrid";
-        const effectiveAutoMix = isSmartMix
-          ? resolveRestrainedTransition(
-              status.currentTrack,
-              candidateTrack,
-              settings.player.transitionMode as "automix" | "hybrid",
-            )
-          : null;
+        const effectiveAutoMix =
+          settings.player.transitionMode === "automix"
+            ? resolveRestrainedTransition(status.currentTrack, candidateTrack)
+            : null;
         resolvedMode = effectiveAutoMix?.mode;
         const effectivePreference =
           effectiveAutoMix?.preference ??
           (settings.player.transitionMode !== "none"
             ? settings.player.transitionPreference
             : undefined);
-        const effectiveOptions = isSmartMix
-          ? effectiveAutoMix!.mode === "gapless"
-            ? { mode: "gapless" as const }
-            : effectiveAutoMix!.mode === "crossfade"
-              ? { mode: "crossfade" as const, endMs: candidateTrack.cueEndMs }
-              : effectiveAutoMix!.mode === "hybrid"
-                ? { mode: "hybrid" as const, endMs: candidateTrack.cueEndMs }
+        const effectiveOptions =
+          settings.player.transitionMode === "automix"
+            ? effectiveAutoMix!.mode === "gapless"
+              ? { mode: "gapless" as const }
+              : effectiveAutoMix!.mode === "crossfade"
+                ? { mode: "crossfade" as const, endMs: candidateTrack.cueEndMs }
                 : { mode: "automix" as const, endMs: candidateTrack.cueEndMs }
-          : settings.player.transitionMode === "none"
-            ? { mode: "gapless" as const }
-            : undefined;
+            : settings.player.transitionMode === "none"
+              ? { mode: "gapless" as const }
+              : undefined;
         const result = await window.api.player.prepareNext(
           id,
           source.source,

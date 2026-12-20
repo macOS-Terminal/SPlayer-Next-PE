@@ -19,6 +19,8 @@ const props = defineProps<{
   enableBeat: boolean;
   /** 是否处于横屏沉浸封面形态 */
   immersive?: boolean;
+  /** 色调档位显式指定（auto 时歌词态用竖屏档、沉浸或纯封面用沉浸档） */
+  tonePreset?: "auto" | "portrait" | "landscape" | "immersive";
   /** 节拍振动频率倍率 */
   vibrationFrequency?: number;
   /** 模糊强度倍率 */
@@ -84,6 +86,7 @@ function syncState(): void {
     flowSpeed: props.flowSpeed,
     renderScale: props.renderScale,
     immersive: props.immersive,
+    tonePreset: props.tonePreset,
     vibrationFrequency: props.vibrationFrequency,
     blurStrength: props.blurStrength,
     colorExtraction: props.colorExtraction,
@@ -140,6 +143,7 @@ watch(
     props.renderScale,
     props.enableBeat,
     props.immersive,
+    props.tonePreset,
     props.vibrationFrequency,
     props.blurStrength,
     props.colorExtraction,

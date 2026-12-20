@@ -23,6 +23,7 @@ onBeforeUnmount(() => unsubscribe());
     v-model:open="open"
     :width="isCompact ? 'calc(100vw - 16px)' : 'min(1024px, calc(100vw - 40px))'"
     :height="isCompact ? '86vh' : '75vh'"
+    solid-surface
     destroy-on-close
   >
     <Suspense>

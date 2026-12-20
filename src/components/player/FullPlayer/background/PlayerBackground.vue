@@ -95,44 +95,48 @@ let currentLayerIndex = 0;
 let preloadImg: HTMLImageElement | null = null;
 let switchToken = 0;
 
-watch([() => media.track?.cover, () => status.isPlayerExpanded], ([newCover, expanded]) => {
-  const targetCover = newCover || DEFAULT_COVER;
-  // 相同不切换
-  if (blurLayers[currentLayerIndex].src === targetCover) return;
-  const token = ++switchToken;
+watch(
+  [() => media.track?.cover, () => status.isPlayerExpanded, bgType],
+  ([newCover, expanded, currentBgType]) => {
+    if (currentBgType !== "blur" && currentBgType !== "animation") return;
+    const targetCover = newCover || DEFAULT_COVER;
+    // 相同不切换
+    if (blurLayers[currentLayerIndex].src === targetCover) return;
+    const token = ++switchToken;
 
-  if (preloadImg) {
-    preloadImg.src = "";
-    preloadImg = null;
-  }
-  const nextIndex = currentLayerIndex === 0 ? 1 : 0;
-  const switchLayer = (src: string) => {
-    if (token !== switchToken) return;
-    preloadImg = null;
-    // 收起时直接替换当前图层，避免下次展开残留旧封面
-    if (!expanded) {
-      blurLayers[currentLayerIndex].src = src;
-      return;
+    if (preloadImg) {
+      preloadImg.src = "";
+      preloadImg = null;
     }
-    blurLayers[nextIndex].src = src;
-    nextTick(() => {
+    const nextIndex = currentLayerIndex === 0 ? 1 : 0;
+    const switchLayer = (src: string) => {
       if (token !== switchToken) return;
-      requestAnimationFrame(() => {
+      preloadImg = null;
+      // 收起时直接替换当前图层，避免下次展开残留旧封面
+      if (!expanded) {
+        blurLayers[currentLayerIndex].src = src;
+        return;
+      }
+      blurLayers[nextIndex].src = src;
+      nextTick(() => {
         if (token !== switchToken) return;
-        blurLayers[nextIndex].active = true;
-        blurLayers[currentLayerIndex].active = false;
-        currentLayerIndex = nextIndex;
+        requestAnimationFrame(() => {
+          if (token !== switchToken) return;
+          blurLayers[nextIndex].active = true;
+          blurLayers[currentLayerIndex].active = false;
+          currentLayerIndex = nextIndex;
+        });
       });
-    });
-  };
-  const img = new Image();
-  preloadImg = img;
-  img.src = targetCover;
-  img
-    .decode()
-    .then(() => switchLayer(targetCover))
-    .catch(() => switchLayer(DEFAULT_COVER));
-});
+    };
+    const img = new Image();
+    preloadImg = img;
+    img.src = targetCover;
+    img
+      .decode()
+      .then(() => switchLayer(targetCover))
+      .catch(() => switchLayer(DEFAULT_COVER));
+  },
+);
 
 onBeforeUnmount(() => {
   clearTimeout(previewHideTimer);

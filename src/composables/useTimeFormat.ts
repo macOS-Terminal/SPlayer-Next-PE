@@ -1,3 +1,4 @@
+import type { MaybeRefOrGetter } from "vue";
 import { useSettingsStore } from "@/stores/settings";
 import { useStatusStore } from "@/stores/status";
 import { formatTime } from "@/utils/time";
@@ -16,11 +17,17 @@ const timeFormatConfig: Record<TimeFormat, [TimeDisplayType, TimeDisplayType]> =
 // 所有的歌曲播放时间显示格式
 const timeFormats = Object.keys(timeFormatConfig) as TimeFormat[];
 
+export interface UseTimeFormatOptions {
+  /** 为真时暂停订阅高频播放进度，保留上次格式化文本（用于后台隐藏底栏省去无效重绘） */
+  paused?: MaybeRefOrGetter<boolean>;
+}
+
 /**
  * 歌曲播放时间格式化
  * 支持点击切换时间显示格式（已播放/总时长、剩余/总时长、已播放/剩余）
+ * @param options - 可选暂停配置
  */
-export const useTimeFormat = () => {
+export const useTimeFormat = (options?: UseTimeFormatOptions) => {
   const statusStore = useStatusStore();
   const settingsStore = useSettingsStore();
 
@@ -28,20 +35,27 @@ export const useTimeFormat = () => {
    * 获取时间显示字符串
    * @param index - 值在 timeFormatConfig 的数组中的 index
    */
-  const useTimeDisplay = (index: 0 | 1) =>
-    computed(() => {
+  const useTimeDisplay = (index: 0 | 1) => {
+    let cached = "0:00";
+    return computed(() => {
+      if (options?.paused && toValue(options.paused)) return cached;
       const display = timeFormatConfig[settingsStore.player.timeFormat][index];
       switch (display) {
         case "current":
-          return formatTime(statusStore.position);
+          cached = formatTime(statusStore.position);
+          break;
         case "total":
-          return formatTime(statusStore.duration);
+          cached = formatTime(statusStore.duration);
+          break;
         case "remaining":
-          return "-" + formatTime(statusStore.duration - statusStore.position);
+          cached = "-" + formatTime(statusStore.duration - statusStore.position);
+          break;
         default:
-          return "";
+          cached = "";
       }
+      return cached;
     });
+  };
 
   /** 切换时间格式 */
   const toggleTimeFormat = () => {

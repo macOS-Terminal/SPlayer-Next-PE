@@ -83,9 +83,6 @@ vi.mock("@main/services/playerPreload", () => ({
   takeTransitionReady: vi.fn(),
   setCurrentTransitionRange: vi.fn(),
   getTransitionEndMs: (end: number) => end,
-  getPreparedAutoMixPlan: vi.fn(),
-  getPreparedHybridPlan: vi.fn(),
-  installPreparedAutoMixStems: vi.fn(),
 }));
 vi.mock("@main/utils/logger", () => ({
   playerLog: { info: vi.fn(), debug: vi.fn(), error: vi.fn() },

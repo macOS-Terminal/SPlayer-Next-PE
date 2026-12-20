@@ -1,7 +1,9 @@
 import { BackgroundGpu } from "./gpu";
+import type { TonePreset } from "./gpu";
 import type { BackgroundVariant } from "./mesh";
 
 export type { BackgroundVariant } from "./mesh";
+export type { TonePreset } from "./gpu";
 
 export interface BackgroundState {
   visible: boolean;
@@ -14,6 +16,8 @@ export interface BackgroundState {
   light: boolean;
   /** 是否处于横屏沉浸封面形态（匹配 iPhone Duo 色调） */
   immersive?: boolean;
+  /** 色调档位显式指定（auto 时竖屏/歌词态用竖屏档，沉浸或纯封面用沉浸档） */
+  tonePreset?: TonePreset;
   /** 节拍振动频率倍率（默认 1.0，缩放外部脉冲衰减） */
   vibrationFrequency?: number;
   /** 模糊强度倍率（默认 1.0） */
@@ -530,6 +534,7 @@ export class AppleMusicBackground {
     const wasPlaying = this.state.playing;
     const prevHasLyrics = this.state.hasLyrics;
     const prevImmersive = this.state.immersive;
+    const prevTonePreset = this.state.tonePreset;
     const prevBlur = this.state.blurStrength;
     const prevExtraction = this.state.colorExtraction;
     const prevSat = this.state.saturationScale;
@@ -545,6 +550,7 @@ export class AppleMusicBackground {
 
     if (
       next.immersive !== prevImmersive ||
+      next.tonePreset !== prevTonePreset ||
       next.blurStrength !== prevBlur ||
       next.colorExtraction !== prevExtraction ||
       next.saturationScale !== prevSat
@@ -896,6 +902,7 @@ export class AppleMusicBackground {
           spectrum: [effectiveBeat, this.beatLevel, effectiveBeat],
           artworkTint: this.blendedTint,
           immersive: Boolean(this.state.immersive),
+          tonePreset: this.state.tonePreset,
           blurStrength: this.state.blurStrength ?? 1.0,
           colorExtraction: this.state.colorExtraction ?? 1.0,
           saturationScale: this.state.saturationScale ?? 1.0,

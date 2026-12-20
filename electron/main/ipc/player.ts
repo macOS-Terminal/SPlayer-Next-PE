@@ -5,7 +5,6 @@ import {
   setCurrentTransitionRange,
   getTransitionEndMs,
   getPreparedAutoMixPlan,
-  getPreparedHybridPlan,
   installPreparedAutoMixStems,
 } from "@main/services/playerPreload";
 import { extname } from "node:path";
@@ -298,11 +297,9 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
                 ? "持续低能量"
                 : event.transitionReason === "planned"
                   ? "AutoMix 计划落点"
-                  : event.transitionReason === "hybrid"
-                    ? "Hybrid 智能混音"
-                    : event.transitionReason === "eof"
-                      ? "当前曲播放结束"
-                      : "最迟交接边界",
+                  : event.transitionReason === "eof"
+                    ? "当前曲播放结束"
+                    : "最迟交接边界",
             plannedFadeSeconds: event.transitionFadeSeconds,
           });
         }
@@ -313,11 +310,9 @@ const registerNativeEvents = (inst: InstanceType<AudioEngineModule["AudioPlayer"
             mode:
               event.transitionMode === "automix"
                 ? "automix"
-                : event.transitionMode === "hybrid"
-                  ? "hybrid"
-                  : event.transitionMode === "gapless"
-                    ? "gapless"
-                    : "crossfade",
+                : event.transitionMode === "gapless"
+                  ? "gapless"
+                  : "crossfade",
           },
         } as const;
         sendToMain("player:event", transitionEvent);
@@ -501,11 +496,9 @@ export const registerPlayerIpc = (): void => {
     ): Promise<PreparedTrackResult> => {
       const ready = await prepareNextTrack(id, source, startMs, preference, options);
       const plan = ready ? getPreparedAutoMixPlan(id) : undefined;
-      const hybridPlan = ready ? getPreparedHybridPlan(id) : undefined;
-      const plannedStartMs = plan?.outStartMs ?? hybridPlan?.outStartMs;
       return {
         ready,
-        autoMixStartMs: plannedStartMs != null ? toDisplayPositionMs(plannedStartMs) : undefined,
+        autoMixStartMs: plan ? toDisplayPositionMs(plan.outStartMs) : undefined,
       };
     },
   );
@@ -525,15 +518,12 @@ export const registerPlayerIpc = (): void => {
       const current = getPlayer();
       try {
         const automix = mode === "automix" ? getPreparedAutoMixPlan(id) : undefined;
-        const hybrid = mode === "hybrid" ? getPreparedHybridPlan(id) : undefined;
         if (
           mode === "automix" &&
           (!automix ||
             !canAutoMix(current.getSpeed(), current.getPitch()) ||
             !(await installPreparedAutoMixStems(id)))
         )
-          return { success: false };
-        if (mode === "hybrid" && (!hybrid || !canAutoMix(current.getSpeed(), current.getPitch())))
           return { success: false };
         const streamingSource =
           options.meta?.source === "streaming"
@@ -577,7 +567,6 @@ export const registerPlayerIpc = (): void => {
               }
             : undefined,
           mode === "gapless" ? true : undefined,
-          ...(mode === "hybrid" ? [true] : []),
         );
         if (seq !== loadSeq || current !== getPlayer()) return { success: false };
         if (!meta) {

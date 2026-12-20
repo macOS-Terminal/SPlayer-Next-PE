@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useThemeStore } from "@/stores/theme";
+
 type MetricKind = "fps" | "ms" | "mem";
 
 interface Metric {
@@ -54,7 +56,25 @@ const availableKinds = computed<MetricKind[]>(() =>
 );
 
 const canvas = ref<HTMLCanvasElement>();
+const visibility = useDocumentVisibility();
+const theme = useThemeStore();
 let ctx: CanvasRenderingContext2D | null = null;
+let cachedFillStyle = "#ffffff";
+
+/** 刷新画布柱状图颜色缓存（避免每秒调用 getComputedStyle 触发样式重算） */
+const syncCanvasColor = (): void => {
+  if (!canvas.value) return;
+  cachedFillStyle = getComputedStyle(canvas.value).color || "#ffffff";
+};
+
+watch(
+  () => theme.isDark,
+  () => {
+    syncCanvasColor();
+    draw();
+  },
+  { flush: "post" },
+);
 
 const refreshDisplay = (): void => {
   const m = metrics[kind.value];
@@ -82,7 +102,7 @@ const draw = (): void => {
   const min = m.min === Infinity ? 0 : m.min;
   const max = m.max || 1;
   const range = max - min || 1;
-  ctx.fillStyle = getComputedStyle(canvas.value).color;
+  ctx.fillStyle = cachedFillStyle;
   const step = w / HISTORY_SIZE;
   for (let index = 0; index < m.history.length; index++) {
     const value = m.history[index];
@@ -166,14 +186,39 @@ const onPointerUp = (event: PointerEvent): void => {
   if (!moved) cycle();
 };
 
-onMounted(() => {
-  if (canvas.value) ctx = canvas.value.getContext("2d");
+const startLoop = (): void => {
+  if (rafId || visibility.value !== "visible") return;
+  lastFrame = 0;
+  frames = 0;
   sampleStart = performance.now();
   rafId = requestAnimationFrame(tick);
+};
+
+const stopLoop = (): void => {
+  if (!rafId) return;
+  cancelAnimationFrame(rafId);
+  rafId = 0;
+};
+
+watch(visibility, (state) => {
+  if (state === "visible") {
+    syncCanvasColor();
+    startLoop();
+  } else {
+    stopLoop();
+  }
+});
+
+onMounted(() => {
+  if (canvas.value) {
+    ctx = canvas.value.getContext("2d");
+    syncCanvasColor();
+  }
+  startLoop();
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(rafId);
+  stopLoop();
 });
 </script>
 

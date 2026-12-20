@@ -552,7 +552,6 @@
     "next": "Next",
     "transitioning": "Crossfade",
     "automixing": "AutoMix",
-    "hybridMixing": "Hybrid AutoMix",
     "automix": "AutoMix",
     "backToCover": "Back to Cover",
     "heartMode": {
@@ -1098,8 +1097,7 @@
       "description": "Adjust how songs sound when they change",
       "none": "No transition",
       "crossfade": "Crossfade",
-      "automix": "AutoMix",
-      "hybrid": "Hybrid AutoMix"
+      "automix": "AutoMix"
     },
     "automixCrossfadeFallback": {
       "label": "Crossfade when mixing fails",
@@ -1803,7 +1801,7 @@
       "solid": "Solid",
       "animation": "Fluid",
       "appleMusicClassic": "Apple Music Classic",
-      "appleMusicModern": "Apple Music (New)"
+      "appleMusicModern": "Apple Music"
     },
     "playerBgRenderer": {
       "label": "Render Engine",
@@ -1839,7 +1837,7 @@
     },
     "playerBgBlurStrength": {
       "label": "Blur Strength",
-      "description": "Scale the Gaussian blur radius for the new Apple Music background (1.0 matches original)"
+      "description": "Scale the Gaussian blur radius for the Apple Music background (1.0 matches original)"
     },
     "playerBgColorExtraction": {
       "label": "Color Grading Strength",
@@ -1847,7 +1845,7 @@
     },
     "playerBgSaturationScale": {
       "label": "Color Saturation",
-      "description": "Adjust saturation extrapolation scale for the new Apple Music background (1.0 matches original)"
+      "description": "Adjust saturation extrapolation scale for the Apple Music background (1.0 matches original)"
     },
     "playerLayout": {
       "label": "Player Layout",

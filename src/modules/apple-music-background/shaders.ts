@@ -3,7 +3,7 @@
  *
  * 1. device-modern（Apple Music 新版）：iOS 27.3 统一渲染管线
  *    3 层全屏旋转封面叠放（RGBA16F）→ 预计算双线性高斯模糊 → Catmull-Clark 网格形变 / 平铺
- *    + 白 scrim → ColorMonochrome 主色单色化 → 32³ ArtworkLUT → 底部/顶部/径向遮罩 → 1/255 抖动
+ *    + 白 scrim → 32³ ArtworkLUT →（可选 ColorMonochrome，默认关闭）→ 底部/顶部/径向遮罩 → 1/255 抖动
  * 2. classic（Apple Music 经典版）：完整保留原有 4 色单 Pass 域扭曲流体着色器
  */
 
@@ -154,7 +154,7 @@ void main() {
 
 /**
  * 新版输出片元着色器（1:1 复刻 finish_pixel）
- * 反预乘 → 白 scrim → ColorMonochrome 主色单色化 → 32³ ArtworkLUT → 底部/顶部/径向遮罩 → 1/255 抖动
+ * 反预乘 → 白 scrim → 32³ ArtworkLUT →（可选 ColorMonochrome，默认关闭）→ 底部/顶部/径向遮罩 → 1/255 抖动
  */
 export const warpFragment = `#version 300 es
 precision highp float;
@@ -205,18 +205,19 @@ void main() {
   // 白 scrim
   col = mix(col, vec3(1.0), clamp(u_white, 0.0, 1.0));
 
-  // ColorMonochrome：基于封面饱和度加权主色的单色化混合
-  float mono = clamp(u_monoMix, 0.0, 1.0);
-  if (mono > 0.001) {
-    float gray = dot(col, LUMA);
-    col = mix(col, clamp(vec3(gray) * u_tint, vec3(0.0), vec3(1.0)), mono);
-  }
-
-  // 内置 32³ ArtworkLUT 硬件三线性调色
+  // 内置 32³ ArtworkLUT 硬件三线性调色（真机 pinch_fragment 输出阶段满强度执行，位于后处理之前）
   if (u_lutMix > 0.001) {
     vec3 uvw = clamp(col, vec3(0.0), vec3(1.0));
     vec3 graded = texture(u_lut, uvw).rgb;
     col = mix(col, graded, clamp(u_lutMix, 0.0, 1.0));
+  }
+
+  // 可选 ColorMonochrome 单色化（真机 pinch_fragment 反汇编确认无此阶段；默认 monoMix=0 关闭，
+  // 仅保留接口用于兼容旧参数；若开启须位于 ArtworkLUT 之后）
+  float mono = clamp(u_monoMix, 0.0, 1.0);
+  if (mono > 0.001) {
+    float gray = dot(col, LUMA);
+    col = mix(col, clamp(vec3(gray) * u_tint, vec3(0.0), vec3(1.0)), mono);
   }
 
   // WebGL gl_FragCoord 原点在左下角，翻转为与 Metal/WGSL 一致的上原点像素坐标

@@ -49,20 +49,31 @@ const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
   }
 });
 
-/** 仅在歌词实际可见时推送时间并运行渲染器 */
+/** 仅在歌词实际可见时推送时间并运行渲染器；暂停期间停掉高频 RAF，仅在手动拖动进度或偏移时同步 */
 const syncActivity = (): void => {
   if (lyricMounted.value && contentActive.value && props.visible) {
     lastSentLyricMs = -1;
     lyricRef.value?.setCurrentTime(lyricTimeMs());
     lyricRef.value?.resume();
-    startTick();
+    if (status.isPlaying) startTick();
+    else stopTick();
   } else {
     stopTick();
     lyricRef.value?.freeze();
   }
 };
 
-watch([lyricMounted, contentActive, () => props.visible], syncActivity, { flush: "post" });
+watch([lyricMounted, contentActive, () => props.visible, () => status.isPlaying], syncActivity, {
+  flush: "post",
+});
+
+// 暂停状态下拖动进度条或调节歌词偏移时单次同步目标时间
+watch([() => status.position, () => status.lyricOffsetMs], () => {
+  if (status.isPlaying || !lyricMounted.value || !contentActive.value || !props.visible) return;
+  const targetMs = lyricTimeMs();
+  lastSentLyricMs = targetMs;
+  lyricRef.value?.setCurrentTime(targetMs, true);
+});
 
 /** 引擎完成首次布局后同步运行状态并通知壳层 */
 const onReady = (): void => {
@@ -195,6 +206,7 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
 
 <style scoped>
 .lyric-area {
+  contain: layout style;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
   -webkit-mask-image: linear-gradient(
     180deg,

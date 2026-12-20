@@ -22,7 +22,6 @@ vi.mock("@main/services/engine", () => ({
     getSpeed: mocks.speed,
     getPitch: mocks.pitch,
     installAutoMixStems: mocks.stems,
-    prepareHybridTransition: vi.fn().mockResolvedValue(null),
   }),
 }));
 vi.mock("@main/services/songCache", () => ({

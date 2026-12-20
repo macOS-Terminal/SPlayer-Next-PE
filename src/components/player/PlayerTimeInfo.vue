@@ -18,7 +18,9 @@ const isSpeedActive = computed(() => speed.value !== 1.0);
 /** 是否开启 AB 循环 */
 const isAbLoopActive = computed(() => abLoop.value.enable);
 
-const { timeDisplay, toggleTimeFormat } = useTimeFormat();
+const { timeDisplay, toggleTimeFormat } = useTimeFormat({
+  paused: () => status.isPlayerExpanded,
+});
 
 /** 倍速面板 */
 const speedOpen = ref(false);
@@ -54,9 +56,7 @@ const abLoopOpen = ref(false);
           {{
             status.transitionMode === "automix"
               ? $t("player.automixing")
-              : status.transitionMode === "hybrid"
-                ? $t("player.hybridMixing")
-                : $t("player.transitioning")
+              : $t("player.transitioning")
           }}
         </span>
       </Transition>

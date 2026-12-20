@@ -31,6 +31,8 @@ export interface SDialogProps {
   destroyOnClose?: boolean;
   /** 自定义固定层级 */
   zIndex?: number;
+  /** 内容完全不透明覆盖弹窗内部时关闭容器级 backdrop-filter（避免大型设置弹窗滚动掉帧） */
+  solidSurface?: boolean;
 }
 
 const props = withDefaults(defineProps<SDialogProps>(), {
@@ -41,6 +43,7 @@ const props = withDefaults(defineProps<SDialogProps>(), {
   height: "auto",
   lazy: true,
   destroyOnClose: false,
+  solidSurface: false,
 });
 
 const DESTROY_DELAY_MS = 180;
@@ -63,11 +66,14 @@ let destroyTimer: ReturnType<typeof setTimeout> | undefined;
 const { zIndex: activeZIndex, onOpenChange } = usePopupZIndex(toRef(props, "zIndex"));
 const settings = useSettingsStore();
 
-/** 为 Liquid Glass 模式下的弹窗容器挂载光学折射滤镜 */
+/** 为 Liquid Glass 模式下的紧凑弹窗容器按需挂载光学折射滤镜（大尺寸实底弹窗跳过高开销 SVG 置换滤镜） */
 const onDialogMounted = (vnode: { el?: unknown }): void => {
   const el = vnode.el instanceof HTMLElement ? vnode.el : null;
-  if (!el || settings.appearance.uiStyle !== "liquidGlass") return;
-  requestAnimationFrame(() => applyExactGlass(el, "popoverMenu", { maxRadius: 28, fixed: true }));
+  if (!el || props.solidSurface || settings.appearance.uiStyle !== "liquidGlass") return;
+  requestAnimationFrame(() => {
+    if (el.offsetWidth > 560 || el.offsetHeight > 480) return;
+    applyExactGlass(el, "popoverMenu", { maxRadius: 28, fixed: true });
+  });
 };
 
 /** 弹窗销毁前释放光学折射滤镜 */
@@ -139,6 +145,7 @@ const setOpen = (val: boolean): void => {
         :style="[containerStyle, { zIndex: activeZIndex }]"
         :class="[
           'lg-dialog-content fixed left-1/2 -translate-x-1/2',
+          solidSurface && 'lg-dialog-solid',
           top ? '' : 'top-1/2 -translate-y-1/2',
           'rounded-xl shadow-xl overflow-hidden',
           'flex flex-col',

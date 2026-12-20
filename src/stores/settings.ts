@@ -607,11 +607,7 @@ export const useSettingsStore = defineStore(
         if (!isImmersiveMode(player.landscapeImmersiveCover)) {
           player.landscapeImmersiveCover = "dynamic";
         }
-        if (
-          player.transitionMode !== "crossfade" &&
-          player.transitionMode !== "automix" &&
-          player.transitionMode !== "hybrid"
-        ) {
+        if (player.transitionMode !== "crossfade" && player.transitionMode !== "automix") {
           player.transitionMode = "none";
         }
         if (

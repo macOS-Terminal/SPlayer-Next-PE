@@ -90,10 +90,7 @@ const toggleAutoplayHeart = (): void => {
   }
 };
 
-const isAutoMix = computed(
-  () =>
-    settings.player.transitionMode === "automix" || settings.player.transitionMode === "hybrid",
-);
+const isAutoMix = computed(() => settings.player.transitionMode === "automix");
 
 /** 切换队列头部 AutoMix 智能混音模式 */
 const toggleAutoMix = (): void => {

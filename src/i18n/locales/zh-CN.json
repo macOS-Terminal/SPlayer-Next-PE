@@ -552,7 +552,6 @@
     "next": "下一首",
     "transitioning": "过渡",
     "automixing": "智能混音",
-    "hybridMixing": "Hybrid 混音",
     "automix": "AutoMix",
     "backToCover": "返回封面",
     "heartMode": {
@@ -1098,8 +1097,7 @@
       "description": "调整歌曲在交替时的播放效果",
       "none": "无过渡",
       "crossfade": "交叉过渡",
-      "automix": "AutoMix 智能混音",
-      "hybrid": "Hybrid 混音"
+      "automix": "AutoMix 智能混音"
     },
     "automixCrossfadeFallback": {
       "label": "无法混音时交叉过渡",
@@ -1803,7 +1801,7 @@
       "solid": "纯色",
       "animation": "流体",
       "appleMusicClassic": "Apple Music 经典",
-      "appleMusicModern": "Apple Music 新版"
+      "appleMusicModern": "Apple Music"
     },
     "playerBgRenderer": {
       "label": "渲染引擎",
@@ -1839,7 +1837,7 @@
     },
     "playerBgBlurStrength": {
       "label": "模糊强度",
-      "description": "线性调节新版 Apple Music 背景的高斯模糊半径（1.0 为原版）"
+      "description": "线性调节 Apple Music 背景的高斯模糊半径（1.0 为原版）"
     },
     "playerBgColorExtraction": {
       "label": "封面取色强度",
@@ -1847,7 +1845,7 @@
     },
     "playerBgSaturationScale": {
       "label": "色彩饱和度",
-      "description": "调节新版 Apple Music 背景的饱和度外插倍率（1.0 为原版）"
+      "description": "调节 Apple Music 背景的饱和度外插倍率（1.0 为原版）"
     },
     "playerLayout": {
       "label": "播放器布局",

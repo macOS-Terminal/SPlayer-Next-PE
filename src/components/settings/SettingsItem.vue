@@ -91,17 +91,17 @@ const descriptionText = computed(() =>
 </script>
 
 <template>
-  <div v-if="isVisible" :id="`setting-${item.key}`">
+  <div v-if="isVisible" :id="`setting-${item.key}`" class="[contain:layout_style]">
     <component
       :is="item.component"
       v-if="item.type === 'custom' && item.fullWidth && item.component"
       v-bind="item.componentProps"
-      class="transition-all duration-300"
+      class="transition-[background-color,border-color,box-shadow] duration-200"
       :class="highlightKey === item.key ? 'animate-highlight-pulse' : ''"
     />
     <div
       v-else
-      class="flex rounded-xl bg-surface-panel border border-solid border-outline-variant/15 transition-all duration-300"
+      class="flex rounded-xl bg-surface-panel border border-solid border-outline-variant/15 transition-[background-color,border-color,box-shadow] duration-200"
       :class="[
         isCompact && !isInlineControl
           ? 'flex-col items-stretch gap-2.5 px-3.5 py-3'

@@ -35,8 +35,16 @@ const isIosGlassHome = computed(
 
 const homeProfileOrbRef = ref<HTMLElement | null>(null);
 const homeHeroPlayRef = ref<HTMLElement | null>(null);
-useLiquidGlassEl(homeProfileOrbRef, { filterId: "lgIos27Circle", force: isIosGlassHome });
-useLiquidGlassEl(homeHeroPlayRef, { filterId: "lgIos27Circle", force: isIosGlassHome });
+useLiquidGlassEl(homeProfileOrbRef, {
+  filterId: "lgIos27Circle",
+  force: isIosGlassHome,
+  fixed: false,
+});
+useLiquidGlassEl(homeHeroPlayRef, {
+  filterId: "lgIos27Circle",
+  force: isIosGlassHome,
+  fixed: false,
+});
 
 /** 头部 */
 const { greetingTitle, greetingSub, headerStats, load: loadHeader } = useHomeHeader();
@@ -316,7 +324,7 @@ const onHomeContextGuard = (event: MouseEvent): void => {
               <button
                 v-if="getTrackMvId(item.track)"
                 type="button"
-                class="absolute right-2 top-2 rounded-md border border-solid border-white/25 bg-black/58 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white backdrop-blur-sm cursor-pointer transition-transform active:scale-95"
+                class="absolute right-2 top-2 rounded-md border border-solid border-white/25 bg-black/68 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white cursor-pointer transition-transform active:scale-95"
                 :title="t('songList.context.watchMv')"
                 @click.stop="openTrackMv(item.track)"
               >

@@ -19,12 +19,20 @@ const fav = useFavorite();
 const { position, duration } = storeToRefs(status);
 const { formatTooltip, snapToNearestLyric } = useProgressLyric();
 
+/** 全屏播放器覆盖期间暂停响应高频进度，防止隐藏底栏在后台持续重绘 */
+let cachedBarPosition = position.value;
+const barPosition = computed(() => {
+  if (status.isPlayerExpanded) return cachedBarPosition;
+  cachedBarPosition = position.value;
+  return cachedBarPosition;
+});
+
 const { isCompact } = useResponsiveLayout();
 const { isPortrait } = usePortraitMode();
 /** 竖屏迷你胶囊进度百分比 */
 const portraitProgressPercent = computed(() => {
   if (!duration.value || duration.value <= 0) return "0%";
-  return `${Math.min(100, Math.max(0, (position.value / duration.value) * 100))}%`;
+  return `${Math.min(100, Math.max(0, (barPosition.value / duration.value) * 100))}%`;
 });
 /** 浮动模式或窄窗口统一使用紧凑布局 */
 const useCompactLayout = computed(
@@ -155,7 +163,7 @@ const {
         </div>
       </div>
       <SSlider
-        :model-value="position"
+        :model-value="barPosition"
         :glow="status.transitioning"
         :min="0"
         :max="duration"
@@ -179,7 +187,7 @@ const {
   <div v-else class="relative h-full">
     <div class="absolute left-0 right-0 top-0 -translate-y-1/2 z-10">
       <SSlider
-        :model-value="position"
+        :model-value="barPosition"
         :glow="status.transitioning"
         :min="0"
         :max="duration"

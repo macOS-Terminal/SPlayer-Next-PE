@@ -35,7 +35,7 @@ const actualFallback = computed(() => (props.type === "artist" ? artistFallback 
 
 <template>
   <div
-    class="cursor-pointer group rounded-xl transition-colors duration-300"
+    class="cursor-pointer group rounded-xl transition-colors duration-300 [contain:layout_style]"
     :class="type !== 'artist' ? 'hover:bg-primary/10' : ''"
     @click="handleClick"
   >

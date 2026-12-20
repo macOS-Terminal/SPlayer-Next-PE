@@ -23,12 +23,14 @@ export const useImmersiveMode = (isPlayerExpanded: Ref<boolean>) => {
   const immersive = ref(false);
   const barHovered = ref(false);
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastMoveArmAt = 0;
 
   const enabled = computed(() => settings.player.autoImmersive && isPlayerExpanded.value);
 
   const armIdle = (): void => {
     clearTimeout(idleTimer);
     immersive.value = false;
+    lastMoveArmAt = performance.now();
     if (!enabled.value) return;
     idleTimer = setTimeout(() => {
       if (!barHovered.value && !document.querySelector(".lg-menu-portal.open")) {
@@ -49,8 +51,11 @@ export const useImmersiveMode = (isPlayerExpanded: Ref<boolean>) => {
     immersive.value = true;
   };
 
+  /** 节流鼠标移动重置，避免每次像素移动反复重建定时器 */
   const onMainMove = (): void => {
-    if (!barHovered.value) armIdle();
+    if (barHovered.value) return;
+    if (!immersive.value && performance.now() - lastMoveArmAt < 120) return;
+    armIdle();
   };
 
   const onBarEnter = (): void => {

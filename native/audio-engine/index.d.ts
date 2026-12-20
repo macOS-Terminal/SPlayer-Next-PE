@@ -150,20 +150,6 @@ export declare class AudioPlayer {
    */
   installAutoMixStems(id: string, source: string, window: JsAutoMixStemWindow): Promise<boolean>
   /**
-   * 在后台纯 Rust 分析并预渲染相邻两曲的 Hybrid 过渡桥段 PCM，零模型下载、零回调分配
-   * @param id - 预载槽位标识
-   * @param currentSource - 当前曲本地或已缓存音频路径
-   * @param currentStartSeconds - 当前曲有效起点（秒）
-   * @param currentEndSeconds - 当前曲有效终点（秒）
-   * @param nextSource - 下一曲本地或已缓存音频路径
-   * @param nextStartSeconds - 下一曲有效起点（秒）
-   * @param nextEndSeconds - 下一曲有效终点（秒）
-   * @param albumContinuous - 是否为同专辑连续曲目（为 true 时返回 null 走无损 gapless）
-   * @param matchLoudness - 是否启用 BS.1770 响度对齐
-   * @returns 成功预渲染时返回交接锚点与计划信息，不适用时返回 null
-   */
-  prepareHybridTransition(id: string, currentSource: string, currentStartSeconds: number, currentEndSeconds: number | undefined | null, nextSource: string, nextStartSeconds: number, nextEndSeconds?: number | undefined | null, albumContinuous?: boolean | undefined | null, matchLoudness?: boolean | undefined | null): Promise<JsHybridTransitionPlan | null>
-  /**
    * 在独立槽位中打开本地文件并提前解码，不改变当前歌曲或占用第二条输出流
    * @param id - 用于取消和消费预载资源的任务标识
    * @param source - 本地音频文件或已完成下载的缓存文件路径
@@ -203,7 +189,7 @@ export declare class AudioPlayer {
    * @param gapless - 是否在源音频结束时直接接续
    * @returns 成功交接时返回下一曲元信息，槽位失效时返回空值
    */
-  transitionToPrepared(id: string, source: string, remainingSeconds: number, preference: string, nextEndSeconds?: number | undefined | null, currentEndSeconds?: number | undefined | null, automix?: JsAutoMixPlan | undefined | null, gapless?: boolean | undefined | null, hybrid?: boolean | undefined | null): Promise<JsMusicMetadata | null>
+  transitionToPrepared(id: string, source: string, remainingSeconds: number, preference: string, nextEndSeconds?: number | undefined | null, currentEndSeconds?: number | undefined | null, automix?: JsAutoMixPlan | undefined | null, gapless?: boolean | undefined | null): Promise<JsMusicMetadata | null>
   /** 创建新的播放器实例 */
   constructor()
 }
@@ -241,16 +227,6 @@ export interface FileRecord {
 
 /** 初始化原生日志系统。重复调用是无害的（HMR 重载时主进程可能多次注入） */
 export declare function initLogger(logDir: string, isDev: boolean): void
-
-/** 纯 Rust Hybrid 智能混音预渲染计划，供主进程对齐预载起点与触发时机 */
-export interface JsHybridTransitionPlan {
-  kind: string
-  outStartSeconds: number
-  inStartSeconds: number
-  durationSeconds: number
-  score: number
-  reason: string
-}
 
 /** 音频输出设备信息 */
 export interface JsAudioDevice {

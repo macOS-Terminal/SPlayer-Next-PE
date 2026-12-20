@@ -39,11 +39,11 @@ const toggleLyric = (): void => {
 </script>
 
 <template>
-  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表 -->
+  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表，与上方三键 26% / 50% / 74% 垂直居中对齐 -->
   <div
     v-if="props.mode === 'portrait'"
     data-player-layout="bottom-bar"
-    class="app-no-drag flex w-full items-center justify-around px-4"
+    class="app-no-drag grid grid-cols-3 items-center justify-items-center w-[72vw] max-w-[340px] mx-auto"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -51,34 +51,34 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="transition-[opacity,transform] duration-200 active:scale-90 text-white"
+      class="p-1.5 transition-[opacity,transform] duration-200 active:scale-90 text-white"
       :class="
         !hasLyric
-          ? 'opacity-35 apple-portrait-bar-vibrant'
+          ? 'opacity-35'
           : lyricVisible
-            ? 'opacity-95 hover:opacity-100'
-            : 'opacity-70 hover:opacity-95 apple-portrait-bar-vibrant'
+            ? 'opacity-100'
+            : 'opacity-[0.72] hover:opacity-95'
       "
       :disabled="!hasLyric"
       :aria-label="t('player.lyric')"
       :aria-pressed="lyricVisible"
       @click="toggleLyric"
     >
-      <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(34px,9vw,40px)]" />
-      <IconSpAmLyrics v-else class="size-[clamp(34px,9vw,40px)]" />
+      <IconSpAmLyricsActive v-if="lyricVisible" class="size-[30px]" />
+      <IconSpAmLyrics v-else class="size-[30px]" />
     </SButton>
 
     <SButton
       type="cover"
       variant="text"
       size="auto"
-      class="text-white opacity-70 apple-portrait-bar-vibrant pointer-events-none"
+      class="p-1.5 text-white opacity-[0.72] pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-[clamp(32px,8.5vw,38px)]" />
+      <IconSpAmAirdrop class="size-[29px]" />
     </SButton>
 
     <SButton
@@ -86,19 +86,16 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="transition-[opacity,transform] duration-200 active:scale-90 text-white"
-      :class="
-        status.fullQueueOpen
-          ? 'opacity-95 hover:opacity-100'
-          : 'opacity-70 hover:opacity-95 apple-portrait-bar-vibrant'
-      "
+      class="p-1.5 transition-[opacity,transform] duration-200 active:scale-90 text-white"
+      :class="status.fullQueueOpen ? 'opacity-100' : 'opacity-[0.72] hover:opacity-95'"
       :aria-label="t('playlist.title')"
       :aria-pressed="status.fullQueueOpen"
       @click="status.fullQueueOpen = !status.fullQueueOpen"
     >
-      <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(32px,8.5vw,38px)]" />
-      <IconSpAmPlaylist v-else class="size-[clamp(32px,8.5vw,38px)]" />
+      <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[29px]" />
+      <IconSpAmPlaylist v-else class="size-[29px]" />
     </SButton>
+    <span v-else aria-hidden="true" />
   </div>
 
   <!-- 横屏（iPadOS / 桌面）：左下隔空投送，右下歌词 + 播放列表 -->
@@ -163,9 +160,3 @@ const toggleLyric = (): void => {
     </div>
   </div>
 </template>
-
-<style scoped>
-.apple-portrait-bar-vibrant {
-  mix-blend-mode: plus-lighter;
-}
-</style>

@@ -193,14 +193,10 @@ const playerCategory: SettingCategory = {
               value: "automix",
               labelKey: "settings.transitionMode.automix",
             },
-            {
-              value: "hybrid",
-              labelKey: "settings.transitionMode.hybrid",
-            },
           ],
           defaultValue: "none",
           confirm: {
-            when: (next) => next === "crossfade" || next === "automix" || next === "hybrid",
+            when: (next) => next === "crossfade" || next === "automix",
             titleKey: "settings.confirm.highResourceTitle",
             contentKey: "settings.confirm.transitionHighResourceContent",
             type: "warning",
@@ -228,10 +224,7 @@ const playerCategory: SettingCategory = {
               type: "switch",
               binding: { store: "settings", path: "player.automixCrossfadeFallback" },
               defaultValue: true,
-              visible: () => {
-                const mode = useSettingsStore().player.transitionMode;
-                return mode === "automix" || mode === "hybrid";
-              },
+              visible: () => useSettingsStore().player.transitionMode === "automix",
             },
             {
               key: "transitionPreference",

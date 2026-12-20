@@ -100,7 +100,6 @@ impl InnerPlayer {
     }
 
     fn take_for_async_load_inner(&mut self, handle: HttpCancelHandle) -> (OldThreads, u64) {
-        self.clear_hybrid_bridge();
         self.transitioning.store(false, Ordering::Release);
         self.transition_dsp = None;
         // 自增 token：本次 load 的标识；任何并发的更早 commit_loaded 比较时会发现不匹配
@@ -206,7 +205,6 @@ impl InnerPlayer {
     /// 返回 None 表示当前没有解码线程（空闲 / 已停止 / 正在异步加载被 load 取走），
     /// 此时不做任何副作用——尤其不能 bump token，否则会误杀在途的 load
     pub fn take_for_async_seek(&mut self) -> Option<SeekTake> {
-        self.clear_hybrid_bridge();
         self.transitioning.store(false, Ordering::Release);
         self.transition_dsp = None;
         self.decoder_thread.as_ref()?;

@@ -85,6 +85,10 @@ useExternalFileHandler();
 /** 有歌曲信息时显示播放栏 */
 const showPlayerBar = computed(() => !!useMediaStore().track);
 const { isPlayerExpanded } = storeToRefs(status);
+/** 全屏播放器完全覆盖且过渡动画结束后隐藏主壳层，避免底层主界面与底栏继续参与合成 */
+const shellHidden = computed(
+  () => isPlayerExpanded.value && fullPlayerReady.value && !playerTransitionActive.value,
+);
 
 /** 播放页展开状态同步与懒加载 */
 const FullPlayer = defineAsyncComponent(() => import("@/components/player/FullPlayer/index.vue"));
@@ -324,7 +328,10 @@ const playerBarInnerClass = computed(() => {
   <div
     class="player-shell h-screen flex overflow-hidden bg-app text-on-surface transition-[transform,opacity] duration-360 ease-[cubic-bezier(0.25,1,0.35,1)] origin-center"
     :style="playerTransitionActive ? { transition: 'none' } : undefined"
-    :class="isPlayerExpanded && fullPlayerReady ? 'scale-95 opacity-0 pointer-events-none' : ''"
+    :class="[
+      isPlayerExpanded && fullPlayerReady ? 'scale-95 opacity-0 pointer-events-none' : '',
+      shellHidden ? 'invisible' : '',
+    ]"
   >
     <!-- 竖屏侧栏遮罩（仅原生界面启用；iOS 26/27 Liquid Glass 竖屏彻底移除侧边栏） -->
     <Transition name="fade">
@@ -339,7 +346,7 @@ const playerBarInnerClass = computed(() => {
     <aside
       v-if="!(isPortrait && isLiquidGlass)"
       ref="sidebarElRef"
-      class="bg-surface-panel overflow-y-auto transition-[width,margin,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      class="bg-surface-panel overflow-y-auto [contain:layout_style] transition-[width,margin,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
       :class="
         isPortrait
           ? [
@@ -365,7 +372,7 @@ const playerBarInnerClass = computed(() => {
       <!-- 主内容区 -->
       <main
         ref="mainContainerRef"
-        class="flex-1 overflow-y-auto overflow-x-hidden"
+        class="flex-1 overflow-y-auto overflow-x-hidden [contain:layout_style]"
         :class="{ '[scrollbar-gutter:stable]': route.name === 'home' || route.name === 'stats' }"
       >
         <RouterView v-slot="{ Component }">
@@ -429,8 +436,11 @@ const playerBarInnerClass = computed(() => {
     enter-from-class="translate-y-full"
     leave-to-class="translate-y-full"
   >
-    <div v-if="showPlayerBar && !(isPortrait && isLiquidGlass)" :class="playerBarWrapperClass">
-      <footer ref="playerBarFooterRef" :class="playerBarInnerClass">
+    <div
+      v-if="showPlayerBar && !(isPortrait && isLiquidGlass)"
+      :class="[playerBarWrapperClass, shellHidden ? 'invisible' : '']"
+    >
+      <footer ref="playerBarFooterRef" class="[contain:layout_style]" :class="playerBarInnerClass">
         <PlayerBar />
       </footer>
     </div>

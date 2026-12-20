@@ -321,7 +321,7 @@ onBeforeUnmount(() => {
                 v-for="opt in accentOptions"
                 :key="opt.key"
                 type="button"
-                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-solid text-xs font-medium cursor-pointer transition-all"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-solid text-xs font-medium cursor-pointer transition-colors"
                 :class="
                   !followThemeColor && settings.appearance.liquidGlassAccentColor === opt.key
                     ? 'bg-primary text-on-primary border-primary'
@@ -350,6 +350,7 @@ onBeforeUnmount(() => {
   height: 372px;
   border-radius: 28px;
   overflow: hidden;
+  contain: layout style paint;
   background: #f5f4ef;
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.18);
   border: 1px solid rgba(255, 255, 255, 0.14);

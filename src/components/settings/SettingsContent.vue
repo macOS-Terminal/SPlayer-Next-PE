@@ -122,7 +122,7 @@ onMounted(() => {
       <div
         v-if="portraitLevel === 'root'"
         key="root"
-        class="flex-1 min-h-0 overflow-y-auto px-4 pt-5 pb-8"
+        class="flex-1 min-h-0 overflow-y-auto px-4 pt-5 pb-8 [contain:layout_style_paint]"
       >
         <div class="flex items-start justify-between gap-2 mb-4 px-1">
           <div class="min-w-0">
@@ -180,7 +180,10 @@ onMounted(() => {
           <div class="w-12" />
         </div>
 
-        <div ref="scrollRef" class="flex-1 min-h-0 overflow-y-auto py-3.5 px-3.5">
+        <div
+          ref="scrollRef"
+          class="flex-1 min-h-0 overflow-y-auto py-3.5 px-3.5 [contain:layout_style_paint]"
+        >
           <LiquidGlassSubpage
             v-if="activeId === 'appearance' && activeSubpage === 'liquidGlass'"
             @back="activeSubpage = null"
@@ -281,7 +284,7 @@ onMounted(() => {
     <!-- 右侧 -->
     <div
       ref="scrollRef"
-      class="flex-1 min-w-0 overflow-y-auto [scrollbar-gutter:stable] bg-surface"
+      class="flex-1 min-w-0 overflow-y-auto [scrollbar-gutter:stable] bg-surface [contain:layout_style_paint]"
       :class="isPortrait || isCompact ? 'py-3.5 px-3.5' : 'py-6 px-8'"
     >
       <div v-if="isPortrait" class="mb-4 space-y-2.5">

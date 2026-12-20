@@ -60,7 +60,6 @@ impl AudioPlayer {
         current_end_seconds: Option<f64>,
         automix: Option<JsAutoMixPlan>,
         gapless: Option<bool>,
-        hybrid: Option<bool>,
     ) -> Result<Option<JsMusicMetadata>> {
         let inner = Arc::clone(&self.inner);
         let expected_token = inner.lock().load_token_handle().load(Ordering::Acquire);
@@ -95,7 +94,6 @@ impl AudioPlayer {
                                 })
                                 .collect(),
                         }),
-                        hybrid.unwrap_or(false),
                     )
                     .into_napi()?;
                 (armed, player.load_token_handle())
@@ -107,16 +105,13 @@ impl AudioPlayer {
             let completed = Arc::clone(&armed.completed);
             let cancelled = Arc::clone(&armed.cancelled);
             let decision = Arc::clone(&armed.decision);
-            let progress = Arc::clone(&armed.progress);
             let fade_seconds = armed.fade_seconds;
             let token = armed.token;
             let shared = Arc::clone(&armed.ready.shared);
             let outcome = {
                 let mut watchdog = TransitionWatchdog::new(
                     inner.lock().position(),
-                    shared
-                        .samples_consumed_count()
-                        .saturating_add(progress.load(Ordering::Relaxed)),
+                    shared.samples_consumed_count(),
                     Instant::now(),
                 );
                 let mut announced = false;
@@ -145,14 +140,7 @@ impl AudioPlayer {
                     }
                     if shared.is_decode_failed()
                         || shared.is_all_consumed()
-                        || watchdog.stalled(
-                            position,
-                            shared
-                                .samples_consumed_count()
-                                .saturating_add(progress.load(Ordering::Relaxed)),
-                            paused,
-                            now,
-                        )
+                        || watchdog.stalled(position, shared.samples_consumed_count(), paused, now)
                     {
                         break (2_u8, announced);
                     }

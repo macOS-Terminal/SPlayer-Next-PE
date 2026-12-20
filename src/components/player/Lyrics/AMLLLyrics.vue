@@ -286,6 +286,17 @@ const handleVisibility = () => {
 };
 
 let containerObserver: ResizeObserver | null = null;
+let resizeLayoutTimer: ReturnType<typeof setTimeout> | null = null;
+let lastObservedW = 0;
+let lastObservedH = 0;
+
+/** 清理容器尺寸变化引起的重排防抖定时器 */
+const clearResizeLayoutTimer = (): void => {
+  if (resizeLayoutTimer !== null) {
+    clearTimeout(resizeLayoutTimer);
+    resizeLayoutTimer = null;
+  }
+};
 
 onMounted(async () => {
   if (!wrapperRef.value) return;
@@ -315,19 +326,28 @@ onMounted(async () => {
   syncPlayerOptions(player);
   document.addEventListener("visibilitychange", handleVisibility);
 
-  // 容器从 0 宽高进入可视区域或横竖屏切换时主动触发 AMLL 排版与显隐
+  // 容器从 0 宽高进入可视区域或横竖屏切换时按 60ms 防抖触发 AMLL 重排，避免宽度动画期间逐帧全量重算
   if (typeof ResizeObserver !== "undefined") {
     containerObserver = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (!rect || rect.width <= 0 || rect.height <= 0 || playerRef.value !== player) return;
-      if (initialized.value) {
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (Math.abs(w - lastObservedW) < 1 && Math.abs(h - lastObservedH) < 1) return;
+      lastObservedW = w;
+      lastObservedH = h;
+      if (!initialized.value) return;
+      clearResizeLayoutTimer();
+      resizeLayoutTimer = setTimeout(() => {
+        resizeLayoutTimer = null;
+        if (playerRef.value !== player || !initialized.value) return;
         const currentTime = getCurrentTime() + status.lyricOffsetMs;
         player.setCurrentTime(currentTime, true);
         player.calcLayout("resize");
         player.update(0);
         contentVisible.value = true;
         wakeRaf();
-      }
+      }, 60);
     });
     containerObserver.observe(wrapperRef.value);
   }
@@ -354,6 +374,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  clearResizeLayoutTimer();
   containerObserver?.disconnect();
   containerObserver = null;
   document.removeEventListener("visibilitychange", handleVisibility);
@@ -518,6 +539,7 @@ defineExpose({
   height: 100%;
   position: relative;
   overflow: hidden;
+  contain: layout style;
   user-select: none;
   opacity: 0;
   transition: opacity 120ms cubic-bezier(0.2, 0, 0, 1);
