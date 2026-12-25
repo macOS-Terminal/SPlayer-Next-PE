@@ -95,7 +95,7 @@ export const useHomeDiscover = () => {
       safe("artists", fetchArtists()),
       safe("new albums", fetchNewAlbums()),
     ]);
-    cache = {
+    const next: DiscoverCache = {
       at: Date.now(),
       loggedIn,
       cookieFree,
@@ -104,7 +104,10 @@ export const useHomeDiscover = () => {
       artists: artistList,
       albums,
     };
-    apply(cache);
+    if (recommend.length || radar.length || artistList.length || albums.length) {
+      cache = next;
+    }
+    apply(next);
   };
 
   // 登录态或无 Cookie 推荐开关变化时立即刷新推荐歌单
