@@ -39,6 +39,7 @@ import { startServer, stopServer } from "@main/server";
 import { startMcpServer, stopMcpServer } from "@main/services/mcp/http";
 import { setOrpheusProtocolRegistered } from "@main/services/orpheus";
 import { setTaskbarThumbnailEnabled } from "@main/services/thumbnail";
+import { syncVocalSettings } from "./vocalBalance";
 import { getUpdateState, syncUpdateChannel } from "@main/services/updater";
 import { UPDATE_CHANNELS } from "@shared/types/settings";
 import { syncProxyEnv } from "@main/utils/proxy";
@@ -60,6 +61,11 @@ const applyConfigChange = async (
   previousEqualizer?: EqualizerSettings,
 ): Promise<void> => {
   switch (keyPath) {
+    case "system":
+    case "system.vocalSeparationEnabled":
+    case "system.keepVocalBalanceOnTrackChange":
+      syncVocalSettings();
+      break;
     case "localLyric":
     case "localLyric.repoDirs":
     case "localLyric.enableLocalLyricOverride":
@@ -247,6 +253,7 @@ export const registerConfigIpc = (): void => {
     store.clear();
     pruneLocalLyricRepos();
     await applyAllConfigChanges();
+    syncVocalSettings();
     return store.store;
   });
   ipcMain.handle("config:clearAllData", () => {
@@ -260,6 +267,7 @@ export const registerConfigIpc = (): void => {
     store.replaceAll(payload);
     pruneLocalLyricRepos();
     await applyAllConfigChanges();
+    syncVocalSettings();
     return store.store;
   });
 

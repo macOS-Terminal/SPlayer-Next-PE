@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsPlayerEvent } from "@splayer/audio-engine";
 
@@ -27,6 +28,10 @@ const mocks = vi.hoisted(() => ({
   jocScene: vi.fn(),
   jocStatus: vi.fn(),
   recreatePlayer: () => {},
+  vocalEnabled: false,
+  separate: vi.fn(),
+  close: vi.fn(),
+  pushVocalSegment: vi.fn(),
 }));
 vi.mock("electron", () => ({
   ipcMain: {
@@ -35,7 +40,7 @@ vi.mock("electron", () => ({
     on: vi.fn(),
   },
   powerMonitor: { on: vi.fn() },
-  app: { on: vi.fn() },
+  app: { on: vi.fn(), once: vi.fn() },
 }));
 vi.mock("@main/services/engine", () => {
   let player = {
@@ -49,6 +54,9 @@ vi.mock("@main/services/engine", () => {
     getPosition: () => 5,
     getSpeed: () => 1,
     getVolume: () => 1,
+    getVocalBalancePosition: () => ({ source: "current.wav", generation: mocks.generation || 1, position: 0 }),
+    setVocalBalance: vi.fn(),
+    pushVocalSegment: mocks.pushVocalSegment,
     getCoverRaw: () => null,
     getStatus: () => ({ state: "playing" }),
     getPlaybackGeneration: () => mocks.generation,
@@ -66,6 +74,12 @@ vi.mock("@main/services/engine", () => {
   };
   return {
     getPlayer: () => player,
+    getEngine: () => ({
+      VocalAnalysisReader: class {
+        read = async () => new Float32Array(2);
+        cancel = vi.fn();
+      },
+    }),
     onPlayerCreated: (callback: (instance: typeof player) => void) => {
       created.push(callback);
       callback(player);
@@ -77,7 +91,17 @@ vi.mock("@main/services/engine", () => {
 vi.mock("@main/services/playerControl", () => ({
   playerControl: { syncQueueIndex: vi.fn() },
 }));
+vi.mock("@main/utils/paths", () => ({ vocalModelDir: "model" }));
+vi.mock("@main/services/vocalBalance/assets", () => ({
+  hasVocalModels: async () => true,
+  VOCAL_MODEL_BYTES: 30,
+}));
+vi.mock("@main/services/vocalBalance/model", () => ({
+  createVocalSeparator: () => ({ separate: mocks.separate, close: mocks.close }),
+}));
 vi.mock("@main/services/playerPreload", () => ({
+  resumePreparedVocals: vi.fn(),
+  setPreparedVocalBalance: vi.fn(),
   prepareNextTrack: vi.fn(),
   cancelPreparedTrack: mocks.cancel,
   takeTransitionReady: vi.fn(),
@@ -145,7 +169,9 @@ vi.mock("@main/services/thumbar", () => ({ getThumbar: () => null }));
 vi.mock("@main/services/tray", () => ({ setTraySongName: vi.fn(), setTrayPlayState: vi.fn() }));
 vi.mock("@main/services/thumbnail", () => ({ setTaskbarThumbnailCover: vi.fn() }));
 vi.mock("@main/window", () => ({ getMainWindow: () => null, setTaskbarProgress: vi.fn() }));
-vi.mock("@main/store", () => ({ store: { get: () => false } }));
+vi.mock("@main/store", () => ({
+  store: { get: (key: string) => key === "system.vocalSeparationEnabled" && mocks.vocalEnabled },
+}));
 
 const meta = { title: "Next", duration: 10, artist: "", album: "" };
 const options = { meta: { id: "next", title: "Next", source: "local", artists: [] } };
@@ -218,6 +244,27 @@ describe("交接响应的主进程竞态保护", () => {
     // 每例必须重建模块内播放代次，静态导入无法隔离这些生命周期状态。
     const { registerPlayerIpc } = await import("./player");
     registerPlayerIpc();
+  });
+
+  it("关闭人声分离时停止推理，迟到的调节和分片不能重新生效", async () => {
+    const { registerVocalBalanceIpc, syncVocalSettings } = await import("./vocalBalance");
+    registerVocalBalanceIpc();
+    const pending = Promise.withResolvers<Float32Array>();
+    mocks.separate.mockReturnValueOnce(pending.promise);
+    mocks.vocalEnabled = true;
+    await invoke("vocalBalance:setBalance", 1);
+    await setImmediate();
+    expect(mocks.separate).toHaveBeenCalledOnce();
+
+    const late = invoke("vocalBalance:setBalance", -1);
+    mocks.vocalEnabled = false;
+    syncVocalSettings();
+    await expect(late).rejects.toThrow("人声分离已关闭");
+    pending.resolve(new Float32Array(2));
+    await setImmediate();
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(mocks.pushVocalSegment).not.toHaveBeenCalled();
+    expect(await invoke("vocalBalance:getState")).toMatchObject({ balance: 0, status: "idle" });
   });
 
   it("按设置切换设备时立即暂停并通知正在换源的播放器", async () => {

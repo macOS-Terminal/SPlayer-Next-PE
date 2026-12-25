@@ -5,6 +5,8 @@ use crate::dsp::vocal::{VocalChain, VocalSettings};
 
 struct DspState {
     limiter: OutputLimiter,
+    vocal_mixed: bool,
+    release_vocals: bool,
     scratch: Vec<f32>,
     stems: Option<StemProcessors>,
     /// K歌人声分离（仅在启用时消耗 CPU）
@@ -19,6 +21,8 @@ impl DspState {
     fn new(scratch: Vec<f32>) -> Self {
         Self {
             limiter: OutputLimiter::new(),
+            vocal_mixed: false,
+            release_vocals: false,
             scratch,
             stems: None,
             vocal: None,
@@ -90,9 +94,15 @@ fn process_audio_chunk(
             }
         }
     }
-    // 无均衡、变速或响度处理时保留满幅母带，声部重组不额外启用限幅
-    if stretched || eq_enabled || normalization_enabled {
+    if stretched || eq_enabled || normalization_enabled || state.vocal_mixed {
         state.limiter.process(
+            &mut chunk.player_samples,
+            channels,
+            chunk.stem_samples.as_deref_mut(),
+        );
+        state.release_vocals = state.vocal_mixed;
+    } else if state.release_vocals {
+        state.release_vocals = state.limiter.release(
             &mut chunk.player_samples,
             channels,
             chunk.stem_samples.as_deref_mut(),
@@ -118,7 +128,9 @@ fn run_dsp_loop(
         Arc::clone(vocal),
     ));
     let mut source_samples = 0_u64;
+    let mut balance = 0.0;
     while let Some(mut chunk) = shared.pop_decoded() {
+        let mut auto_mix_range = None;
         if let Some(window) = shared.stems() {
             chunk.stem_samples = window.read(
                 source_samples,
@@ -130,6 +142,9 @@ fn run_dsp_loop(
                 shared.set_stems(None);
             }
             if let Some(samples) = &mut chunk.stem_samples {
+                if shared.channels() == 2 {
+                    auto_mix_range = Some(window.vocal_range());
+                }
                 let gain = chunk.normalization_gain;
                 samples
                     .iter_mut()
@@ -137,6 +152,14 @@ fn run_dsp_loop(
                     .for_each(|sample| *sample *= gain);
             }
         }
+        state.vocal_mixed = shared.vocal_balance.mix(
+            &mut chunk,
+            source_samples,
+            shared.sample_rate(),
+            shared.channels(),
+            &mut balance,
+            auto_mix_range,
+        );
         source_samples += chunk.source_sample_count;
         if chunk.stem_samples.is_none() {
             state.stems = None;

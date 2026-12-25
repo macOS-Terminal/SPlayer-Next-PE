@@ -27,6 +27,7 @@ import { registerMotionCoverIpc } from "./motionCover";
 import { registerAlbumCoversIpc } from "./albumCovers";
 import { registerMatugenIpc } from "./matugen";
 import { registerAutoMixIpc } from "./automix";
+import { registerVocalBalanceIpc } from "./vocalBalance";
 import { registerMvIpc } from "./mv";
 
 /**
@@ -37,6 +38,7 @@ export const registerIpcHandlers = (onStartupComplete: () => void): void => {
   registerSystemIpc();
   registerPlayerIpc();
   registerAutoMixIpc();
+  registerVocalBalanceIpc();
   registerConfigIpc();
   registerLibraryIpc();
   registerNowPlayingIpc();

@@ -363,20 +363,23 @@ export const scheduleNextTrackPreload = (): void => {
           (settings.player.transitionMode !== "none"
             ? settings.player.transitionPreference
             : undefined);
+        const { cueStartMs, cueEndMs } = candidateTrack;
         const effectiveOptions =
           settings.player.transitionMode === "automix"
             ? effectiveAutoMix!.mode === "gapless"
-              ? { mode: "gapless" as const }
+              ? { mode: "gapless" as const, endMs: cueEndMs }
               : effectiveAutoMix!.mode === "crossfade"
-                ? { mode: "crossfade" as const, endMs: candidateTrack.cueEndMs }
-                : { mode: "automix" as const, endMs: candidateTrack.cueEndMs }
+                ? { mode: "crossfade" as const, endMs: cueEndMs }
+                : { mode: "automix" as const, endMs: cueEndMs }
             : settings.player.transitionMode === "none"
-              ? { mode: "gapless" as const }
-              : undefined;
+              ? { mode: "gapless" as const, endMs: cueEndMs }
+              : cueEndMs != null
+                ? { mode: settings.player.transitionMode, endMs: cueEndMs }
+                : undefined;
         const result = await window.api.player.prepareNext(
           id,
           source.source,
-          candidateTrack.cueStartMs,
+          cueStartMs,
           effectiveAutoMix?.mode === "gapless" ? undefined : effectivePreference,
           effectiveOptions,
         );

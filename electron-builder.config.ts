@@ -1,5 +1,6 @@
 import type { Configuration } from "electron-builder";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { SUPPORTED_AUDIO_EXTENSIONS } from "./shared/utils/audioFile";
 
 /** 音频后缀注册为文件关联 */
@@ -93,6 +94,11 @@ const config: Configuration = {
       from: "resources/joc",
       to: "joc",
       filter: ["*.jochrtf", "JOC-NOTICE.md"],
+    },
+    {
+      from: path.resolve(process.env.CARGO_TARGET_DIR ?? "target", "release"),
+      to: "native",
+      filter: [process.platform === "win32" ? "vocal-worker.exe" : "vocal-worker"],
     },
     {
       from: "native/audio-engine",
