@@ -709,7 +709,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
       >
         <h1 class="min-w-0 flex items-baseline pr-2">
           <span
-            class="min-w-0 truncate font-bold text-on-surface"
+            class="min-w-0 overflow-x-clip overflow-y-visible whitespace-nowrap text-ellipsis font-bold text-on-surface"
             :class="isPortrait ? 'text-2xl' : 'text-3xl'"
           >
             {{ keyword || t("search.title") }}

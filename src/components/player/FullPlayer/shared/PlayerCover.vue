@@ -167,6 +167,7 @@ const ambientActive = computed(
     props.active &&
     status.isPlaying &&
     visibility.value === "visible" &&
+    focused.value &&
     motionLayers.value.some((layer) => layer.ready && !layer.hiddenForReplay),
 );
 
@@ -209,6 +210,7 @@ const findCachedMotion = (
 };
 
 const visibility = useDocumentVisibility();
+const focused = useWindowFocus();
 const { start: startReplay, stop: stopReplay } = useTimeoutFn(
   () => {
     const active = motionLayers.value[motionLayers.value.length - 1];
@@ -219,7 +221,12 @@ const { start: startReplay, stop: stopReplay } = useTimeoutFn(
     motionLayers.value = motionLayers.value.map((layer) =>
       layer.id === active.id ? { ...layer, hiddenForReplay: false } : layer,
     );
-    if (status.isPlaying && visibility.value === "visible" && status.isPlayerExpanded) {
+    if (
+      status.isPlaying &&
+      visibility.value === "visible" &&
+      focused.value &&
+      status.isPlayerExpanded
+    ) {
       void video.play().catch(() => {});
     }
   },
@@ -380,6 +387,7 @@ const onVideoLoadedData = (id: number): void => {
     props.active &&
     status.isPlaying &&
     visibility.value === "visible" &&
+    focused.value &&
     status.isPlayerExpanded
   ) {
     void video.play().catch(() => {});
@@ -402,18 +410,19 @@ const onVideoError = (id: number, key: string): void => {
   motionLayers.value = motionLayers.value.filter((layer) => layer.id !== id);
 };
 
-// 一处协调各视频层播放、隐藏暂停与再放送，收起/卸载时不会留第二套定时器
+// 一处协调各视频层播放、失焦/隐藏暂停与再放送，收起/卸载时不会留第二套定时器
 watch(
   [
     motionLayers,
     () => props.active,
     () => status.isPlaying,
     visibility,
+    focused,
     () => status.isPlayerExpanded,
   ],
-  ([layersSnapshot, active, playing, visible, expanded]) => {
+  ([layersSnapshot, active, playing, visible, isFocused, expanded]) => {
     stopReplay();
-    const shouldPlay = active && playing && visible === "visible" && expanded;
+    const shouldPlay = active && playing && visible === "visible" && isFocused && expanded;
     for (const layer of layersSnapshot) {
       const video = videoElements.get(layer.id);
       if (!video) continue;

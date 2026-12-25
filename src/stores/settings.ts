@@ -158,6 +158,13 @@ export const useSettingsStore = defineStore(
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: false,
       playerBgBeat: true,
+      playerBgTitaniumPaletteAlgorithm: "auto",
+      playerBgTitaniumGrain: 0.7,
+      playerBgTitaniumSparkle: 0.75,
+      playerBgTitaniumSheen: 0.5,
+      playerBgTitaniumMetalness: 0.35,
+      playerBgTitaniumCrestShiftMs: 2000,
+      playerBgTitaniumDithering: true,
       playerBgVibrationFrequency: 1.0,
       playerBgBlurStrength: 1.0,
       playerBgColorExtraction: 1.0,
@@ -566,6 +573,9 @@ export const useSettingsStore = defineStore(
         }
         if ((player.playerBgRenderer as string) === "fambl") {
           player.playerBgType = "apple-music-modern";
+          player.playerBgRenderer = "mesh";
+        }
+        if (!["mesh", "isolation", "titanium", "pixi"].includes(player.playerBgRenderer)) {
           player.playerBgRenderer = "mesh";
         }
         if (

@@ -1,3 +1,4 @@
+import type { PaletteAlgorithm } from "@applemusic-like-lyrics/core";
 import type { LyricFormat } from "lyric-kit";
 
 import { DEFAULT_LYRIC_FORMAT_ORDER as DEFAULT_LYRIC_FORMAT_ORDER_SHARED } from "@shared/types/lyrics";
@@ -263,6 +264,20 @@ export interface PlayerSettings {
   playerBgFreezeOnPause: boolean;
   /** 流体背景随低频节拍脉动 */
   playerBgBeat: boolean;
+  /** Titanium 渲染器取色算法 */
+  playerBgTitaniumPaletteAlgorithm: PaletteAlgorithm;
+  /** Titanium 渲染器颗粒强度 */
+  playerBgTitaniumGrain: number;
+  /** Titanium 渲染器闪粉强度 */
+  playerBgTitaniumSparkle: number;
+  /** Titanium 渲染器金属高光强度 */
+  playerBgTitaniumSheen: number;
+  /** Titanium 渲染器金属化程度 */
+  playerBgTitaniumMetalness: number;
+  /** Titanium 渲染器锋线迁移时长（毫秒） */
+  playerBgTitaniumCrestShiftMs: number;
+  /** Titanium 渲染器抖动开关 */
+  playerBgTitaniumDithering: boolean;
   /** 新版 Apple Music 背景节拍振动频率倍率（默认 1.0） */
   playerBgVibrationFrequency: number;
   /** 新版 Apple Music 背景模糊强度倍率（默认 1.0） */

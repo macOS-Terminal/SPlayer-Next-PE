@@ -52,20 +52,31 @@ interface ExtractedMeta {
   isrcs: string[];
 }
 
+/** XML 预定义命名实体映射 */
+const XML_NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
 /**
- * 解码 TTML 属性值中的常见 XML 实体
+ * 解码 XML 属性值中的命名实体与数字字符引用（单次扫描避免双重解码）
  * @param raw - 属性原始值
  * @returns 解码后的文本
  */
 const decodeXmlEntities = (raw: string): string =>
-  raw
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+  raw.replace(
+    /&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/gi,
+    (match, dec?: string, hex?: string, named?: string) => {
+      if (named) return XML_NAMED_ENTITIES[named.toLowerCase()] ?? match;
+      const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : match;
+    },
+  );
 
 /**
  * 从 TTML 文本头部提取 AMLL 元信息

@@ -9,6 +9,7 @@ import { stopStreamingPlayback } from "@main/services/streaming/playback";
 import { disposeUpdater } from "@main/services/updater";
 import { stopPluginAudioServer } from "@main/services/pluginAudio";
 import { coreLog } from "@main/utils/logger";
+import { isAppQuitting } from "@main/utils/lifecycle";
 
 const cleanupTasks: Array<[string, () => void | Promise<void>]> = [
   ["外部 API", stopServer],
@@ -49,7 +50,8 @@ const runCleanupTasks = async (): Promise<void> => {
 export const initAppLifecycle = (): void => {
   // 所有窗口关闭时退出应用
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    // 退出流程中关掉最后一个窗口会让 Electron 复位内部退出标记，关窗后不再进入 will-quit，需补一次退出收尾
+    if (isAppQuitting() || process.platform !== "darwin") {
       app.quit();
     }
   });

@@ -408,7 +408,12 @@ export const getArtistList = (): ArtistSummary[] => {
   }));
 };
 
-/** 按专辑名获取全部曲目 */
+/**
+ * 按专辑名获取全部曲目
+ * 必须显式排序：曲目按并行扫描完成顺序入库，缺音轨号排末尾、同号以路径兜底
+ * @param albumName - 专辑名称
+ * @returns 排序后的专辑曲目列表
+ */
 export const getAlbumTracks = (albumName: string): Track[] => {
   const rows = getDb()
     .prepare(

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useStatusStore } from "@/stores/status";
 import { useMediaStore } from "@/stores/media";
+import { useSettingsStore } from "@/stores/settings";
 import { useFullPlayer } from "../../context";
 
 /**
@@ -21,6 +22,7 @@ const props = withDefaults(
 const { t } = useI18n();
 const status = useStatusStore();
 const media = useMediaStore();
+const settings = useSettingsStore();
 const { showLyric } = storeToRefs(status);
 const { onBarEnter, onBarLeave } = useFullPlayer();
 
@@ -136,6 +138,20 @@ const toggleLyric = (): void => {
     </SButton>
 
     <div class="flex items-center gap-4">
+      <SButton
+        v-if="settings.system.system.vocalSeparationEnabled"
+        type="cover"
+        variant="text"
+        circle
+        size="large"
+        class="opacity-55 hover:opacity-85 transition-[opacity,transform] duration-200 active:scale-90"
+        :aria-label="t('settings.section.vocalBalance')"
+        :title="t('settings.section.vocalBalance')"
+        @click="status.vocalBalanceOpen = true"
+      >
+        <IconLucideMic class="size-6" />
+      </SButton>
+
       <SButton
         type="cover"
         variant="text"

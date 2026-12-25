@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TitaniumRendererOptions } from "@applemusic-like-lyrics/core";
 import type { BackgroundVariant } from "@/modules/apple-music-background";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
@@ -21,6 +22,17 @@ const settings = useSettingsStore();
 const status = useStatusStore();
 
 const bgType = computed(() => settings.player.playerBgType as string);
+
+/** Titanium 渲染器选项，由设置面板驱动 */
+const titaniumOptions = computed<Partial<TitaniumRendererOptions>>(() => ({
+  paletteAlgorithm: settings.player.playerBgTitaniumPaletteAlgorithm,
+  grain: settings.player.playerBgTitaniumGrain,
+  sparkle: settings.player.playerBgTitaniumSparkle,
+  sheen: settings.player.playerBgTitaniumSheen,
+  metalness: settings.player.playerBgTitaniumMetalness,
+  crestShiftMs: settings.player.playerBgTitaniumCrestShiftMs,
+  dithering: settings.player.playerBgTitaniumDithering,
+}));
 const isAppleBg = computed(
   () =>
     bgType.value === "apple-music-classic" ||
@@ -214,6 +226,7 @@ onBeforeUnmount(() => {
       :has-lyric="media.parsedLyric.length > 0"
       :enable-beat="settings.player.playerBgBeat"
       :render-engine="settings.player.playerBgRenderer"
+      :titanium-options="titaniumOptions"
       @ready="fluidReady = true"
     />
   </div>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
-  type AbstractBaseRenderer,
   type BaseRenderer,
+  type TitaniumRendererOptions,
   BackgroundRender as CoreBackgroundRender,
   MeshGradientRenderer,
   IsolationRenderer,
@@ -39,6 +39,8 @@ export interface BackgroundRenderProps {
   renderEngine?: PlayerBgRenderer;
   /** 自定义渲染器类（若指定则优先于 renderEngine） */
   renderer?: new (...args: ConstructorParameters<typeof BaseRenderer>) => BaseRenderer;
+  /** Titanium 渲染器选项，仅在 titanium 引擎下生效 */
+  titaniumOptions?: Partial<TitaniumRendererOptions>;
 }
 
 const props = withDefaults(defineProps<BackgroundRenderProps>(), {
@@ -57,7 +59,15 @@ const wrapperRef = ref<HTMLDivElement | null>(null);
 const visibility = useDocumentVisibility();
 
 // 外部渲染器实例引用
-const bgRenderRef = shallowRef<AbstractBaseRenderer>();
+const bgRenderRef = shallowRef<CoreBackgroundRender<BaseRenderer>>();
+
+/** 将 Titanium 专属选项同步到底层渲染器 */
+const applyRendererOptions = (): void => {
+  const inner = bgRenderRef.value?.getRenderer();
+  if (inner instanceof TitaniumRenderer && props.titaniumOptions) {
+    inner.setOptions(props.titaniumOptions);
+  }
+};
 
 /**
  * 统一同步更新属性状态到底层渲染器
@@ -83,6 +93,7 @@ const updateRendererState = () => {
   renderer.setFPS(props.fps);
   renderer.setRenderScale(props.renderScale);
   renderer.setHasLyric(props.hasLyric);
+  applyRendererOptions();
   syncRendererMotion();
 };
 
@@ -286,6 +297,11 @@ watch(
   (val) => {
     bgRenderRef.value?.setHasLyric(val);
   },
+);
+
+watch(
+  () => props.titaniumOptions,
+  () => applyRendererOptions(),
 );
 
 defineExpose({
