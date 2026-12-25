@@ -39,6 +39,8 @@ const props = withDefaults(
     bgAlwaysBelow?: boolean;
     /** 挂载时的初始播放时间（毫秒） */
     initialTime?: number;
+    /** 竖屏布局模式（压低非当前行亮度以突出焦点句） */
+    portrait?: boolean;
   }>(),
   {
     playing: false,
@@ -53,6 +55,7 @@ const props = withDefaults(
     showWordRomanization: true,
     bgAlwaysBelow: false,
     initialTime: 0,
+    portrait: false,
   },
 );
 
@@ -519,7 +522,11 @@ defineExpose({
   <div
     ref="wrapperRef"
     class="amll-lyrics-container"
-    :class="[contentVisible ? 'is-visible' : '', appleMusicBlend ? 'is-apple-music-blend' : '']"
+    :class="[
+      contentVisible ? 'is-visible' : '',
+      appleMusicBlend ? 'is-apple-music-blend' : '',
+      props.portrait ? 'is-portrait' : '',
+    ]"
     @wheel.passive="wakeRaf(1000)"
     @pointerdown.passive="wakeRaf(1000)"
     @touchstart.passive="wakeRaf(1000)"
@@ -600,6 +607,23 @@ defineExpose({
 .amll-lyrics-container.is-apple-music-blend :deep([class*="lyricMainLineDim"]) {
   z-index: 1 !important;
   opacity: 0.36 !important;
+}
+
+/* 竖屏歌词页压低非当前行不透明度（约 0.28），拉开与当前演唱句的视觉层次 */
+.amll-lyrics-container.is-portrait.is-apple-music-blend
+  :deep([class*="lyricLine"]:not([class*="gradientMask"]):not([class*="active"])) {
+  --bright-mask-alpha: 0.28;
+  --dark-mask-alpha: 0.28;
+}
+
+.amll-lyrics-container.is-portrait.is-apple-music-blend
+  :deep([class*="lyricLine"]:not([class*="gradientMask"]) > [class*="lyricMainLineDim"]) {
+  opacity: 0.28 !important;
+}
+
+.amll-lyrics-container.is-portrait:not(.is-apple-music-blend)
+  :deep([class*="lyricLine"]:not([class*="gradientMask"]) > [class*="lyricMainLineDim"]) {
+  opacity: 0.28;
 }
 
 .amll-lyrics-container.is-apple-music-blend

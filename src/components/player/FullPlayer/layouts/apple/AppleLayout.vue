@@ -149,10 +149,10 @@ const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover 
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(28px, 3.4vw, 60px)"
-    : "clamp(38px, 5.4vw, 80px)",
-  "--apple-col-w": landscapeImmersive.value ? "min(41.5vw, 74vh)" : "min(48vh, 35.5vw)",
-  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 220}px`,
+    ? "clamp(40px, 5.4vw, 76px)"
+    : "clamp(42px, 5.4vw, 80px)",
+  "--apple-col-w": landscapeImmersive.value ? "min(41.5vw, 66vh)" : "min(48vh, 35.5vw)",
+  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 256}px`,
 }));
 
 onBeforeUnmount(() => {
@@ -196,11 +196,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 <template>
   <PlayerTopBar :compact="isPortrait" />
 
-  <!-- 收起把手（横屏加宽纤细横条对齐 iPadOS Apple Music 比例） -->
+  <!-- 收起把手（横屏对齐 iPadOS Apple Music 顶部 ~3vh 位置与 ~6.2vw 宽度） -->
   <div
     ref="collapseHandleRef"
     class="app-no-drag absolute left-1/2 -translate-x-1/2 z-30"
-    :class="isPortrait ? 'top-1.5' : 'top-3'"
+    :class="isPortrait ? 'top-1.5' : 'top-[clamp(10px,2vh,22px)]'"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -230,8 +230,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       v-if="status.fullQueueOpen"
       class="absolute inset-0 z-10 flex flex-col pb-[var(--portrait-footer-h)] bg-black/52 backdrop-blur-sm"
     >
-      <div class="shrink-0 px-[6vw] pt-[clamp(36px,4.8vh,54px)] pb-[clamp(10px,1.4vh,16px)]">
-        <AppleControls portrait header-only>
+      <div class="shrink-0 px-[8.75vw] pt-[clamp(34px,4.5vh,50px)] pb-[clamp(6px,0.9vh,12px)]">
+        <AppleControls portrait header-only mini>
           <template #leading>
             <button
               type="button"
@@ -243,7 +243,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(56px,15vw,76px)] shrink-0 rounded-[10px] object-cover shadow-[0_8px_22px_rgba(0,0,0,0.38)]"
+                class="size-[clamp(48px,12.5vw,54px)] shrink-0 rounded-[8px] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
               />
             </button>
           </template>
@@ -252,8 +252,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       <div class="flex-1 min-h-0 px-3">
         <QueuePanel compact @close="status.fullQueueOpen = false" />
       </div>
-      <div class="shrink-0 px-[6.5vw] pt-2 pb-1">
-        <AppleControls portrait controls-only />
+      <div class="shrink-0 h-[var(--portrait-controls-h)] px-[8.75vw] flex flex-col">
+        <AppleControls portrait controls-only show-quality spread />
       </div>
     </div>
 
@@ -262,8 +262,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       v-else-if="lyricVisible"
       class="absolute inset-0 z-10 flex flex-col pb-[var(--portrait-footer-h)]"
     >
-      <div class="shrink-0 px-[8.75vw] pt-[clamp(36px,4.8vh,54px)] pb-[clamp(10px,1.4vh,16px)]">
-        <AppleControls portrait header-only>
+      <div class="shrink-0 px-[8.75vw] pt-[clamp(34px,4.5vh,50px)] pb-[clamp(6px,0.9vh,12px)]">
+        <AppleControls portrait header-only mini>
           <template #leading>
             <button
               type="button"
@@ -275,15 +275,15 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(56px,15vw,76px)] shrink-0 rounded-[10px] object-cover shadow-[0_8px_22px_rgba(0,0,0,0.38)]"
+                class="size-[clamp(48px,12.5vw,54px)] shrink-0 rounded-[8px] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
               />
             </button>
           </template>
         </AppleControls>
       </div>
 
-      <!-- 歌词主体与底缘工具（左音译/翻译、右 K歌；扣除 4px 字形防裁缓冲以与 8.75vw 全局左右基准线严格齐平） -->
-      <div class="group relative flex-1 min-h-0 flex flex-col px-[calc(8.75vw-4px)] pt-1 pb-2">
+      <!-- 歌词主体与底缘工具（向下延展贴近进度条，扣除 4px 字形防裁缓冲以与 8.75vw 全局左右基准线严格齐平） -->
+      <div class="group relative flex-1 min-h-0 flex flex-col px-[calc(8.75vw-4px)] pt-0.5 pb-0">
         <PlayerLyric :visible="lyricVisible" :enable-blur="true" portrait />
         <LyricActions />
         <div
@@ -294,13 +294,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~82.5%–83%），沉浸模式下平滑收起 -->
+      <!-- 底部播控与音量：与竖屏封面页共用 --portrait-controls-h 锁定同一组纵坐标，切页零跳动 -->
       <div
-        class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity,padding] duration-300"
+        class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity] duration-300"
         :class="
           isImmersive
-            ? 'h-0 opacity-0 pointer-events-none py-0'
-            : 'h-[clamp(156px,21.8vh,240px)] opacity-100 pt-1 pb-0'
+            ? 'h-0 opacity-0 pointer-events-none'
+            : 'h-[var(--portrait-controls-h)] opacity-100'
         "
       >
         <AppleControls portrait controls-only show-quality spread />
@@ -355,17 +355,20 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
 
       <div
-        class="pointer-events-none relative z-10 flex h-full flex-col px-[8.75vw] pt-[54vh] pb-[var(--portrait-footer-h)]"
+        class="pointer-events-none relative z-10 flex h-full flex-col px-[8.75vw] pb-[var(--portrait-footer-h)]"
       >
-        <div class="pointer-events-auto flex-1 min-h-0 flex flex-col">
-          <AppleControls portrait />
+        <div class="pointer-events-auto flex-1 min-h-0 flex flex-col justify-end mb-[clamp(26px,3.6vh,34px)]">
+          <AppleControls portrait header-only />
+        </div>
+        <div class="pointer-events-auto shrink-0 h-[var(--portrait-controls-h)] flex flex-col">
+          <AppleControls portrait controls-only show-quality spread />
         </div>
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 90.5%–92% 高度，上下留白匀称 -->
+    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 90%–90.5% 高度 -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-center justify-center px-[8.75vw] pt-0 pb-[clamp(12px,1.8vh,22px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-center justify-center px-[8.75vw] pt-0 pb-[clamp(24px,3.6vh,36px)]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -442,16 +445,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 右侧工具、歌词与队列 -->
       <div class="pointer-events-none absolute top-14 inset-x-0 bottom-16 z-10">
-        <!-- 右上竖排工具（参照 Apple Music iPadOS 横屏布局）：上为 K 歌，下为音译/翻译 -->
+        <!-- 右上竖排工具（保持当前右上位置不变）：上为 K 歌，下为音译/翻译 -->
         <div class="pointer-events-auto absolute top-0 right-3.5 z-20">
           <AppleLyricTools />
         </div>
 
-        <!-- 右侧歌词（沉浸封面下接近 45:55 分栏，文本左起点前移至约 52%–53% 对齐顶部横条右端） -->
+        <!-- 右侧歌词（沉浸封面下文本左起点对齐顶部横条右端 ~53.5%，右侧预留悬浮工具区留白） -->
         <div
           class="group absolute inset-y-0 right-0 flex flex-col transition-[opacity,width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
           :class="[
-            landscapeImmersive ? 'w-[50%] pl-0 pr-14' : 'w-[55%] pl-6 pr-18',
+            landscapeImmersive ? 'w-[49%] pl-0 pr-[clamp(68px,8vw,112px)]' : 'w-[55%] pl-6 pr-18',
             lyricVisible ? 'pointer-events-auto opacity-100' : 'opacity-0 pointer-events-none',
           ]"
         >
@@ -480,9 +483,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：左下隔空投送（扣除 SVG 左侧透明边距以严格对齐上方封面最左边缘），右下歌词 / 播放列表 -->
+      <!-- 底栏：左下隔空投送与左栏 ~5.4vw 基准线齐平，右下歌词 / 列表内收对齐 iPadOS 比例 -->
       <div
-        class="pointer-events-none absolute bottom-5 left-[calc(var(--apple-left-inset)-6px)] right-6 z-10 h-16 flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(18px,3.2vh,38px)] left-[calc(var(--apple-left-inset)-7px)] right-[clamp(44px,8.5vw,116px)] z-10 h-[clamp(44px,6.4vh,64px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -500,7 +503,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(102px, 15.6vh, 152px);
+  --portrait-footer-h: clamp(104px, 15.4vh, 148px);
+  --portrait-controls-h: clamp(174px, 23vh, 250px);
 }
 
 .portrait-cover-stage {
@@ -755,7 +759,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(84px, 10.5vh, 112px) - var(--apple-controls-h));
+  top: calc(100vh - clamp(86px, 13vh, 132px) - var(--apple-controls-h));
   transform: translateX(0) translateZ(0);
 }
 

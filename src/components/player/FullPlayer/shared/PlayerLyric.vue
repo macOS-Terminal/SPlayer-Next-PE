@@ -128,8 +128,8 @@ const lyricFontSize = computed(() => {
       : settings.lyric.fontSize;
   if (props.portrait) {
     return settings.lyric.adaptiveFontSize
-      ? `clamp(16px, calc(${mainSize} * 0.72px + 1.8vw), 72px)`
-      : `${mainSize}px`;
+      ? `clamp(15px, calc(${mainSize} * 0.68px + 1.7vw), 68px)`
+      : `${Math.round(mainSize * 0.95)}px`;
   }
   return settings.lyric.adaptiveFontSize
     ? `clamp(24px, calc(${mainSize} / 860 * 100vh), ${Math.round(mainSize * 1.15)}px)`
@@ -192,6 +192,7 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
         :initial-time="initialLyricTimeMs"
         :playing="status.isPlaying"
         :enable-blur="props.enableBlur"
+        :portrait="props.portrait"
         @seek="handleLyricSeek"
         @ready="onReady"
       />
@@ -237,34 +238,32 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
   );
 }
 
-/* 竖屏歌词页拉柔并略下移顶部透明渐隐，避免顶部滚出歌词行在迷你封面下方产生生硬截断感 */
+/* 竖屏歌词页拉柔顶部渐隐并延展底部可视区间至进度条上方，消除中下段空白断层 */
 .lyric-area[data-portrait="true"] {
   -webkit-mask-image: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0) 2%,
-    rgba(0, 0, 0, 0.28) 7%,
-    rgba(0, 0, 0, 0.72) 13%,
-    #000 18%,
-    #000 65%,
-    rgba(0, 0, 0, 0.84) 73%,
-    rgba(0, 0, 0, 0.52) 82%,
-    rgba(0, 0, 0, 0.2) 90%,
-    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 1.5%,
+    rgba(0, 0, 0, 0.28) 6.5%,
+    rgba(0, 0, 0, 0.72) 12%,
+    #000 17%,
+    #000 78%,
+    rgba(0, 0, 0, 0.82) 85%,
+    rgba(0, 0, 0, 0.46) 92%,
+    rgba(0, 0, 0, 0.14) 97%,
     rgba(0, 0, 0, 0) 100%
   );
   mask-image: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0) 2%,
-    rgba(0, 0, 0, 0.28) 7%,
-    rgba(0, 0, 0, 0.72) 13%,
-    #000 18%,
-    #000 65%,
-    rgba(0, 0, 0, 0.84) 73%,
-    rgba(0, 0, 0, 0.52) 82%,
-    rgba(0, 0, 0, 0.2) 90%,
-    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0) 1.5%,
+    rgba(0, 0, 0, 0.28) 6.5%,
+    rgba(0, 0, 0, 0.72) 12%,
+    #000 17%,
+    #000 78%,
+    rgba(0, 0, 0, 0.82) 85%,
+    rgba(0, 0, 0, 0.46) 92%,
+    rgba(0, 0, 0, 0.14) 97%,
     rgba(0, 0, 0, 0) 100%
   );
 }

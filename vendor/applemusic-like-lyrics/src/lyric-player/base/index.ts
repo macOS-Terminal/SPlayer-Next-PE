@@ -1140,18 +1140,25 @@ export abstract class LyricPlayerBase
 					: Math.max(1, index - this.visualFrame.latestIndex);
 		}
 
-		// 渐进景深模糊：邻近首行保留约 1.75px 可辨轮廓，向后逐行平滑增至 6.5~8.5px 柔和雾化
-		const level =
-			distance <= 1
-				? 1.75
+		// 渐进景深模糊：竖屏适当加重邻近待唱段虚化（约 2.4px）以突出当前演唱句，横屏保持原有梯度
+		if (this.visualFrame.isNarrowViewport) {
+			return distance <= 1
+				? 2.4
 				: distance === 2
-					? 3.25
+					? 3.8
 					: distance === 3
-						? 5.0
-						: distance === 4
-							? 6.5
-							: Math.min(8.5, 6.5 + (distance - 4));
-		return this.visualFrame.isNarrowViewport ? level * 0.85 : level;
+						? 5.2
+						: Math.min(8.0, 5.2 + (distance - 3) * 1.1);
+		}
+		return distance <= 1
+			? 1.75
+			: distance === 2
+				? 3.25
+				: distance === 3
+					? 5.0
+					: distance === 4
+						? 6.5
+						: Math.min(8.5, 6.5 + (distance - 4));
 	}
 
 	/**

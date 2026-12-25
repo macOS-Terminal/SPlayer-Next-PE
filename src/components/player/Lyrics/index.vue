@@ -13,11 +13,14 @@ const props = withDefaults(
     playing?: boolean;
     /** 覆盖逐行模糊开关（不传时跟随全局设置） */
     enableBlur?: boolean;
+    /** 竖屏布局模式（收低非当前行不透明度以突出当前句焦点） */
+    portrait?: boolean;
   }>(),
   {
     initialTime: 0,
     playing: false,
     enableBlur: undefined,
+    portrait: false,
   },
 );
 
@@ -76,6 +79,7 @@ defineExpose({
     :word-fade-width="settings.lyric.wordFadeWidth"
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
+    :portrait="props.portrait"
     :show-translation="settings.lyric.showTranslation"
     :show-ruby="settings.lyric.showRuby"
     :show-pinyin="settings.lyric.chineseRuby"
@@ -102,7 +106,11 @@ defineExpose({
     :spring-config="springConfig"
     :alignment="settings.lyric.alignment"
     :inactive-alpha="
-      settings.lyric.lyricBlendMode === 'apple-music' ? 0.36 : settings.lyric.inactiveAlpha
+      props.portrait
+        ? 0.28
+        : settings.lyric.lyricBlendMode === 'apple-music'
+          ? 0.36
+          : settings.lyric.inactiveAlpha
     "
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"

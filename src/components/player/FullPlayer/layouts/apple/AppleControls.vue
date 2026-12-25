@@ -26,16 +26,25 @@ const props = withDefaults(
   defineProps<{
     /** 竖屏布局：采用 Apple Music iPhone 三键播控与紧致间距 */
     portrait?: boolean;
-    /** 仅渲染曲目头部信息与收藏/菜单按钮（用于竖屏歌词顶部栏） */
+    /** 仅渲染曲目头部信息与收藏/菜单按钮（用于竖屏封面头部与歌词顶部栏） */
     headerOnly?: boolean;
-    /** 仅渲染进度与播放控制（用于竖屏歌词底栏） */
+    /** 紧凑迷你头部模式（用于竖屏歌词与播放队列顶部迷你信息栏） */
+    mini?: boolean;
+    /** 仅渲染进度与播放控制（用于竖屏封面与歌词统一底栏） */
     controlsOnly?: boolean;
     /** 在 controlsOnly 模式下仍显示无损/全景声音质徽标 */
     showQuality?: boolean;
-    /** 在 controlsOnly 模式下按竖屏封面页的舒展纵向占比排布进度条、三键与音量条 */
+    /** 在 controlsOnly 模式下按竖屏统一纵向坐标排布进度条、三键与音量条 */
     spread?: boolean;
   }>(),
-  { portrait: false, headerOnly: false, controlsOnly: false, showQuality: false, spread: false },
+  {
+    portrait: false,
+    headerOnly: false,
+    mini: false,
+    controlsOnly: false,
+    showQuality: false,
+    spread: false,
+  },
 );
 
 const { t } = useI18n();
@@ -162,14 +171,14 @@ const {
           ? props.controlsOnly && !props.spread
             ? 'gap-[clamp(10px,1.6vh,18px)] text-[clamp(16px,4.2vw,20px)]'
             : 'h-full flex flex-col text-[clamp(16px,4.2vw,20px)]'
-          : 'gap-[1.45vh] text-[max(2vh,14px)]'
+          : 'gap-0 text-[max(2vh,14px)]'
     "
   >
     <!-- 标题与歌手 -->
     <div
       v-if="!props.controlsOnly"
       class="flex items-center leading-[1.38]"
-      :class="props.headerOnly ? 'gap-3.5 min-w-0' : 'gap-3'"
+      :class="props.mini ? 'gap-3 min-w-0' : props.headerOnly ? 'gap-3 min-w-0' : 'gap-3'"
     >
       <slot name="leading" />
       <div class="flex-1 min-w-0">
@@ -180,11 +189,11 @@ const {
           curve="apple"
           class="max-w-full tracking-[0.15px]"
           :class="
-            props.headerOnly
-              ? 'apple-title-weight py-0.5 leading-[1.28] text-[clamp(17px,4.5vw,21px)] text-white'
+            props.mini
+              ? 'apple-title-weight py-0 leading-[1.2] text-[15.5px] text-white'
               : props.portrait
                 ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(18.5px,4.8vw,20.5px)] text-white'
-                : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(21px,2.75vh,26px)] text-white'
+                : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(19px,2.5vh,24px)] text-white'
           "
         >
           {{ displayTrack?.title }}
@@ -203,11 +212,11 @@ const {
           curve="apple"
           class="w-full min-w-0 tracking-[0.15px]"
           :class="
-            props.headerOnly
-              ? 'mt-[2px] font-normal leading-[1.3] text-[clamp(15px,3.9vw,18px)] text-white/70'
+            props.mini
+              ? 'mt-[1.5px] font-normal leading-[1.2] text-[14px] text-white/60'
               : props.portrait
                 ? 'mt-[2px] font-normal leading-[1.24] text-[clamp(16.5px,4.3vw,18.5px)] text-white/72'
-                : 'mt-[2px] font-normal leading-[1.26] text-[clamp(19px,2.5vh,24px)] text-white/58'
+                : 'mt-[2px] font-normal leading-[1.24] text-[clamp(17.5px,2.25vh,22px)] text-white/58'
           "
         >
           <template v-if="artists.length">
@@ -228,19 +237,23 @@ const {
           <template v-else>{{ t("playlist.unknownArtist") }}</template>
         </SMarquee>
       </div>
-      <div class="shrink-0 flex items-center gap-[8px] -mr-[6px]">
+      <div
+        class="shrink-0 flex items-center"
+        :class="props.portrait ? 'gap-[4px] -mr-[4px]' : 'gap-[clamp(16px,2.2vw,30px)] -mr-[4px]'"
+      >
         <SButton
           v-if="displayTrack?.source !== 'plugin'"
           type="cover"
           variant="text"
           size="auto"
-          class="rounded-full p-1.5 !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white disabled:!opacity-95 transition-[transform,opacity] duration-150 active:scale-90"
+          class="rounded-full !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white disabled:!opacity-95 transition-[transform,opacity] duration-150 active:scale-90"
+          :class="props.portrait ? 'p-1' : 'p-1'"
           :disabled="!hasTrack || !fav.isSupported(displayTrack)"
           @click="fav.toggle(displayTrack)"
         >
           <SIconSwap
             :active="fav.isLiked(displayTrack)"
-            :class="props.portrait ? 'size-[22.5px]' : 'size-[26px]'"
+            :class="props.portrait ? 'size-[20px]' : 'size-[clamp(22px,2.85vh,28px)]'"
           >
             <template #on><IconSpAmStarFilled class="text-white" /></template>
             <template #off>
@@ -260,7 +273,7 @@ const {
           :items="menuItems"
           :quick-actions="menuQuickActions"
           cover
-          :side="props.headerOnly ? 'bottom' : 'top'"
+          :side="props.mini ? 'bottom' : 'top'"
           align="end"
           @select="onMenuSelect"
         >
@@ -269,17 +282,18 @@ const {
               type="cover"
               variant="text"
               size="auto"
-              class="rounded-full p-1.5 !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white transition-[transform,opacity] duration-150 active:scale-90"
+              class="rounded-full !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white transition-[transform,opacity] duration-150 active:scale-90"
+              :class="props.portrait ? 'p-1' : 'p-1'"
             >
               <svg
                 viewBox="0 0 24 24"
-                :class="props.portrait ? 'size-[23px]' : 'size-[26px]'"
+                :class="props.portrait ? 'size-[21px]' : 'size-[clamp(22px,2.85vh,28px)]'"
                 fill="currentColor"
                 aria-hidden="true"
               >
-                <circle cx="4.5" cy="12" :r="props.portrait ? 2.05 : 2.15" />
-                <circle cx="12" cy="12" :r="props.portrait ? 2.05 : 2.15" />
-                <circle cx="19.5" cy="12" :r="props.portrait ? 2.05 : 2.15" />
+                <circle cx="4.5" cy="12" :r="props.portrait ? 1.9 : 2.05" />
+                <circle cx="12" cy="12" :r="props.portrait ? 1.9 : 2.05" />
+                <circle cx="19.5" cy="12" :r="props.portrait ? 1.9 : 2.05" />
               </svg>
             </SButton>
           </template>
@@ -319,7 +333,13 @@ const {
     <!-- 进度与音质 -->
     <div
       v-if="!props.headerOnly"
-      :class="props.portrait && !props.controlsOnly ? 'mt-[clamp(22px,3.0vh,28px)]' : ''"
+      :class="
+        props.portrait
+          ? !props.controlsOnly
+            ? 'mt-[clamp(26px,3.6vh,34px)]'
+            : ''
+          : 'mt-[clamp(14px,2.4vh,26px)]'
+      "
     >
       <SSlider
         :model-value="position"
@@ -327,20 +347,23 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 7.5 : 8"
-        :hover-track-height="props.portrait ? 13 : 20"
+        :track-height="props.portrait ? 7 : 8"
+        :hover-track-height="props.portrait ? 13 : 16"
         class="apple-cover-slider -my-[4px]"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
-      <div class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]">
+      <div
+        class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px]"
+        :class="props.portrait ? 'mt-[3px]' : 'mt-[clamp(5px,0.9vh,10px)]'"
+      >
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
           :class="
             props.portrait
               ? 'apple-time-label--portrait text-[11.5px]'
-              : 'text-[clamp(12.5px,1.45vh,13px)]'
+              : 'text-[clamp(11.5px,1.4vh,13px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -353,13 +376,13 @@ const {
           class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
           :class="[
             props.portrait
-              ? 'text-[11px] font-medium text-white/[0.74]'
-              : 'text-[clamp(11.5px,1.35vh,12.5px)] font-medium text-white/[0.80]',
+              ? 'text-[11px] font-medium text-white/[0.75]'
+              : 'text-[clamp(10.5px,1.25vh,11.5px)] font-medium text-white/[0.68]',
             status.transitioning
-              ? 'overflow-hidden cursor-default px-[6px] py-[2.5px] rounded-[4px]'
+              ? 'overflow-hidden cursor-default px-[6px] py-[2px] rounded-[4px]'
               : isDolby
                 ? 'cursor-pointer bg-transparent px-0 py-0.5'
-                : 'overflow-hidden cursor-pointer px-[6px] py-[2.5px] rounded-[4px] bg-white/[0.15]',
+                : 'overflow-hidden cursor-pointer px-[6px] py-[2px] rounded-[4px] bg-white/[0.14]',
           ]"
           @click="!status.transitioning && (status.audioInfoOpen = true)"
         >
@@ -373,8 +396,8 @@ const {
                 <IconSpDolbyAtmos
                   :class="
                     props.portrait
-                      ? 'h-[1.02em] w-[7.0em] shrink-0 opacity-90'
-                      : 'h-[1.15em] w-[7.88em] shrink-0 opacity-95'
+                      ? 'h-[1.05em] w-[7.2em] shrink-0 text-white/[0.76]'
+                      : 'h-[1.12em] w-[7.68em] shrink-0 text-white/[0.72]'
                   "
                   aria-label="Dolby Atmos"
                 />
@@ -382,7 +405,7 @@ const {
               <template v-else>
                 <IconSpLossless
                   v-if="isLosslessQuality(quality)"
-                  class="shrink-0 h-[0.92em] w-[1.66em]"
+                  class="shrink-0 h-[1.0em] w-[2.0em]"
                 />
                 <span class="leading-none whitespace-nowrap">{{
                   getPlayerQualityLabel(quality)
@@ -415,7 +438,7 @@ const {
           :class="
             props.portrait
               ? 'apple-time-label--portrait text-[11.5px]'
-              : 'text-[clamp(12.5px,1.45vh,13px)]'
+              : 'text-[clamp(11.5px,1.4vh,13px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -440,7 +463,7 @@ const {
           :disabled="!hasTrack || fmMode"
           @click="player.prevTrack()"
         >
-          <IconSpAmRewind class="size-[clamp(65px,16.8vw,77px)]" />
+          <IconSpAmRewind class="size-[clamp(72px,18.6vw,79px)]" />
         </SButton>
         <SButton
           type="cover"
@@ -450,8 +473,8 @@ const {
           :disabled="!hasTrack && !isLoading"
           @click="player.togglePlay()"
         >
-          <SLoading v-if="isLoading" class="size-[clamp(38px,9.6vw,43px)]" />
-          <SIconSwap v-else :active="isPlaying" class="size-[clamp(38px,9.6vw,43px)]">
+          <SLoading v-if="isLoading" class="size-[clamp(41px,10.6vw,44px)]" />
+          <SIconSwap v-else :active="isPlaying" class="size-[clamp(41px,10.6vw,44px)]">
             <template #on>
               <svg
                 viewBox="0 0 38 38"
@@ -459,8 +482,8 @@ const {
                 fill="currentColor"
                 aria-hidden="true"
               >
-                <rect x="6.5" y="1" width="9.8" height="36" rx="4.2" />
-                <rect x="21.7" y="1" width="9.8" height="36" rx="4.2" />
+                <rect x="5.4" y="0.6" width="10.8" height="36.8" rx="4.2" />
+                <rect x="21.8" y="0.6" width="10.8" height="36.8" rx="4.2" />
               </svg>
             </template>
             <template #off><IconSpAmPlay /></template>
@@ -474,32 +497,38 @@ const {
           :disabled="!hasTrack"
           @click="player.nextTrack()"
         >
-          <IconSpAmForward class="size-[clamp(65px,16.8vw,77px)]" />
+          <IconSpAmForward class="size-[clamp(72px,18.6vw,79px)]" />
         </SButton>
       </div>
     </div>
 
-    <!-- 横屏播放控制（iPadOS / 桌面：随机与循环按钮还原 PR #455 激活图标与按压回弹） -->
-    <div v-else-if="!props.headerOnly" class="flex items-center justify-between text-white">
+    <!-- 横屏播放控制（对齐 iPadOS Apple Music 比例，保留 PR #455 随机与循环激活态图标及按压回弹） -->
+    <div
+      v-else-if="!props.headerOnly"
+      class="mt-[clamp(12px,2.1vh,24px)] flex items-center justify-between text-white"
+    >
       <SButton
         type="cover"
         variant="ghost"
         circle
         size="auto"
         :class="[
-          'w-[18%] max-w-[clamp(44px,9vh,88px)] aspect-square amll-media-btn',
+          'size-[clamp(36px,4.8vh,52px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          shuffleMode === 'on' || heartMode || fmMode
+            ? 'opacity-85 hover:opacity-100'
+            : 'opacity-45 hover:opacity-80',
           shufflePressed ? 'amll-pressed' : '',
         ]"
         @click="onShuffleClick"
         @animationend="shufflePressed = false"
       >
-        <IconLucideHeartOff v-if="fmMode" class="size-[clamp(18px,2.4vh,30px)]" />
-        <IconSpHeartMode v-else-if="heartMode" class="size-[clamp(18px,2.4vh,30px)]" />
+        <IconLucideHeartOff v-if="fmMode" class="size-[clamp(16px,2.2vh,24px)]" />
+        <IconSpHeartMode v-else-if="heartMode" class="size-[clamp(16px,2.2vh,24px)]" />
         <IconSpAmShuffleActive
           v-else-if="shuffleMode === 'on'"
-          class="size-[clamp(22px,2.9vh,40px)]"
+          class="size-[clamp(26px,3.4vh,36px)]"
         />
-        <IconSpAmShuffle v-else class="size-[clamp(22px,2.9vh,40px)]" />
+        <IconSpAmShuffle v-else class="size-[clamp(26px,3.4vh,36px)]" />
       </SButton>
       <SButton
         type="cover"
@@ -509,7 +538,7 @@ const {
         :disabled="!hasTrack || fmMode"
         @click="player.prevTrack()"
       >
-        <IconSpAmRewind class="size-[clamp(60px,8.6vh,86px)]" />
+        <IconSpAmRewind class="size-[clamp(62px,9.2vh,92px)]" />
       </SButton>
       <SButton
         type="cover"
@@ -519,12 +548,12 @@ const {
         :disabled="!hasTrack && !isLoading"
         @click="player.togglePlay()"
       >
-        <SLoading v-if="isLoading" class="size-[clamp(38px,5.4vh,52px)]" />
-        <SIconSwap v-else :active="isPlaying" class="size-[clamp(38px,5.4vh,52px)]">
+        <SLoading v-if="isLoading" class="size-[clamp(40px,5.9vh,56px)]" />
+        <SIconSwap v-else :active="isPlaying" class="size-[clamp(40px,5.9vh,56px)]">
           <template #on>
             <svg viewBox="0 0 38 38" class="w-full h-full" fill="currentColor" aria-hidden="true">
-              <rect x="5.5" y="2" width="10.4" height="34" rx="4.2" />
-              <rect x="22.1" y="2" width="10.4" height="34" rx="4.2" />
+              <rect x="5.4" y="0.8" width="10.6" height="36.4" rx="4" />
+              <rect x="22" y="0.8" width="10.6" height="36.4" rx="4" />
             </svg>
           </template>
           <template #off><IconSpAmPlay /></template>
@@ -538,7 +567,7 @@ const {
         :disabled="!hasTrack"
         @click="player.nextTrack()"
       >
-        <IconSpAmForward class="size-[clamp(60px,8.6vh,86px)]" />
+        <IconSpAmForward class="size-[clamp(62px,9.2vh,92px)]" />
       </SButton>
       <SButton
         type="cover"
@@ -546,16 +575,19 @@ const {
         circle
         size="auto"
         :class="[
-          'w-[18%] max-w-[clamp(44px,9vh,88px)] aspect-square amll-media-btn',
+          'size-[clamp(36px,4.8vh,52px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          repeatMode === 'one' || repeatMode === 'list' || fmMode
+            ? 'opacity-85 hover:opacity-100'
+            : 'opacity-45 hover:opacity-80',
           repeatPressed ? 'amll-pressed' : '',
         ]"
         :disabled="fmMode"
         @click="onRepeatClick"
         @animationend="repeatPressed = false"
       >
-        <IconLucideInfinity v-if="fmMode" class="size-[clamp(18px,2.4vh,30px)]" />
-        <IconSpAmRepeatOne v-else-if="repeatMode === 'one'" class="size-[clamp(22px,2.9vh,40px)]" />
-        <IconSpAmRepeatActive v-else class="size-[clamp(22px,2.9vh,40px)]" />
+        <IconLucideInfinity v-if="fmMode" class="size-[clamp(16px,2.2vh,24px)]" />
+        <IconSpAmRepeatOne v-else-if="repeatMode === 'one'" class="size-[clamp(26px,3.4vh,36px)]" />
+        <IconSpAmRepeatActive v-else class="size-[clamp(26px,3.4vh,36px)]" />
       </SButton>
     </div>
 
@@ -566,29 +598,37 @@ const {
       :class="
         props.portrait
           ? [
-              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(6px,0.9vh,11px)]',
-              'gap-2.5 text-white/65',
+              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(5px,0.7vh,9px)]',
+              'gap-2.5 text-white/[0.62]',
             ]
-          : 'gap-2.5 text-white/55'
+          : 'mt-[clamp(20px,4.2vh,46px)] gap-3.5 text-white/55'
       "
     >
       <IconSpAmSpeaker
-        :class="props.portrait ? 'shrink-0 w-[10.5px] h-[15.5px]' : 'shrink-0 w-[9.5px] h-[14px]'"
+        :class="
+          props.portrait
+            ? 'shrink-0 w-[10.5px] h-[14px]'
+            : 'shrink-0 w-[11.2px] h-[clamp(13px,1.65vh,16px)]'
+        "
       />
       <SSlider
         :model-value="volumePosition"
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="props.portrait ? 7.5 : 8"
-        :hover-track-height="props.portrait ? 13 : 20"
+        :track-height="props.portrait ? 7 : 8"
+        :hover-track-height="props.portrait ? 13 : 16"
         class="apple-cover-slider flex-1"
         hide-thumb
         cover
         @change="player.setVolume(volumePositionToGain($event))"
       />
       <IconSpAmSpeakerMax
-        :class="props.portrait ? 'shrink-0 w-[22px] h-[16px]' : 'shrink-0 w-[20px] h-[14.5px]'"
+        :class="
+          props.portrait
+            ? 'shrink-0 w-[18.4px] h-[14px]'
+            : 'shrink-0 w-[19.7px] h-[clamp(13px,1.65vh,16px)]'
+        "
       />
     </div>
   </div>
@@ -644,13 +684,13 @@ const {
     local("PingFangSC-Medium");
 }
 
-/* 跨三端统一进度条与音量条半透明通透质感（0.68 叠加在 0.22 底槽之上，有效白度约 0.75，柔和不刺眼） */
+/* 跨三端统一进度条与音量条半透明通透质感（0.62 叠加在 0.21 底槽之上，有效白度约 0.70，柔和不刺眼） */
 .apple-cover-slider.s-slider .s-slider-track {
-  background-color: rgba(255, 255, 255, 0.22) !important;
+  background-color: rgba(255, 255, 255, 0.21) !important;
 }
 
 .apple-cover-slider.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, 0.68) !important;
+  background-color: rgba(255, 255, 255, 0.62) !important;
 }
 </style>
 
@@ -691,13 +731,13 @@ const {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.66);
+  color: rgba(255, 255, 255, 0.52);
   -webkit-font-smoothing: antialiased;
 }
 
 /* 竖屏时间数字适当降低不透明度，保留次要信息克制感 */
 .apple-time-label--portrait {
-  color: rgba(255, 255, 255, 0.58);
+  color: rgba(255, 255, 255, 0.54);
 }
 
 /* 剩余时间前导数学负号：与数字视觉中线齐平并留出清晰微距 */
