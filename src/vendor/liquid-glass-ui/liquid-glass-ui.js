@@ -2132,7 +2132,8 @@
           : '0 14px 34px rgba(0, 0, 0, 0.34), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.24), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08)';
         trigger.style.pointerEvents = 'none';
 
-        if (isDrop) {
+        const isCustomTrigger = trigger.dataset.lgCustomTrigger === '1';
+        if (isDrop && !isCustomTrigger) {
           clearTimeout(pillTid);
           trigger.classList.add('pill-rebound');
           setGlassActive(trigger, true);
@@ -2164,7 +2165,8 @@
         lastInnerFilter = '';
         inner.querySelectorAll('.hovered, .pressed').forEach((el) => el.classList.remove('hovered', 'pressed'));
         platter.classList.remove('ready');
-        if (isDrop) {
+        const isCustomTrigger = trigger.dataset.lgCustomTrigger === '1';
+        if (isDrop && !isCustomTrigger) {
           clearTimeout(pillTid);
           trigger.classList.add('pill-rebound');
           setGlassActive(trigger, true);
@@ -2241,9 +2243,13 @@
       }
 
       // Single-owner source handoff: trigger yields to anchor-tethered ghost pulled into tearing glass edge
-      trigger.style.opacity = '0';
+      const isCustomTrigger = trigger.dataset.lgCustomTrigger === '1';
+      const customCloseFade = (isCustomTrigger && !isOpen)
+        ? clamp((f.sourceOpacity - 0.14) / 0.48, 0, 1)
+        : 0;
+      trigger.style.opacity = customCloseFade > 0.001 ? customCloseFade.toFixed(3) : '0';
       trigger.style.transform = 'none';
-      if (isDrop && isOpen && f.contentProgress > 0.35 && trigger.classList.contains('pill-rebound')) {
+      if (isDrop && !isCustomTrigger && isOpen && f.contentProgress > 0.35 && trigger.classList.contains('pill-rebound')) {
         trigger.classList.remove('pill-rebound');
         setGlassActive(trigger, false);
       }
@@ -2303,7 +2309,7 @@
       }
 
       // Glasmio sourceLobe portal handoff: trigger icon follows sourceLobe center/scale + sourceBlur (4px)
-      const gOp = f.sourceOpacity;
+      const gOp = f.sourceOpacity * (1 - customCloseFade);
       ghost.style.visibility = gOp < 0.015 ? 'hidden' : 'visible';
       if (gOp >= 0.015 && f.sourceLobe) {
         const sl = f.sourceLobe;
@@ -2315,7 +2321,8 @@
         ghost.style.filter = f.sourceBlur > 0.25 ? `blur(${Math.min(3.5, f.sourceBlur).toFixed(2)}px)` : 'none';
       }
 
-      mainCard.style.opacity = (spc > 0.008 ? lerp(1.0, 0.84, spc) : (isDrop ? clamp(f.contentProgress * 2.6 + f.sourceOpacity * 0.85, 0, 1) : 1)).toFixed(3);
+      const baseCardOpacity = spc > 0.008 ? lerp(1.0, 0.84, spc) : (isDrop ? clamp(f.contentProgress * 2.6 + f.sourceOpacity * 0.85, 0, 1) : 1);
+      mainCard.style.opacity = (baseCardOpacity * (1 - customCloseFade)).toFixed(3);
       beadSheen.style.opacity = clamp(f.lensProgress * 0.52, 0, 0.52).toFixed(3);
 
       // Glasmio portal zoom + continuous content/portal blur + edge lens bending

@@ -3,7 +3,11 @@ import type { Component } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { useSettingsStore } from "@/stores/settings";
 import { LiquidGlassUI, type MenuItem } from "@/vendor/liquid-glass-ui";
-import { mountGlassPortalWidget, type MountedGlassMenu } from "@/composables/useLiquidGlassWidget";
+import {
+  mountGlassPortalWidget,
+  syncGlassTriggerGhost,
+  type MountedGlassMenu,
+} from "@/composables/useLiquidGlassWidget";
 
 export interface DropdownMenuItem {
   /** 唯一标识 */
@@ -120,6 +124,7 @@ const glassMenuHostRef = ref<HTMLElement | null>(null);
 const customTriggerRef = ref<HTMLElement | null>(null);
 const iconSourceRef = ref<HTMLElement | null>(null);
 let mountedMenu: MountedGlassMenu | null = null;
+let ghostSyncCleanup: (() => void) | null = null;
 
 const escapeAttr = (value: string): string =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -142,6 +147,8 @@ const getRenderedIconSvg = (lookupKey: string): string => {
 
 /** 将触发槽位回收到隐藏缓存区后再销毁 Liquid Glass 菜单，避免重建时丢失 Vue slot DOM */
 const teardownGlassMenu = (): void => {
+  ghostSyncCleanup?.();
+  ghostSyncCleanup = null;
   const customEl = customTriggerRef.value;
   const host = glassMenuHostRef.value;
   if (customEl && host && customEl.parentElement !== host) {
@@ -227,6 +234,7 @@ const mountGlassMenu = (): void => {
     LiquidGlassUI.unapplyGlass?.(triggerEl);
     triggerEl.innerHTML = "";
     triggerEl.classList.remove("lg-yzrt-mini", "lg-yzrt-mini-circle");
+    triggerEl.dataset.lgCustomTrigger = "1";
     triggerEl.style.display = "inline-flex";
     triggerEl.style.alignItems = "center";
     triggerEl.style.justifyContent = "center";
@@ -238,8 +246,12 @@ const mountGlassMenu = (): void => {
     triggerEl.style.backdropFilter = "none";
     triggerEl.style.setProperty("-webkit-backdrop-filter", "none");
     triggerEl.appendChild(customEl);
-    const ghostEl = mountedMenu.platterEl?.querySelector<HTMLElement>(".lg-bulb-ghost");
-    if (ghostEl) ghostEl.innerHTML = "";
+    const ghostEl = mountedMenu.platterEl?.querySelector<HTMLElement>(".lg-bulb-ghost") ?? null;
+    const refreshGhost = () => syncGlassTriggerGhost(customEl, ghostEl);
+    refreshGhost();
+    triggerEl.addEventListener("pointerdown", refreshGhost, { capture: true });
+    ghostSyncCleanup = () =>
+      triggerEl.removeEventListener("pointerdown", refreshGhost, { capture: true });
   }
 };
 

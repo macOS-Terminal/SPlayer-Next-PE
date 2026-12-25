@@ -320,6 +320,69 @@ export const mountGlassPortalWidget = (
   };
 };
 
+/**
+ * 将自定义 Vue 触发按钮的当前图标或文本快照同步到 Liquid Glass 变形幽灵层，避免开合动画期间出现空圆
+ * @param sourceEl - 托管在触发器内的 Vue 按钮容器
+ * @param ghostEl - GlassMenu Portal 内的 .lg-bulb-ghost 节点
+ */
+export const syncGlassTriggerGhost = (
+  sourceEl: HTMLElement,
+  ghostEl: HTMLElement | null,
+): void => {
+  if (!ghostEl) return;
+  ghostEl.style.display = "inline-flex";
+  ghostEl.style.alignItems = "center";
+  ghostEl.style.justifyContent = "center";
+  ghostEl.style.gap = "6px";
+
+  const text = sourceEl.textContent?.trim() ?? "";
+  const svg = sourceEl.querySelector<SVGSVGElement>("svg");
+  const buttonEl = sourceEl.querySelector<HTMLElement>("button, [role='button']") ?? sourceEl;
+  const computed = window.getComputedStyle(buttonEl);
+
+  if (svg && !text) {
+    const svgRect = svg.getBoundingClientRect();
+    const svgStyle = window.getComputedStyle(svg);
+    const cloned = svg.cloneNode(true) as SVGSVGElement;
+    const width = svgRect.width > 1 ? svgRect.width : parseFloat(svgStyle.width) || 16;
+    const height = svgRect.height > 1 ? svgRect.height : parseFloat(svgStyle.height) || 16;
+    cloned.style.width = `${width}px`;
+    cloned.style.height = `${height}px`;
+    cloned.style.display = "block";
+    cloned.style.flexShrink = "0";
+    const color = svgStyle.color || computed.color;
+    cloned.style.color = color;
+    ghostEl.style.color = color;
+    ghostEl.replaceChildren(cloned);
+    return;
+  }
+
+  if (text) {
+    const span = document.createElement("span");
+    span.textContent = text;
+    span.style.fontSize = computed.fontSize || "13px";
+    span.style.fontWeight = computed.fontWeight || "500";
+    span.style.lineHeight = "1";
+    span.style.whiteSpace = "nowrap";
+    ghostEl.style.color = computed.color;
+    if (svg) {
+      const svgRect = svg.getBoundingClientRect();
+      const cloned = svg.cloneNode(true) as SVGSVGElement;
+      const width = svgRect.width > 1 ? svgRect.width : 14;
+      const height = svgRect.height > 1 ? svgRect.height : 14;
+      cloned.style.width = `${width}px`;
+      cloned.style.height = `${height}px`;
+      cloned.style.flexShrink = "0";
+      ghostEl.replaceChildren(cloned, span);
+    } else {
+      ghostEl.replaceChildren(span);
+    }
+    return;
+  }
+
+  ghostEl.replaceChildren();
+};
+
 export interface GlassContextMenuAtOptions {
   items: MenuItem[];
   headerHtml?: string;

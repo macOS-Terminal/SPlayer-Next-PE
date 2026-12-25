@@ -3,7 +3,11 @@ import type { SSelectOption } from "./SSelect.vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
 import { useSettingsStore } from "@/stores/settings";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
-import { mountGlassPortalWidget, type MountedGlassMenu } from "@/composables/useLiquidGlassWidget";
+import {
+  mountGlassPortalWidget,
+  syncGlassTriggerGhost,
+  type MountedGlassMenu,
+} from "@/composables/useLiquidGlassWidget";
 
 export interface SPopselectProps {
   modelValue?: string | number | boolean;
@@ -55,9 +59,12 @@ const handleChange = (val: string): void => {
 const popHostRef = ref<HTMLElement | null>(null);
 const customTriggerRef = ref<HTMLElement | null>(null);
 let mountedPicker: MountedGlassMenu | null = null;
+let ghostSyncCleanup: (() => void) | null = null;
 
 /** 回收触发器节点并销毁 Liquid Glass 浮层 */
 const teardownGlassPopselect = (): void => {
+  ghostSyncCleanup?.();
+  ghostSyncCleanup = null;
   const customEl = customTriggerRef.value;
   const host = popHostRef.value;
   if (customEl && host && customEl.parentElement !== host) {
@@ -112,6 +119,7 @@ const mountGlassPopselect = (): void => {
     LiquidGlassUI.unapplyGlass?.(triggerEl);
     triggerEl.innerHTML = "";
     triggerEl.classList.remove("lg-picker-inline", "lg-yzrt-mini", "lg-yzrt-mini-drop");
+    triggerEl.dataset.lgCustomTrigger = "1";
     triggerEl.style.display = "inline-flex";
     triggerEl.style.alignItems = "center";
     triggerEl.style.width = "auto";
@@ -123,8 +131,12 @@ const mountGlassPopselect = (): void => {
     triggerEl.style.backdropFilter = "none";
     triggerEl.style.setProperty("-webkit-backdrop-filter", "none");
     triggerEl.appendChild(customEl);
-    const ghostEl = mountedPicker.platterEl?.querySelector<HTMLElement>(".lg-bulb-ghost");
-    if (ghostEl) ghostEl.innerHTML = "";
+    const ghostEl = mountedPicker.platterEl?.querySelector<HTMLElement>(".lg-bulb-ghost") ?? null;
+    const refreshGhost = () => syncGlassTriggerGhost(customEl, ghostEl);
+    refreshGhost();
+    triggerEl.addEventListener("pointerdown", refreshGhost, { capture: true });
+    ghostSyncCleanup = () =>
+      triggerEl.removeEventListener("pointerdown", refreshGhost, { capture: true });
   }
 };
 
