@@ -397,6 +397,7 @@ export const openGlassContextMenuAt = (
       preferUp: opts.preferUp ?? defaultPreferUp,
       width: menuWidth,
       items: opts.items,
+      immediateSelect: true,
       onSelect: (_idx, item) => {
         const target = flatItems.find((it) => it.value === item.value);
         if (target && !target.disabled) opts.onSelect(target);
@@ -452,9 +453,9 @@ export const openGlassContextMenuAt = (
     if (activeTransientClose === close) activeTransientClose = null;
   };
 
-  const scheduleDispose = (): void => {
+  const scheduleDispose = (delayMs = 1200): void => {
     clearTimeout(disposeTimer);
-    disposeTimer = window.setTimeout(cleanupNow, 440);
+    disposeTimer = window.setTimeout(cleanupNow, delayMs);
   };
 
   const close = (): void => {
@@ -478,15 +479,21 @@ export const openGlassContextMenuAt = (
   if (mounted.platterEl) {
     let sawOpen = false;
     observer = new MutationObserver(() => {
-      const open = mounted.platterEl?.classList.contains("open") ?? false;
+      const platter = mounted.platterEl;
+      const open = platter?.classList.contains("open") ?? false;
       if (open) {
         sawOpen = true;
         clearTimeout(disposeTimer);
       } else if (sawOpen) {
-        scheduleDispose();
+        // 收起动画完成后 platter 会置为 hidden，此时立即可安全回收；否则等待兜底超时
+        if (platter?.style.visibility === "hidden") {
+          scheduleDispose(0);
+        } else {
+          scheduleDispose();
+        }
       }
     });
-    observer.observe(mounted.platterEl, { attributes: true, attributeFilter: ["class"] });
+    observer.observe(mounted.platterEl, { attributes: true, attributeFilter: ["class", "style"] });
   }
 
   mounted.view.setOpen(true);

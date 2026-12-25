@@ -2444,6 +2444,13 @@
       // Jitter-proof opening: a quick tap on trigger ALWAYS leaves the menu open (metaball tap state machine)!
       const allowPick = g.fromMenu || (g.moved && elapsed > 150);
       if (hoveredEl && allowPick) {
+        const dispatchAction = (fn) => {
+          if (opts.immediateSelect) {
+            queueMicrotask(fn);
+          } else {
+            pendingAction = fn;
+          }
+        };
         if (hoveredEl.dataset.subIdx !== undefined) {
           const pItem = items[Number(hoveredEl.dataset.subIdx)];
           setSubOpen(true, pItem, hoveredEl);
@@ -2452,7 +2459,7 @@
         } else if (hoveredEl.dataset.subChildIdx !== undefined) {
           const ci = Number(hoveredEl.dataset.subChildIdx);
           const child = activeSubChildren[ci];
-          pendingAction = () => {
+          dispatchAction(() => {
             if (isDrop) {
               selectedValue = child.value ?? child.label;
               const lbl = trigger.querySelector('.lg-drop-label');
@@ -2462,16 +2469,16 @@
             }
             if (opts.onSubSelect) opts.onSubSelect(ci, child);
             else if (opts.onSelect) opts.onSelect(-1, child);
-          };
+          });
           setOpen(false);
         } else if (hoveredEl.dataset.quickIdx !== undefined) {
           const qi = Number(hoveredEl.dataset.quickIdx);
-          pendingAction = () => opts.onQuick && opts.onQuick(qi, opts.quickActions[qi]);
+          dispatchAction(() => opts.onQuick && opts.onQuick(qi, opts.quickActions[qi]));
           setOpen(false);
         } else if (hoveredEl.dataset.itemIdx !== undefined) {
           const mi = Number(hoveredEl.dataset.itemIdx);
           const item = items[mi];
-          pendingAction = () => {
+          dispatchAction(() => {
             if (isDrop) {
               selectedValue = item.value ?? item.label;
               const lbl = trigger.querySelector('.lg-drop-label');
@@ -2480,7 +2487,7 @@
               renderContent();
             }
             if (opts.onSelect) opts.onSelect(mi, item);
-          };
+          });
           setOpen(false);
         }
       }
@@ -2505,6 +2512,11 @@
     const view = new View(anchor);
     Object.assign(view, controller);
     view.destroy = () => {
+      if (pendingAction) {
+        const act = pendingAction;
+        pendingAction = null;
+        try { act(); } catch (_) {}
+      }
       clearTimeout(pillTid);
       openMenus.delete(controller);
       ac?.abort();
@@ -4241,6 +4253,7 @@
       preferUp: opts.preferUp ?? defaultPreferUp,
       width: menuWidth,
       items,
+      immediateSelect: true,
       onSelect: (_idx, item) => {
         const target = flatItems.find((it) => it.value === item.value) || item;
         if (target && !target.disabled && opts.onSelect) opts.onSelect(target);
@@ -4295,9 +4308,9 @@
       anchorHost.remove();
       if (activeTransientCtxClose === close) activeTransientCtxClose = null;
     };
-    const scheduleDispose = () => {
+    const scheduleDispose = (delayMs = 1200) => {
       clearTimeout(disposeTimer);
-      disposeTimer = setTimeout(cleanupNow, 440);
+      disposeTimer = setTimeout(cleanupNow, delayMs);
     };
     const close = () => {
       if (cleaned) return;
@@ -4313,9 +4326,12 @@
       observer = new MutationObserver(() => {
         const open = platterEl.classList.contains('open');
         if (open) { sawOpen = true; clearTimeout(disposeTimer); }
-        else if (sawOpen) scheduleDispose();
+        else if (sawOpen) {
+          if (platterEl.style.visibility === 'hidden') scheduleDispose(0);
+          else scheduleDispose();
+        }
       });
-      observer.observe(platterEl, { attributes: true, attributeFilter: ['class'] });
+      observer.observe(platterEl, { attributes: true, attributeFilter: ['class', 'style'] });
     }
 
     rafOpen = requestAnimationFrame(() => {

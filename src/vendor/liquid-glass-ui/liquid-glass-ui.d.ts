@@ -242,6 +242,7 @@ export declare const LiquidGlassUI: {
     width?: number;
     quickActions?: QuickAction[];
     items?: MenuItem[];
+    immediateSelect?: boolean;
     onQuick?: (idx: number, q: QuickAction) => void;
     onSelect?: (idx: number, item: MenuItem) => void;
     onSubSelect?: (idx: number, item: MenuItem) => void;
@@ -255,6 +256,7 @@ export declare const LiquidGlassUI: {
     width?: number;
     quickActions?: QuickAction[];
     items?: MenuItem[];
+    immediateSelect?: boolean;
     onQuick?: (idx: number, q: QuickAction) => void;
     onSelect?: (idx: number, item: MenuItem) => void;
     onSubSelect?: (idx: number, item: MenuItem) => void;

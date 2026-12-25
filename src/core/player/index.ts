@@ -1497,8 +1497,9 @@ export const insertToQueue = (
   const existingIdx = queue.findTrackIndex(item.id);
   if (existingIdx !== -1) {
     queue.updateQueueItem(existingIdx, item, context);
-    // 移动：目标需 clamp 到 length-1
-    const safeAt = Math.max(0, Math.min(raw, len - 1));
+    // 原位置在目标之前时，先移除会使后续索引左移一位，需减 1 才能准确落在目标位置（例如当前曲之后）
+    const target = existingIdx < raw ? raw - 1 : raw;
+    const safeAt = Math.max(0, Math.min(target, len - 1));
     if (existingIdx === safeAt) return existingIdx;
     moveInQueue(existingIdx, safeAt);
     return safeAt;
