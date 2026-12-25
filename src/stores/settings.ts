@@ -173,8 +173,6 @@ export const useSettingsStore = defineStore(
       portraitImmersiveCover: "always",
       landscapeImmersiveCover: "dynamic",
       portraitHideSpectrum: true,
-      karaokeEnabled: false,
-      karaokeVocalGain: 0.12,
       coverLyricRatio: 0.45,
       autoCenterCover: true,
       showPlaybackSource: false,

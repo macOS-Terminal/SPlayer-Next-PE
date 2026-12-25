@@ -24,7 +24,7 @@ const useTestMediaStore = defineStore("media", {
 
 const useTestSettingsStore = defineStore("settings", {
   state: () => ({
-    player: { karaokeEnabled: false, karaokeVocalGain: 1, autoImmersive: true },
+    player: { autoImmersive: true },
     lyric: {
       showRomanization: true,
       showWordRomanization: true,

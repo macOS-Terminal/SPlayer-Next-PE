@@ -41,8 +41,6 @@ export declare class AudioPlayer {
   getEqualizerEnabled(): boolean
   /** 更新均衡器各频段增益（dB），长度必须为 10，范围 [-15, 15] */
   setEqualizerBands(gainsDb: Array<number>): void
-  /** 设置人声分离（K歌「可调整人声」，0.0 = 尽量消除原唱，1.0 = 保留原曲） */
-  setVocalIsolation(enabled: boolean, vocalGain: number): void
   /** 获取均衡器各频段当前增益（dB） */
   getEqualizerBands(): Array<number>
   /** 设置前级增益（dB），范围 [-12, 12] */

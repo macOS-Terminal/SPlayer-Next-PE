@@ -27,13 +27,13 @@ const useTestSettingsStore = defineStore("settings", {
   state: () => ({
     appearance: { showQualitySwitch: false },
     isDesktopLyricOpen: false,
-    player: {
-      karaokeEnabled: false,
-      karaokeVocalGain: 1,
-    },
+    player: {},
     lyric: { showTranslation: false, showRomanization: false, showRuby: false },
     preset: { hideExplicitTag: false },
-    system: { player: { joc: { mode: "off", hrtf: "D2", gainDb: 0 } } },
+    system: {
+      system: { vocalSeparationEnabled: false },
+      player: { joc: { mode: "off", hrtf: "D2", gainDb: 0 } },
+    },
   }),
   actions: {
     async setSystem(_path: string, value: unknown) {

@@ -294,10 +294,6 @@ export interface PlayerSettings {
   landscapeImmersiveCover: ImmersiveCoverMode;
   /** 竖屏时隐藏底部音乐频谱（默认开启，避免遮挡竖屏底部控制区） */
   portraitHideSpectrum: boolean;
-  /** K歌「可调整人声」是否启用 */
-  karaokeEnabled: boolean;
-  /** K歌：原唱音量（1=原唱，0=无人声），由引擎实时分离中置人声 */
-  karaokeVocalGain: number;
   /** 播放页封面/歌词分栏占比（0-1，封面侧宽度） */
   coverLyricRatio: number;
   /** 无歌词时自动居中封面并隐藏歌词区域 */

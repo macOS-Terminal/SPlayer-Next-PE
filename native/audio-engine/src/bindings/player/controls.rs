@@ -134,12 +134,6 @@ impl AudioPlayer {
         self.inner.lock().set_equalizer_bands(&bands);
     }
 
-    /// 设置人声分离（K歌「可调整人声」，0.0 = 尽量消除原唱，1.0 = 保留原曲）
-    #[napi]
-    pub fn set_vocal_isolation(&self, enabled: bool, vocal_gain: f64) {
-        crate::dsp::vocal::settings().set(enabled, vocal_gain as f32);
-    }
-
     /// 获取均衡器各频段当前增益（dB）
     #[napi]
     pub fn get_equalizer_bands(&self) -> Vec<f64> {

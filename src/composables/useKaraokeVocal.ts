@@ -1,114 +1,207 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import type { VocalBalanceState } from "@shared/types/vocalBalance";
+import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useSettingsStore } from "@/stores/settings";
+import { useStatusStore } from "@/stores/status";
 
-/** K歌模式下最小人声增益（0% 即尽量消除中置人声） */
-const MIN_VOCAL_GAIN = 0;
+/** K歌模式下最小人声比例（0% 对应纯伴奏） */
+const MIN_VOCAL_LEVEL = 0;
 
-/** 滑块底部严格静音死区（在此之上连续 C1 过渡，消除跳变） */
+/** 滑块底部纯伴奏死区 */
 const SILENCE_DEADBAND = 0.015;
 
-/** K歌开启时的默认导唱滑块位置 */
-const DEFAULT_GUIDE_VOCAL_GAIN = 0.12;
+/** K歌开启时的默认导唱比例（对应人声平衡 -0.88） */
+const DEFAULT_GUIDE_VOCAL_LEVEL = 0.12;
 
-interface VocalIpcPayload {
-  enabled: boolean;
-  vocalGain: number;
-}
+/** 开启状态下保持上游分离管线常热的最小偏向值 */
+const ACTIVE_MIN_BALANCE = -0.01;
 
 /**
- * 将滑块位置映射为连续感知人声增益（底部死区严格静音，过渡无阶跃）
+ * 将 K歌滑块位置映射为上游人声平衡值（-1 为纯伴奏，0 为原声）
  * @param enabled - 是否处于 K歌模式
  * @param slider - 滑块位置（0..1）
- * @returns 线性人声增益（0..1）
+ * @returns 上游人声平衡值（-1..0）
  */
-export const mapKaraokeSliderToGain = (enabled: boolean, slider: number): number => {
-  if (!enabled) return 1;
-  const clamped = Math.min(1, Math.max(MIN_VOCAL_GAIN, slider));
-  if (clamped <= SILENCE_DEADBAND) return 0;
-  const normalized = (clamped - SILENCE_DEADBAND) / (1 - SILENCE_DEADBAND);
-  return Math.pow(normalized, 1.8);
+export const mapKaraokeSliderToBalance = (enabled: boolean, slider: number): number => {
+  if (!enabled) return 0;
+  const clamped = Math.min(1, Math.max(MIN_VOCAL_LEVEL, slider));
+  if (clamped <= SILENCE_DEADBAND) return -1;
+  return Math.max(-1, Math.min(ACTIVE_MIN_BALANCE, clamped - 1));
 };
 
 /**
- * K歌人声分离控制（Apple Music Sing 风格：保留伴奏，实时将原唱从 0% 调至 100%）
+ * K歌人声分离控制，接入上游 AI 人声平衡引擎（window.api.vocalBalance）
  * @returns K歌开关、滑块值与控制方法
  */
 export const useKaraokeVocal = () => {
   const settings = useSettingsStore();
+  const status = useStatusStore();
 
-  /** 是否启用 */
-  const enabled = computed(() => settings.player.karaokeEnabled);
-  /** 滑块最小值 */
-  const minValue = computed(() => MIN_VOCAL_GAIN);
-  /** 当前人声滑块值（0..1） */
-  const sliderValue = computed(() =>
-    Math.min(1, Math.max(MIN_VOCAL_GAIN, settings.player.karaokeVocalGain)),
-  );
-  /** 是否真的在改变声音（按钮高亮依据） */
+  const vocalState = shallowRef<VocalBalanceState | null>(null);
+  const enabled = ref(false);
+  const sliderValue = ref(DEFAULT_GUIDE_VOCAL_LEVEL);
+  const minValue = computed(() => MIN_VOCAL_LEVEL);
   const active = computed(() => enabled.value && sliderValue.value < 0.999);
 
-  /** IPC 串行合并队列：快速拖动时只保留最新目标值，避免并发乱序与主进程积压 */
+  let lastGuideSlider = DEFAULT_GUIDE_VOCAL_LEVEL;
   let ipcInFlight = false;
-  let pendingPayload: VocalIpcPayload | null = null;
+  let pendingBalance: number | null = null;
   let lastSentKey = "";
 
-  const flushIpc = async (): Promise<void> => {
+  /**
+   * 将主进程推送的人声平衡状态同步到本地 K歌滑块
+   * @param snapshot - 主进程最新人声平衡快照
+   */
+  const syncFromSnapshot = (snapshot: VocalBalanceState): void => {
+    vocalState.value = snapshot;
     if (ipcInFlight) return;
+    if (snapshot.balance < -0.005) {
+      enabled.value = true;
+      const nextSlider = Math.max(MIN_VOCAL_LEVEL, Math.min(1, 1 + snapshot.balance));
+      sliderValue.value = nextSlider;
+      if (nextSlider < 0.985) lastGuideSlider = nextSlider;
+    } else {
+      enabled.value = false;
+    }
+  };
+
+  /** 拉取主进程人声分离组件与当前平衡快照 */
+  const refreshState = async (): Promise<VocalBalanceState | null> => {
+    const api = window.api?.vocalBalance;
+    if (!api) return null;
+    try {
+      const snapshot = await api.getState();
+      syncFromSnapshot(snapshot);
+      return snapshot;
+    } catch {
+      return null;
+    }
+  };
+
+  if (window.api?.vocalBalance) {
+    const unsubscribe = window.api.vocalBalance.onStateChanged(syncFromSnapshot);
+    onScopeDispose(unsubscribe);
+    void refreshState();
+  }
+
+  /** 串行合并队列：快速拖动时仅保留最新目标值，避免 IPC 乱序与积压 */
+  const flushIpc = async (): Promise<void> => {
+    const api = window.api?.vocalBalance;
+    if (!api || ipcInFlight) return;
     ipcInFlight = true;
     try {
-      while (pendingPayload) {
-        const next = pendingPayload;
-        pendingPayload = null;
-        const key = `${next.enabled ? 1 : 0}:${next.vocalGain.toFixed(5)}`;
+      while (pendingBalance !== null) {
+        const next = pendingBalance;
+        pendingBalance = null;
+        const key = next.toFixed(4);
         if (key === lastSentKey) continue;
         try {
-          await window.api.player.setVocalIsolation(next.enabled, next.vocalGain);
+          await api.setBalance(next);
           lastSentKey = key;
         } catch {
-          /* 引擎未就绪时清空缓存键，下一次设置会重试 */
           lastSentKey = "";
+          const latest = await refreshState();
+          if (next !== 0) {
+            enabled.value = false;
+            if (!settings.system?.system?.vocalSeparationEnabled) {
+              useSettingsDialog().show("player", "vocalSeparationEnabled");
+            } else if (latest && latest.component !== "ready") {
+              status.vocalBalanceOpen = true;
+            }
+          }
         }
       }
     } finally {
       ipcInFlight = false;
+      if (vocalState.value) syncFromSnapshot(vocalState.value);
     }
   };
 
-  /** 推送人声分离增益到音频引擎（保持 K歌管线常热，拖到 100% 不重置 STFT） */
-  const applyToEngine = async (): Promise<void> => {
-    const perceivedGain = mapKaraokeSliderToGain(enabled.value, sliderValue.value);
-    pendingPayload = {
-      enabled: enabled.value,
-      vocalGain: perceivedGain,
-    };
-    await flushIpc();
+  /**
+   * 入队下发目标人声平衡值
+   * @param balance - 上游人声平衡值（-1..0）
+   */
+  const queueBalance = (balance: number): Promise<void> => {
+    pendingBalance = balance;
+    return flushIpc();
   };
 
-  watch([enabled, sliderValue], () => void applyToEngine(), { immediate: true });
+  /**
+   * 校验上游人声分离开关与模型是否就绪，未就绪时引导至对应入口
+   * @returns 是否可直接调节人声平衡
+   */
+  const ensureReady = async (): Promise<boolean> => {
+    if (!settings.system?.system?.vocalSeparationEnabled) {
+      useSettingsDialog().show("player", "vocalSeparationEnabled");
+      return false;
+    }
+    const api = window.api?.vocalBalance;
+    if (!api) return false;
+    if (vocalState.value?.component === "ready") return true;
+    const latest = await refreshState();
+    if (latest?.component === "ready") return true;
+    status.vocalBalanceOpen = true;
+    return false;
+  };
+
+  /**
+   * 按指定滑块值启用 K歌人声分离
+   * @param targetSlider - 目标滑块位置（0..1）
+   */
+  const enableWithSlider = async (targetSlider: number): Promise<void> => {
+    const ready = await ensureReady();
+    if (!ready) {
+      enabled.value = false;
+      return;
+    }
+    const clamped = Math.min(1, Math.max(MIN_VOCAL_LEVEL, targetSlider));
+    if (clamped < 0.985) lastGuideSlider = clamped;
+    sliderValue.value = clamped;
+    enabled.value = true;
+    await queueBalance(mapKaraokeSliderToBalance(true, clamped));
+  };
 
   /**
    * 调整人声保留比例
    * @param value - 目标滑块值（0..1）
    */
   const setSliderValue = (value: number): void => {
-    const clamped = Math.min(1, Math.max(MIN_VOCAL_GAIN, value));
-    settings.player.karaokeVocalGain = clamped;
-    settings.player.karaokeEnabled = true;
-  };
-
-  /** 切换 K歌开关；首次开启若为原曲满值则回到默认导唱比例 */
-  const toggle = (): void => {
-    const next = !settings.player.karaokeEnabled;
-    settings.player.karaokeEnabled = next;
-    if (next && settings.player.karaokeVocalGain >= 0.999) {
-      settings.player.karaokeVocalGain = DEFAULT_GUIDE_VOCAL_GAIN;
+    const clamped = Math.min(1, Math.max(MIN_VOCAL_LEVEL, value));
+    if (clamped < 0.985) lastGuideSlider = clamped;
+    if (enabled.value) {
+      sliderValue.value = clamped;
+      void queueBalance(mapKaraokeSliderToBalance(true, clamped));
+      return;
     }
+    void enableWithSlider(clamped);
   };
 
-  /** 关闭人声分离，恢复原曲与正常音量 */
-  const disable = (): void => {
-    settings.player.karaokeEnabled = false;
-    settings.player.karaokeVocalGain = 1;
+  /** 切换 K歌开关；开启时回到上次导唱比例 */
+  const toggle = async (): Promise<void> => {
+    if (enabled.value) {
+      disable();
+      return;
+    }
+    await enableWithSlider(lastGuideSlider);
   };
+
+  /** 关闭人声分离并恢复原曲 */
+  const disable = (): void => {
+    enabled.value = false;
+    void queueBalance(0);
+  };
+
+  watch(
+    () => Boolean(settings.system?.system?.vocalSeparationEnabled),
+    (isEnabled) => {
+      if (!isEnabled) {
+        enabled.value = false;
+        lastSentKey = "";
+      } else {
+        void refreshState();
+      }
+    },
+  );
 
   return {
     enabled,
@@ -118,6 +211,5 @@ export const useKaraokeVocal = () => {
     setSliderValue,
     toggle,
     disable,
-    applyToEngine,
   };
 };

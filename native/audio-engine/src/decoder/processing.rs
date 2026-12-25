@@ -1,7 +1,6 @@
 use super::stem_processing::StemProcessors;
 use super::*;
 use crate::dsp::limiter::OutputLimiter;
-use crate::dsp::vocal::{VocalChain, VocalSettings};
 
 struct DspState {
     limiter: OutputLimiter,
@@ -9,10 +8,6 @@ struct DspState {
     release_vocals: bool,
     scratch: Vec<f32>,
     stems: Option<StemProcessors>,
-    /// K歌人声分离（仅在启用时消耗 CPU）
-    vocal: Option<VocalChain>,
-    /// 当前音频是否处于 Dolby Atmos / JOC 空间音频双耳渲染
-    is_spatial: bool,
 }
 
 impl DspState {
@@ -25,8 +20,6 @@ impl DspState {
             release_vocals: false,
             scratch,
             stems: None,
-            vocal: None,
-            is_spatial: false,
         }
     }
 }
@@ -77,12 +70,6 @@ fn process_audio_chunk(
             eq.process_interleaved(&mut chunk.player_samples);
         }
         drop(eq);
-
-        // 人声分离放在均衡器之后、变速之前：掩码按当前音色估计，变速不会破坏相位关系
-        if let Some(vocal) = &state.vocal {
-            vocal.process_with_spatial(&mut chunk.player_samples, state.is_spatial);
-        }
-
         if stretched {
             state.scratch.clear();
             chunk.source_sample_count = tempo.process(&chunk.player_samples, &mut state.scratch);
@@ -118,15 +105,9 @@ fn process_audio_chunk(
 fn run_dsp_loop(
     shared: &Shared,
     equalizer: &Mutex<Equalizer>,
-    vocal: &Arc<VocalSettings>,
     tempo: &Mutex<StretchProcessor>,
 ) {
     let mut state = DspState::new(shared.take_player_buffer());
-    state.vocal = Some(VocalChain::new(
-        shared.sample_rate(),
-        shared.channels(),
-        Arc::clone(vocal),
-    ));
     let mut source_samples = 0_u64;
     let mut balance = 0.0;
     while let Some(mut chunk) = shared.pop_decoded() {
@@ -166,7 +147,6 @@ fn run_dsp_loop(
         } else if state.stems.is_none() {
             state.stems = Some(StemProcessors::new(shared.sample_rate(), shared.channels()));
         }
-        state.is_spatial = shared.is_joc_active();
         let chunk = process_audio_chunk(
             chunk,
             equalizer,
@@ -222,11 +202,10 @@ fn run_dsp_loop(
 pub(super) fn run_dsp_safely(
     shared: Arc<Shared>,
     equalizer: Arc<Mutex<Equalizer>>,
-    vocal: Arc<VocalSettings>,
     tempo: Arc<Mutex<StretchProcessor>>,
 ) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_dsp_loop(&shared, &equalizer, &vocal, &tempo);
+        run_dsp_loop(&shared, &equalizer, &tempo);
     }));
     if result.is_err() {
         shared.mark_decode_failed();

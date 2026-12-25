@@ -230,7 +230,11 @@ const mountKaraoke = (): void => {
     ariaLabel: t("player.karaoke"),
     onToggle: (nextActive) => {
       if (nextActive) {
-        if (!karaokeEnabled.value) toggle();
+        if (!karaokeEnabled.value) {
+          void Promise.resolve(toggle()).finally(() => {
+            karaokeWidget?.setActive(karaokeEnabled.value);
+          });
+        }
       } else {
         disable();
       }
