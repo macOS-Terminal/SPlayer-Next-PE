@@ -220,12 +220,17 @@ const {
         >
           <SIconSwap
             :active="fav.isLiked(displayTrack)"
-            :class="props.portrait ? 'size-[25px]' : 'size-[26px]'"
+            :class="props.portrait ? 'size-[22.5px]' : 'size-[26px]'"
           >
             <template #on><IconSpAmStarFilled class="text-white" /></template>
             <template #off>
               <IconSpAmStar
-                class="text-white [&_path]:stroke-current [&_path]:[stroke-width:0.85] [&_path]:[stroke-linejoin:round]"
+                class="text-white"
+                :class="
+                  props.portrait
+                    ? ''
+                    : '[&_path]:stroke-current [&_path]:[stroke-width:0.55] [&_path]:[stroke-linejoin:round]'
+                "
               />
             </template>
           </SIconSwap>
@@ -248,13 +253,13 @@ const {
             >
               <svg
                 viewBox="0 0 24 24"
-                :class="props.portrait ? 'size-[25px]' : 'size-[26px]'"
+                :class="props.portrait ? 'size-[23px]' : 'size-[26px]'"
                 fill="currentColor"
                 aria-hidden="true"
               >
-                <circle cx="4.5" cy="12" r="2.15" />
-                <circle cx="12" cy="12" r="2.15" />
-                <circle cx="19.5" cy="12" r="2.15" />
+                <circle cx="4.5" cy="12" :r="props.portrait ? 2.05 : 2.15" />
+                <circle cx="12" cy="12" :r="props.portrait ? 2.05 : 2.15" />
+                <circle cx="19.5" cy="12" :r="props.portrait ? 2.05 : 2.15" />
               </svg>
             </SButton>
           </template>
@@ -294,7 +299,7 @@ const {
     <!-- 进度与音质 -->
     <div
       v-if="!props.headerOnly"
-      :class="props.portrait && !props.controlsOnly ? 'mt-[clamp(25px,3.6vh,32px)]' : ''"
+      :class="props.portrait && !props.controlsOnly ? 'mt-[clamp(22px,3.0vh,28px)]' : ''"
     >
       <SSlider
         :model-value="position"
@@ -309,12 +314,14 @@ const {
         cover
         @drag-end="onSeekDragEnd"
       />
-      <div
-        class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]"
-      >
+      <div class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px] mt-[3px]">
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
-          :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
+          :class="
+            props.portrait
+              ? 'apple-time-label--portrait text-[11.5px]'
+              : 'text-[clamp(12.5px,1.45vh,13px)]'
+          "
           @click="toggleTimeFormat"
         >
           <span v-if="leadingTime.negative" class="apple-time-minus">−</span>{{ leadingTime.digits }}
@@ -325,37 +332,37 @@ const {
           "
           class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
           :class="[
+            props.portrait
+              ? 'text-[11px] font-medium text-white/[0.74]'
+              : 'text-[clamp(11.5px,1.35vh,12.5px)] font-medium text-white/[0.80]',
             status.transitioning
-              ? 'overflow-hidden cursor-default h-[20px] px-[7px] py-[2px] rounded-[4px] text-[12px] font-medium text-white/[0.78]'
+              ? 'overflow-hidden cursor-default px-[6px] py-[2.5px] rounded-[4px]'
               : isDolby
-                ? 'cursor-pointer bg-transparent px-0 py-0 text-[12px] font-medium text-white/[0.76]'
-                : 'overflow-hidden cursor-pointer h-[20px] px-[7px] py-[2px] rounded-[4px] bg-white/[0.16] text-[12px] font-medium text-white/[0.78]',
+                ? 'cursor-pointer bg-transparent px-0 py-0.5'
+                : 'overflow-hidden cursor-pointer px-[6px] py-[2.5px] rounded-[4px] bg-white/[0.15]',
           ]"
           @click="!status.transitioning && (status.audioInfoOpen = true)"
         >
           <span
-            class="[grid-area:1/1] inline-flex items-center gap-[4px] shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
+            class="[grid-area:1/1] inline-flex items-center gap-[0.35em] shrink-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
             :class="status.transitioning ? 'opacity-0 -translate-y-1' : 'opacity-100 translate-y-0'"
             :aria-hidden="status.transitioning"
           >
             <template v-if="showQualityBadge">
               <template v-if="isDolby">
-                <svg
-                  viewBox="0 7.9 28.6 20.1"
-                  class="w-[16px] h-[11.5px] shrink-0"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M2.95973 27.9533H0V7.93701H2.95973C8.48624 7.93701 12.9927 12.4323 12.9927 17.9451C12.9927 23.4579 8.48624 27.9533 2.95973 27.9533ZM25.5841 7.93701H28.5439V27.9533H25.5841C20.0576 27.9533 15.5511 23.4579 15.5511 17.9451C15.5511 12.4323 20.0576 7.93701 25.5841 7.93701Z"
-                  />
-                </svg>
-                <span class="leading-none whitespace-nowrap">Dolby Atmos</span>
+                <IconSpDolbyAtmos
+                  :class="
+                    props.portrait
+                      ? 'h-[1.02em] w-[7.0em] shrink-0 opacity-90'
+                      : 'h-[1.15em] w-[7.88em] shrink-0 opacity-95'
+                  "
+                  aria-label="Dolby Atmos"
+                />
               </template>
               <template v-else>
                 <IconSpLossless
                   v-if="isLosslessQuality(quality)"
-                  class="shrink-0 w-[20px] h-[12.5px]"
+                  class="shrink-0 h-[0.92em] w-[1.66em]"
                 />
                 <span class="leading-none whitespace-nowrap">{{
                   getPlayerQualityLabel(quality)
@@ -385,7 +392,11 @@ const {
         <span v-else />
         <span
           class="apple-time-label justify-self-end text-right cursor-pointer select-none"
-          :class="props.portrait ? 'text-[12.5px]' : 'text-[clamp(12.5px,1.45vh,13px)]'"
+          :class="
+            props.portrait
+              ? 'apple-time-label--portrait text-[11.5px]'
+              : 'text-[clamp(12.5px,1.45vh,13px)]'
+          "
           @click="toggleTimeFormat"
         >
           <span v-if="trailingTime.negative" class="apple-time-minus">−</span
@@ -394,7 +405,7 @@ const {
       </div>
     </div>
 
-    <!-- 竖屏播放控制（iPhone Apple Music：三列锚点 25% / 50% / 75% 与底栏三图标严格垂直居中对齐，整体放大 20%–25%） -->
+    <!-- 竖屏播放控制（iPhone Apple Music：三列锚点 25% / 50% / 75% 对齐底栏，切歌键约占暂停键高度 60%–65%） -->
     <div
       v-if="!props.headerOnly && props.portrait"
       class="flex items-center justify-center text-white"
@@ -409,7 +420,7 @@ const {
           :disabled="!hasTrack || fmMode"
           @click="player.prevTrack()"
         >
-          <IconSpAmRewind class="size-[clamp(74px,19vw,88px)]" />
+          <IconSpAmRewind class="size-[clamp(65px,16.8vw,77px)]" />
         </SButton>
         <SButton
           type="cover"
@@ -419,8 +430,8 @@ const {
           :disabled="!hasTrack && !isLoading"
           @click="player.togglePlay()"
         >
-          <SLoading v-if="isLoading" class="size-[clamp(41px,10.8vw,46px)]" />
-          <SIconSwap v-else :active="isPlaying" class="size-[clamp(41px,10.8vw,46px)]">
+          <SLoading v-if="isLoading" class="size-[clamp(38px,9.6vw,43px)]" />
+          <SIconSwap v-else :active="isPlaying" class="size-[clamp(38px,9.6vw,43px)]">
             <template #on>
               <svg
                 viewBox="0 0 38 38"
@@ -428,8 +439,8 @@ const {
                 fill="currentColor"
                 aria-hidden="true"
               >
-                <rect x="4.8" y="2" width="11.4" height="34" rx="4.4" />
-                <rect x="21.8" y="2" width="11.4" height="34" rx="4.4" />
+                <rect x="6.5" y="1" width="9.8" height="36" rx="4.2" />
+                <rect x="21.7" y="1" width="9.8" height="36" rx="4.2" />
               </svg>
             </template>
             <template #off><IconSpAmPlay /></template>
@@ -443,7 +454,7 @@ const {
           :disabled="!hasTrack"
           @click="player.nextTrack()"
         >
-          <IconSpAmForward class="size-[clamp(74px,19vw,88px)]" />
+          <IconSpAmForward class="size-[clamp(65px,16.8vw,77px)]" />
         </SButton>
       </div>
     </div>
@@ -539,7 +550,7 @@ const {
       :class="
         props.portrait
           ? [
-              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(14px,2.2vh,24px)]',
+              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(6px,0.9vh,11px)]',
               'gap-2.5 text-white/65',
             ]
           : 'gap-2.5 text-white/55'
@@ -616,6 +627,39 @@ const {
     local("PingFang SC Medium"),
     local("PingFangSC-Medium");
 }
+
+/* 跨三端统一进度条与音量条半透明通透质感（0.68 叠加在 0.22 底槽之上，有效白度约 0.75，柔和不刺眼） */
+.apple-cover-slider.s-slider .s-slider-track {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+.apple-cover-slider.s-slider .s-slider-fill {
+  background-color: rgba(255, 255, 255, 0.68) !important;
+}
+
+/* 横屏循环/随机按钮：未激活低对比半透明，激活态为柔和通透浅灰白底托配深色反色图标 */
+.apple-mode-btn.s-button {
+  justify-content: center !important;
+  background: transparent !important;
+  border-radius: 8px !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  color: rgba(255, 255, 255, 0.42) !important;
+}
+
+.apple-mode-btn.s-button:hover {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+.apple-mode-btn.s-button.is-active {
+  background: rgba(255, 255, 255, 0.82) !important;
+  color: rgba(20, 20, 24, 0.88) !important;
+}
+
+.apple-mode-btn.s-button.is-active:hover {
+  background: rgba(255, 255, 255, 0.88) !important;
+}
 </style>
 
 <style scoped>
@@ -659,43 +703,16 @@ const {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 竖屏时间数字适当降低不透明度，保留次要信息克制感 */
+.apple-time-label--portrait {
+  color: rgba(255, 255, 255, 0.58);
+}
+
 /* 剩余时间前导数学负号：与数字视觉中线齐平并留出清晰微距 */
 .apple-time-minus {
   display: inline-block;
   margin-right: 0.06em;
   line-height: 1;
-}
-
-.apple-mode-btn {
-  justify-content: center !important;
-  background: transparent !important;
-  border-radius: 8px !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-  color: rgba(255, 255, 255, 0.42) !important;
-}
-
-.apple-mode-btn:hover {
-  color: rgba(255, 255, 255, 0.72) !important;
-}
-
-.apple-mode-btn.is-active {
-  background: rgba(255, 255, 255, 0.2) !important;
-  color: rgba(255, 255, 255, 0.94) !important;
-}
-
-.apple-mode-btn.is-active:hover {
-  background: rgba(255, 255, 255, 0.26) !important;
-}
-
-/* 填充段叠加在 0.22 底槽之上时，0.66 叠加合成有效白度约 0.735（柔和半透明白，避免纯白刺眼） */
-.apple-cover-slider :deep(.s-slider-track) {
-  background-color: rgba(255, 255, 255, 0.22) !important;
-}
-
-.apple-cover-slider :deep(.s-slider-fill) {
-  background-color: rgba(255, 255, 255, 0.66) !important;
 }
 
 .apple-transition-shine {

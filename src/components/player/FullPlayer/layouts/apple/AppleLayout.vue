@@ -294,13 +294,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~83%），沉浸模式下平滑收起 -->
+      <!-- 底部播控与音量：与竖屏封面页纵向对齐（进度条 ~63%、播控 ~73%、音量 ~82.5%–83%），沉浸模式下平滑收起 -->
       <div
         class="shrink-0 px-[8.75vw] overflow-hidden flex flex-col transition-[height,opacity,padding] duration-300"
         :class="
           isImmersive
             ? 'h-0 opacity-0 pointer-events-none py-0'
-            : 'h-[clamp(188px,23.5vh,272px)] opacity-100 pt-1 pb-0'
+            : 'h-[clamp(156px,21.8vh,240px)] opacity-100 pt-1 pb-0'
         "
       >
         <AppleControls portrait controls-only show-quality spread />
@@ -355,7 +355,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
 
       <div
-        class="pointer-events-none relative z-10 flex h-full flex-col px-[8.75vw] pt-[54.5vh] pb-[var(--portrait-footer-h)]"
+        class="pointer-events-none relative z-10 flex h-full flex-col px-[8.75vw] pt-[54vh] pb-[var(--portrait-footer-h)]"
       >
         <div class="pointer-events-auto flex-1 min-h-0 flex flex-col">
           <AppleControls portrait />
@@ -363,9 +363,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 89%–90% 高度 -->
+    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 90.5%–92% 高度，上下留白匀称 -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-start justify-center px-[8.75vw] pt-[clamp(2px,0.4vh,6px)] pb-[clamp(28px,4.5vh,52px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-center justify-center px-[8.75vw] pt-0 pb-[clamp(12px,1.8vh,22px)]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -500,7 +500,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(92px, 13.5vh, 152px);
+  --portrait-footer-h: clamp(102px, 15.6vh, 152px);
 }
 
 .portrait-cover-stage {
