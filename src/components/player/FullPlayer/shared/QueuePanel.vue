@@ -105,7 +105,14 @@ const repeatLabel = computed(() =>
 <template>
   <div class="flex flex-col h-full text-cover">
     <!-- 顶部 iOS/iPadOS 26 风格队列栏：模式图标胶囊、继续播放与操作 -->
-    <div class="shrink-0 flex flex-col gap-3 pb-2" :class="props.compact ? 'px-2' : 'pl-2 pr-18'">
+    <div
+      class="shrink-0 flex flex-col"
+      :class="
+        props.compact
+          ? 'px-0 pt-[clamp(6px,1.2vh,14px)] pb-[clamp(4px,0.8vh,10px)] gap-[clamp(12px,2.2vh,20px)]'
+          : 'gap-3 pb-2 pl-2 pr-18'
+      "
+    >
       <div v-if="!props.compact" class="flex items-center justify-between gap-3">
         <div class="min-w-0">
           <h2 class="m-0 text-xl sm:text-2xl font-bold tracking-tight leading-tight truncate">
@@ -120,15 +127,19 @@ const repeatLabel = computed(() =>
       </div>
 
       <!-- Apple Music 随机 / 循环 / 无限自动播（心动模式） / AutoMix 四枚光学玻璃胶囊 -->
-      <div class="grid grid-cols-4 gap-2">
+      <div
+        class="grid grid-cols-4"
+        :class="props.compact ? 'gap-[clamp(8px,2.8vw,14px)]' : 'gap-2'"
+      >
         <button
           type="button"
-          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
-          :class="
+          class="appearance-none flex items-center justify-center rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="[
+            props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             shuffleMode === 'on'
               ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
-              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
-          "
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
+          ]"
           :title="t(shuffleMode === 'on' ? 'player.shuffleMode.on' : 'player.shuffleMode.off')"
           :aria-label="t(shuffleMode === 'on' ? 'player.shuffleMode.on' : 'player.shuffleMode.off')"
           :aria-pressed="shuffleMode === 'on'"
@@ -140,12 +151,13 @@ const repeatLabel = computed(() =>
 
         <button
           type="button"
-          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
-          :class="
+          class="appearance-none flex items-center justify-center rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="[
+            props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             repeatMode === 'one' || repeatMode === 'list'
               ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
-              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
-          "
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
+          ]"
           :title="repeatLabel"
           :aria-label="repeatLabel"
           :aria-pressed="repeatMode === 'one' || repeatMode === 'list'"
@@ -157,12 +169,13 @@ const repeatLabel = computed(() =>
 
         <button
           type="button"
-          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
-          :class="
+          class="appearance-none flex items-center justify-center rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="[
+            props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             heartMode
               ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
-              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
-          "
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
+          ]"
           :title="t('home.quick.heartMode.title')"
           :aria-label="t('home.quick.heartMode.title')"
           :aria-pressed="heartMode"
@@ -173,12 +186,13 @@ const repeatLabel = computed(() =>
 
         <button
           type="button"
-          class="appearance-none flex items-center justify-center h-9.5 rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
-          :class="
+          class="appearance-none flex items-center justify-center rounded-full border border-solid cursor-pointer transition-all duration-200 active:scale-94"
+          :class="[
+            props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             isAutoMix
               ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
-              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18'
-          "
+              : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
+          ]"
           :title="t('player.automix')"
           :aria-label="t('player.automix')"
           :aria-pressed="isAutoMix"
@@ -250,18 +264,19 @@ const repeatLabel = computed(() =>
         :get-item-key="(item: Track) => item.id"
       >
         <template #default="{ item, index }: { item: Track; index: number }">
-          <div class="relative py-0.5" :class="props.compact ? 'px-1.5' : 'pl-1 pr-18'">
+          <div class="relative py-0.5" :class="props.compact ? 'px-0' : 'pl-1 pr-18'">
             <div
               v-if="isDragging && dropIndicator.index === index"
               :class="[
                 'absolute h-0.5 rounded-full z-10 pointer-events-none bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.6)]',
-                props.compact ? 'left-3 right-3' : 'left-2 right-19',
+                props.compact ? 'left-0 right-0' : 'left-2 right-19',
                 dropIndicator.position === 'top' ? 'top-0' : 'bottom-0',
               ]"
             />
             <div
-              class="group relative flex items-center gap-3 px-2.5 h-15 rounded-xl cursor-pointer transition-[background-color,transform,opacity] duration-150 active:scale-[0.99]"
+              class="group relative flex items-center gap-3 h-15 rounded-xl cursor-pointer transition-[background-color,transform,opacity] duration-150 active:scale-[0.99]"
               :class="[
+                props.compact ? 'px-1' : 'px-2.5',
                 index === playIndex
                   ? 'bg-cover/16 text-cover shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
                   : 'hover:bg-cover/8 active:bg-cover/12',

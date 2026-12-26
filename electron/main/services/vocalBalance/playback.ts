@@ -11,7 +11,7 @@ import {
   type VocalCacheSession,
 } from "./cache";
 import { createVocalSeparator, type VocalSeparator } from "./model";
-import { joinVocals, readStart, SAMPLE_RATE, SEGMENT_FRAMES, vocalWindows } from "./windows";
+import { BLEND, joinVocals, readStart, SAMPLE_RATE, SEGMENT_FRAMES, vocalWindows } from "./windows";
 
 type Status = VocalBalanceState["status"];
 type RunMode = "active" | "precompute";
@@ -44,18 +44,24 @@ interface Run {
   publishedUntil: number;
 }
 
-/** 前台活跃分离在已有足够前瞻时让出的单个 60Hz 帧周期（ms），兼顾极速响应与 UI 流畅 */
-const ACTIVE_YIELD_MS = 16;
-/** 后台预计算分片间隔（ms），保持低负载零掉帧 */
-const PRECOMPUTE_YIELD_MS = 60;
-/** 下一首预载片段间的轻节流间隔（ms） */
-const INTRO_YIELD_MS = 48;
-/** 下一首预载片数（约 7.4 秒），足够平滑切歌 */
+/** 前台已覆盖播放位置且前瞻充裕时的最小冷却间隔（ms），将 GPU/CPU 计算摊平到 4.88s 分片周期内防掉帧 */
+const ACTIVE_COOLDOWN_MIN_MS = 80;
+/** 前台前瞻冷却上限（ms） */
+const ACTIVE_COOLDOWN_MAX_MS = 400;
+/** 后台预计算最小间隔（ms），把后台占空比压低至 ~35% 以内做到无感运行 */
+const PRECOMPUTE_COOLDOWN_MIN_MS = 250;
+/** 后台预计算间隔上限（ms） */
+const PRECOMPUTE_COOLDOWN_MAX_MS = 1200;
+/** 下一首预载片段间的柔和节流间隔（ms） */
+const INTRO_YIELD_MS = 120;
+/** 下一首预载片数（约 9.75 秒），足够平滑切歌 */
 const INTRO_SEGMENTS = 2;
-/** 空闲后保留热推理进程的时间（ms），避免切歌、跳播和短暂关闭反复触发冷启动重建着色器 */
-const WORKER_IDLE_MS = 90_000;
-/** 活跃分离前瞻覆盖片数（3 片 ≈ 11.1 秒） */
-const ACTIVE_LOOKAHEAD_SEGMENTS = 3;
+/** 空闲后保留热推理进程的时间（ms），3 分钟内切歌/跳播/开关零冷启开销 */
+const WORKER_IDLE_MS = 180_000;
+/** 活跃分离前瞻覆盖片数（2 片 ≈ 9.75 秒，取消 3 片突发连打减轻核显与 CPU 瞬时峰值） */
+const ACTIVE_LOOKAHEAD_SEGMENTS = 2;
+/** 数字近静音检测阈值（-80 dBFS，纯静音片段跳过模型推理） */
+const SILENCE_PEAK_THRESHOLD = 1e-4;
 
 let target = 0;
 let precomputeEnabled = false;
@@ -155,11 +161,23 @@ const scheduleModelRelease = (): void => {
 };
 
 /**
- * 串行复用同一个热推理进程，按前后台场景动态切换进程优先级
+ * 快速抽样检测窗口是否为数字静音，纯静音前奏/尾奏直接返回零向量免去模型推理
+ * @param pcm - 交错双声道输入采样
+ * @returns 峰值低于静音阈值时返回 true
+ */
+const isSilentWindow = (pcm: Float32Array): boolean => {
+  for (let i = 0; i < pcm.length; i += 4) {
+    if (Math.abs(pcm[i]!) >= SILENCE_PEAK_THRESHOLD) return false;
+  }
+  return true;
+};
+
+/**
+ * 串行复用同一个热推理进程，按前后台场景动态切换进程优先级；纯静音窗口零开销跳过
  * @param pcm - 包含模型上下文的双声道输入
  * @param canStart - 排队后窗口是否仍需推理
  * @param signal - 预载槽位的取消信号
- * @param lowPriority - 是否为后台预计算低优先级任务
+ * @param lowPriority - 是否为低优先级任务（后台预计算或前瞻充裕时的平滑冷却任务）
  * @returns 与输入对齐的人声预测，跳过过期窗口时为空
  */
 const predict = async (
@@ -168,6 +186,8 @@ const predict = async (
   signal?: AbortSignal,
   lowPriority = false,
 ): Promise<Float32Array | undefined> => {
+  if (!canStart()) return;
+  if (isSilentWindow(pcm)) return new Float32Array(pcm.length);
   while (inFlight) await inFlight.catch(() => {});
   if (!canStart()) return;
   clearTimeout(releaseTimer);
@@ -209,8 +229,7 @@ const extractRawVocalParts = (
   if (prediction.length !== pcm.length) throw new Error("分轨输出未对齐");
   const start = offset * 2;
   const end = start + frames * 2;
-  // 8192 帧与 windows.ts 的 BLEND 常量保持一致
-  const blendSamples = 8 * 1024 * 2;
+  const blendSamples = BLEND * 2;
   return {
     rawVocals: prediction.slice(start, end),
     tail: prediction.slice(end, Math.min(prediction.length, end + blendSamples)),
@@ -439,6 +458,11 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     }
     phase = "推理";
     const isPrecompute = active.mode === "precompute";
+    // 前台已覆盖当前位置且剩余缓冲时间充裕时降为低优先级，不与 UI 合成及音频线程争抢核显/CPU
+    const speed = Math.max(0.25, player.getSpeed());
+    const bufferMs = ((active.publishedUntil - active.frame) / SAMPLE_RATE / speed) * 1000;
+    const urgentMs = Math.max(1500, inferenceMs * 2.2);
+    const useLowPriority = isPrecompute || (active.publishedUntil > active.frame && bufferMs >= urgentMs);
     const prediction = await predict(
       window.pcm,
       () => {
@@ -448,11 +472,11 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
         if (!active.playing || active.frame <= window.start) return true;
         // 给下一片留出推理时间，避免只生效一瞬就退回原声
         const hasNext = window.pcm.length > (window.offset + window.frames) * 2;
-        const cost = (inferenceMs * SAMPLE_RATE * player.getSpeed()) / 1000;
+        const cost = (inferenceMs * SAMPLE_RATE * speed) / 1000;
         return !hasNext || active.next - active.frame >= Math.min(SEGMENT_FRAMES, 2 * cost);
       },
       undefined,
-      isPrecompute,
+      useLowPriority,
     );
     if (!prediction) {
       if (run === active) {
@@ -591,6 +615,10 @@ export const updateVocalPlayback = (
           run.pending = prepare(player, run);
         } else if (!paceTimer) {
           const scheduledRun = run;
+          const cooldown = Math.min(
+            PRECOMPUTE_COOLDOWN_MAX_MS,
+            Math.max(PRECOMPUTE_COOLDOWN_MIN_MS, Math.round(inferenceMs * 1.5)),
+          );
           paceTimer = setTimeout(() => {
             paceTimer = undefined;
             if (
@@ -603,7 +631,7 @@ export const updateVocalPlayback = (
             ) {
               run.pending = prepare(player, run);
             }
-          }, PRECOMPUTE_YIELD_MS);
+          }, cooldown);
         }
       }
       return;
@@ -616,19 +644,26 @@ export const updateVocalPlayback = (
       frame >= (run.publishedUntil < 0 ? run.start + SEGMENT_FRAMES : run.publishedUntil);
     announce(covered ? "ready" : missed ? "slow" : "preparing");
     if (!run.pending && !run.done && run.next <= frame + SEGMENT_FRAMES * ACTIVE_LOOKAHEAD_SEGMENTS) {
-      // 命中缓存、尚未覆盖当前播放位置或余量不足 1.2 片时立即推进；前瞻充裕时仅让出单帧 16ms 保持 60 FPS
-      if (lastFromCache || !covered || run.publishedUntil - frame < SEGMENT_FRAMES * 1.2) {
+      const speed = Math.max(0.25, player.getSpeed());
+      const bufferMs = ((run.publishedUntil - frame) / SAMPLE_RATE / speed) * 1000;
+      const urgentMs = Math.max(1500, inferenceMs * 2.2);
+      // 命中缓存、尚未覆盖当前位置或缓冲余量接近截止线时立即全速推理；余量充裕时自适应冷却摊平整机负担
+      if (lastFromCache || !covered || bufferMs < urgentMs) {
         clearTimeout(paceTimer);
         paceTimer = undefined;
         run.pending = prepare(player, run);
       } else if (!paceTimer) {
         const scheduledRun = run;
+        const cooldown = Math.min(
+          ACTIVE_COOLDOWN_MAX_MS,
+          Math.max(ACTIVE_COOLDOWN_MIN_MS, Math.round(inferenceMs * 0.5)),
+        );
         paceTimer = setTimeout(() => {
           paceTimer = undefined;
           if (run === scheduledRun && !run.pending && !run.done && target !== 0) {
             run.pending = prepare(player, run);
           }
-        }, ACTIVE_YIELD_MS);
+        }, cooldown);
       }
     }
   } catch {

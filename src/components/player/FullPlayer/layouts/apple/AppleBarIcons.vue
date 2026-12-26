@@ -39,11 +39,11 @@ const toggleLyric = (): void => {
 </script>
 
 <template>
-  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表，与上方三键 22.7% / 50% / 77.3% 垂直居中对齐 -->
+  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表，对齐正版 22% / 50% / 78% 锚点 -->
   <div
     v-if="props.mode === 'portrait'"
     data-player-layout="bottom-bar"
-    class="app-no-drag grid grid-cols-3 items-center justify-items-center w-[82vw] max-w-[480px] mx-auto"
+    class="app-no-drag grid grid-cols-3 items-center justify-items-center w-[84vw] max-w-[490px] mx-auto"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >

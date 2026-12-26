@@ -27,7 +27,8 @@ export const createVocalSeparator = (modelDirectory: string) => {
     env,
   });
   let lowPriority = false;
-  let output = new Uint8Array();
+  let receiveBuf = new Uint8Array(0);
+  let expectedBytes = 0;
   let received = 0;
   let closed: Error | undefined;
   let pending: PromiseWithResolvers<Float32Array> | undefined;
@@ -66,13 +67,15 @@ export const createVocalSeparator = (modelDirectory: string) => {
   child.stderr.on("data", (chunk: Buffer) => playerLog.warn("人声分离", chunk.toString().trim()));
   child.on("exit", (code, signal) => stop(new Error(`人声分离进程已退出 (${signal ?? code})`)));
   child.stdout.on("data", (chunk: Buffer) => {
-    if (!pending || received + chunk.length > output.length)
+    if (!pending || received + chunk.length > expectedBytes)
       return stop(new Error("人声分离进程输出无效"));
-    output.set(chunk, received);
+    receiveBuf.set(chunk, received);
     received += chunk.length;
-    if (received === output.length) {
-      pending.resolve(new Float32Array(output.buffer));
-      output = new Uint8Array();
+    if (received === expectedBytes) {
+      // 从复用的接收缓冲切出本次结果，避免每次推理分配 2 MB 临时字节缓冲触发 GC 抖动
+      const copy = new Float32Array(expectedBytes / 4);
+      copy.set(new Float32Array(receiveBuf.buffer, 0, expectedBytes / 4));
+      pending.resolve(copy);
     }
   });
 
@@ -88,7 +91,10 @@ export const createVocalSeparator = (modelDirectory: string) => {
       pending = Promise.withResolvers<Float32Array>();
       const timeout = setTimeout(() => stop(new Error("人声分离推理超时")), 60_000);
       try {
-        output = new Uint8Array(pcm.byteLength);
+        expectedBytes = pcm.byteLength;
+        if (receiveBuf.byteLength < expectedBytes) {
+          receiveBuf = new Uint8Array(expectedBytes);
+        }
         received = 0;
         const header = Buffer.allocUnsafe(4);
         header.writeUInt32LE(pcm.length / 2);

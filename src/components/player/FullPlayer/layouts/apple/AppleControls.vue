@@ -187,7 +187,13 @@ const {
     <div
       v-if="!props.controlsOnly"
       class="flex items-center leading-[1.38]"
-      :class="props.mini ? 'gap-3 min-w-0' : props.headerOnly ? 'gap-3 min-w-0' : 'gap-3'"
+      :class="
+        props.mini
+          ? 'gap-[clamp(12px,3.6vw,18px)] min-w-0'
+          : props.headerOnly
+            ? 'gap-3 min-w-0'
+            : 'gap-3'
+      "
     >
       <slot name="leading" />
       <div class="flex-1 min-w-0">
@@ -199,9 +205,9 @@ const {
           class="max-w-full tracking-[0.15px]"
           :class="
             props.mini
-              ? 'apple-title-weight py-0 leading-[1.2] text-[clamp(15px,min(4.2vw,1.95vh),22px)] text-white'
+              ? 'apple-title-weight py-0 leading-[1.2] text-[clamp(15px,min(4.1vw,1.92vh),22px)] text-white'
               : props.portrait
-                ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(18px,min(5.1vw,2.4vh),28px)] text-white'
+                ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(19px,min(5.3vw,2.5vh),29px)] text-white'
                 : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(17px,2.65vh,26px)] text-white'
           "
         >
@@ -222,9 +228,9 @@ const {
           class="w-full min-w-0 tracking-[0.15px]"
           :class="
             props.mini
-              ? 'mt-[2px] font-normal leading-[1.2] text-[clamp(13.5px,min(3.8vw,1.75vh),19.5px)] text-white/60'
+              ? 'mt-[1.5px] font-normal leading-[1.2] text-[clamp(13.5px,min(3.7vw,1.72vh),19.5px)] text-white/62'
               : props.portrait
-                ? 'mt-[2px] font-normal leading-[1.24] text-[clamp(16px,min(4.6vw,2.15vh),25px)] text-white/72'
+                ? 'mt-[2px] font-normal leading-[1.24] text-[clamp(17px,min(4.8vw,2.25vh),26px)] text-white/72'
                 : 'mt-[2px] font-normal leading-[1.24] text-[clamp(15px,2.3vh,23px)] text-white/60'
           "
         >
@@ -250,7 +256,7 @@ const {
         class="shrink-0 flex items-center"
         :class="
           props.portrait
-            ? 'gap-[clamp(14px,4.6vw,24px)] -mr-[4px]'
+            ? 'gap-[clamp(14px,5.0vw,26px)] -mr-[4px]'
             : 'gap-[clamp(12px,1.8vw,24px)] -mr-[4px]'
         "
       >
@@ -268,7 +274,7 @@ const {
             :active="fav.isLiked(displayTrack)"
             :class="
               props.portrait
-                ? 'size-[clamp(19px,min(5.8vw,2.65vh),30px)]'
+                ? 'size-[clamp(20px,min(6.4vw,2.9vh),32px)]'
                 : 'size-[clamp(19px,2.75vh,27px)]'
             "
           >
@@ -306,7 +312,7 @@ const {
                 viewBox="0 0 24 24"
                 :class="
                   props.portrait
-                    ? 'size-[clamp(20px,min(5.8vw,2.65vh),30px)]'
+                    ? 'size-[clamp(20px,min(6.4vw,2.9vh),32px)]'
                     : 'size-[clamp(19px,2.75vh,27px)]'
                 "
                 fill="currentColor"
@@ -377,14 +383,14 @@ const {
       />
       <div
         class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[20px]"
-        :class="props.portrait ? 'mt-[clamp(5px,1.0vh,10px)]' : 'mt-[clamp(5px,1.0vh,10px)]'"
+        :class="props.portrait ? 'mt-[clamp(7px,1.35vh,14px)]' : 'mt-[clamp(7px,1.25vh,14px)]'"
       >
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
           :class="
             props.portrait
-              ? 'apple-time-label--portrait text-[clamp(11px,min(3.0vw,1.38vh),15px)]'
-              : 'text-[clamp(10.5px,1.4vh,13.5px)]'
+              ? 'apple-time-label--portrait text-[clamp(11.5px,min(3.15vw,1.45vh),17px)]'
+              : 'text-[clamp(12px,1.68vh,18px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -397,8 +403,8 @@ const {
           class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
           :class="[
             props.portrait
-              ? 'text-[clamp(11px,min(2.9vw,1.4vh),15px)] font-medium text-white/[0.75]'
-              : 'text-[clamp(10.5px,1.4vh,13.5px)] font-medium text-white/[0.72]',
+              ? 'text-[clamp(11.5px,min(3.15vw,1.45vh),17px)] font-medium text-white/[0.75]'
+              : 'text-[clamp(12px,1.68vh,18px)] font-medium text-white/[0.72]',
             status.transitioning
               ? 'overflow-hidden cursor-default px-[6px] py-[2px] rounded-[4px]'
               : 'cursor-pointer bg-transparent p-0',
@@ -430,8 +436,8 @@ const {
                 class="block w-auto shrink-0 select-none pointer-events-none"
                 :class="
                   props.portrait
-                    ? 'h-[clamp(17px,min(4.8vw,2.25vh),24px)]'
-                    : 'h-[clamp(17px,2.35vh,23px)]'
+                    ? 'h-[clamp(18px,min(5.0vw,2.35vh),25px)]'
+                    : 'h-[clamp(18px,2.4vh,25px)]'
                 "
               />
             </template>
@@ -460,8 +466,8 @@ const {
           class="apple-time-label justify-self-end text-right cursor-pointer select-none"
           :class="
             props.portrait
-              ? 'apple-time-label--portrait text-[clamp(11px,min(3.0vw,1.38vh),15px)]'
-              : 'text-[clamp(10.5px,1.4vh,13.5px)]'
+              ? 'apple-time-label--portrait text-[clamp(11.5px,min(3.15vw,1.45vh),17px)]'
+              : 'text-[clamp(12px,1.68vh,18px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -471,11 +477,11 @@ const {
       </div>
     </div>
 
-    <!-- 竖屏播放控制（精确按 SVG 墨迹占比对齐 iPhone 官方 22.3% / 50% / 77.7% 锚点与 2.53vh / 4.84vh 视觉高度） -->
+    <!-- 竖屏播放控制（精确按 SVG 墨迹占比对齐 iPhone 官方 22.3% / 50% / 77.7% 锚点与进度条-音量条中点 cy=73.5%） -->
     <div
       v-if="!props.headerOnly && props.portrait"
       class="flex items-center justify-center text-white"
-      :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1'"
+      :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1 pb-[clamp(8px,1.8vh,20px)]'"
     >
       <div class="grid grid-cols-3 items-center justify-items-center w-[82vw] max-w-[480px] mx-auto">
         <SButton
@@ -486,7 +492,7 @@ const {
           :disabled="!hasTrack || fmMode"
           @click="player.prevTrack()"
         >
-          <IconSpAmRewind class="size-[clamp(56px,min(16.7vw,7.45vh),88px)]" />
+          <IconSpAmRewind class="size-[clamp(56px,min(16.7vw,7.45vh),90px)]" />
         </SButton>
         <SButton
           type="cover"
@@ -520,7 +526,7 @@ const {
           :disabled="!hasTrack"
           @click="player.nextTrack()"
         >
-          <IconSpAmForward class="size-[clamp(56px,min(16.7vw,7.45vh),88px)]" />
+          <IconSpAmForward class="size-[clamp(56px,min(16.7vw,7.45vh),90px)]" />
         </SButton>
       </div>
     </div>
@@ -625,7 +631,7 @@ const {
         props.portrait
           ? [
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
-              'gap-[clamp(10px,3.0vw,16px)] text-white/[0.62]',
+              'gap-[clamp(11px,3.4vw,18px)] text-white/[0.62]',
             ]
           : 'mt-[clamp(18px,3.9vh,38px)] gap-2.5 text-white/55'
       "
@@ -633,7 +639,7 @@ const {
       <IconSpAmSpeaker
         :class="
           props.portrait
-            ? 'shrink-0 w-[clamp(9px,min(2.6vw,1.25vh),14px)] h-[clamp(12px,min(3.5vw,1.65vh),18px)]'
+            ? 'shrink-0 w-[clamp(10px,min(2.9vw,1.35vh),15px)] h-[clamp(14px,min(4.2vw,1.95vh),21px)]'
             : 'shrink-0 w-[clamp(9px,1.3vh,13.5px)] h-[clamp(12px,1.75vh,18px)]'
         "
       />
@@ -652,7 +658,7 @@ const {
       <IconSpAmSpeakerMax
         :class="
           props.portrait
-            ? 'shrink-0 w-[clamp(15.5px,min(4.5vw,2.15vh),24px)] h-[clamp(12px,min(3.5vw,1.65vh),18px)]'
+            ? 'shrink-0 w-[clamp(18px,min(5.1vw,2.4vh),27px)] h-[clamp(14px,min(4.2vw,1.95vh),21px)]'
             : 'shrink-0 w-[clamp(15.5px,2.25vh,23px)] h-[clamp(12px,1.75vh,18px)]'
         "
       />

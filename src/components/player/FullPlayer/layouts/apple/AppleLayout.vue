@@ -230,9 +230,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     <!-- 竖屏播放队列 -->
     <div
       v-if="status.fullQueueOpen"
-      class="absolute inset-0 z-10 flex flex-col pb-[var(--portrait-footer-h)] bg-black/52 backdrop-blur-sm"
+      class="absolute inset-0 z-10 flex flex-col pb-[var(--portrait-footer-h)] bg-black/28 backdrop-blur-md"
     >
-      <div class="shrink-0 px-[8.5vw] pt-[clamp(34px,4.4vh,50px)] pb-[clamp(6px,0.9vh,12px)]">
+      <div class="shrink-0 px-[8.5vw] pt-[clamp(34px,4.4vh,50px)] pb-[clamp(4px,0.8vh,10px)]">
         <AppleControls portrait header-only mini>
           <template #leading>
             <button
@@ -245,13 +245,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(46px,min(13.8vw,6.4vh),72px)] shrink-0 rounded-[clamp(7px,1.8vw,11px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
+                class="size-[clamp(48px,min(15.0vw,6.9vh),76px)] shrink-0 rounded-[clamp(8px,2.2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
               />
             </button>
           </template>
         </AppleControls>
       </div>
-      <div class="flex-1 min-h-0 px-3">
+      <div class="flex-1 min-h-0 px-[8.5vw]">
         <QueuePanel compact @close="status.fullQueueOpen = false" />
       </div>
       <div class="shrink-0 h-[var(--portrait-controls-h)] px-[8.5vw] flex flex-col">
@@ -277,7 +277,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(46px,min(13.8vw,6.4vh),72px)] shrink-0 rounded-[clamp(7px,1.8vw,11px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
+                class="size-[clamp(48px,min(15.0vw,6.9vh),76px)] shrink-0 rounded-[clamp(8px,2.2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
               />
             </button>
           </template>
@@ -359,7 +359,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       <div
         class="pointer-events-none relative z-10 flex h-full flex-col px-[8.5vw] pb-[var(--portrait-footer-h)]"
       >
-        <div class="pointer-events-auto flex-1 min-h-0 flex flex-col justify-end mb-[clamp(22px,3.4vh,38px)]">
+        <div class="pointer-events-auto flex-1 min-h-0 flex flex-col justify-end mb-[clamp(24px,4.0vh,46px)]">
           <AppleControls portrait header-only />
         </div>
         <div class="pointer-events-auto shrink-0 h-[var(--portrait-controls-h)] flex flex-col">
@@ -368,9 +368,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 91% 高度并适配高 DPI 短屏 -->
+    <!-- 竖屏共享固定底栏：独立于封面/歌词/队列页面之外，按钮中心稳定位于视口约 90.9% 高度对齐正版 iPhone -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-center justify-center px-[8.5vw] pt-0 pb-[clamp(12px,2.8vh,30px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 z-25 flex h-[var(--portrait-footer-h)] items-center justify-center px-[8.5vw] pt-0 pb-[clamp(14px,3.2vh,34px)]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -509,8 +509,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(68px, 14.6vh, 142px);
-  --portrait-controls-h: clamp(148px, 23vh, 248px);
+  --portrait-footer-h: clamp(68px, 15.0vh, 146px);
+  --portrait-controls-h: clamp(148px, 22.8vh, 248px);
 }
 
 .portrait-cover-stage {
