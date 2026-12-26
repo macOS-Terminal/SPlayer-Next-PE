@@ -158,6 +158,14 @@ export const useSettingsStore = defineStore(
       playerBgRenderScale: 0.5,
       playerBgFreezeOnPause: false,
       playerBgBeat: true,
+      playerBgBeatSensitivity: 1.0,
+      playerBgBeatIntensity: 1.0,
+      playerBgBeatSmoothing: 0.5,
+      playerBgScrimStrength: 1.0,
+      playerBgWarpStrength: 1.0,
+      playerBgColorGrading: 1.0,
+      playerBgDetailLevel: "native",
+      playerBgStyle: "standard",
       playerBgTitaniumPaletteAlgorithm: "auto",
       playerBgTitaniumGrain: 0.7,
       playerBgTitaniumSparkle: 0.75,
@@ -606,6 +614,52 @@ export const useSettingsStore = defineStore(
           !Number.isFinite(player.playerBgSaturationScale)
         ) {
           player.playerBgSaturationScale = 1.0;
+        }
+        if (
+          typeof player.playerBgBeatSensitivity !== "number" ||
+          !Number.isFinite(player.playerBgBeatSensitivity)
+        ) {
+          player.playerBgBeatSensitivity = 1.0;
+        }
+        if (
+          typeof player.playerBgBeatIntensity !== "number" ||
+          !Number.isFinite(player.playerBgBeatIntensity)
+        ) {
+          player.playerBgBeatIntensity = 1.0;
+        }
+        if (
+          typeof player.playerBgBeatSmoothing !== "number" ||
+          !Number.isFinite(player.playerBgBeatSmoothing)
+        ) {
+          player.playerBgBeatSmoothing = 0.5;
+        }
+        if (
+          typeof player.playerBgScrimStrength !== "number" ||
+          !Number.isFinite(player.playerBgScrimStrength)
+        ) {
+          player.playerBgScrimStrength = 1.0;
+        }
+        if (
+          typeof player.playerBgWarpStrength !== "number" ||
+          !Number.isFinite(player.playerBgWarpStrength)
+        ) {
+          player.playerBgWarpStrength = 1.0;
+        }
+        if (
+          typeof player.playerBgColorGrading !== "number" ||
+          !Number.isFinite(player.playerBgColorGrading)
+        ) {
+          player.playerBgColorGrading =
+            typeof player.playerBgColorExtraction === "number" &&
+            Number.isFinite(player.playerBgColorExtraction)
+              ? player.playerBgColorExtraction
+              : 1.0;
+        }
+        if (!["native", "high", "performance"].includes(player.playerBgDetailLevel)) {
+          player.playerBgDetailLevel = "native";
+        }
+        if (!["standard", "expressive"].includes(player.playerBgStyle)) {
+          player.playerBgStyle = "standard";
         }
         const isImmersiveMode = (val: unknown): val is ImmersiveCoverMode =>
           val === "always" || val === "dynamic" || val === "off";

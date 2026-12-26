@@ -1917,6 +1917,43 @@
       "label": "抖动",
       "description": "叠加极弱噪声消除颗粒产生的色带"
     },
+    "playerBgStyle": {
+      "label": "动态风格",
+      "description": "切换标准与灵动两种 AM 动态背景风格",
+      "standard": "标准（原生）",
+      "expressive": "灵动"
+    },
+    "playerBgDetailLevel": {
+      "label": "渲染细节",
+      "description": "控制离屏模糊纹理分辨率，原生档与实机保持一致",
+      "native": "原生（推荐）",
+      "high": "高清晰",
+      "performance": "性能优先"
+    },
+    "playerBgBeatSensitivity": {
+      "label": "节拍灵敏度",
+      "description": "缩放三频段能量响应灵敏度（1.0 为原版）"
+    },
+    "playerBgBeatIntensity": {
+      "label": "节拍强度",
+      "description": "调节背景随音乐律动缩放的幅度（1.0 为原版）"
+    },
+    "playerBgBeatSmoothing": {
+      "label": "节拍平滑度",
+      "description": "控制频谱帧间包络衰减平滑度（0.5 为原版）"
+    },
+    "playerBgScrimStrength": {
+      "label": "遮罩浓度",
+      "description": "调节黑白遮罩与沉浸封面暗化强度（1.0 为原版）"
+    },
+    "playerBgWarpStrength": {
+      "label": "网格扭曲强度",
+      "description": "调节 Pinch 细分网格形变幅度（1.0 为原版）"
+    },
+    "playerBgColorGrading": {
+      "label": "色彩分级强度",
+      "description": "控制内置 32³ 3D LUT 调色混合强度（1.0 为原版）"
+    },
     "playerBgVibrationFrequency": {
       "label": "节拍振动频率",
       "description": "缩放节拍脉动的回落响应速度（1.0 为原版）"

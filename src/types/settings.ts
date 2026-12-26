@@ -1,4 +1,8 @@
 import type { PaletteAlgorithm } from "@applemusic-like-lyrics/core";
+import type {
+  AppleMusicNextDetailLevel,
+  AppleMusicNextStyle,
+} from "@/modules/apple-music-next";
 import type { LyricFormat } from "lyric-kit";
 
 import { DEFAULT_LYRIC_FORMAT_ORDER as DEFAULT_LYRIC_FORMAT_ORDER_SHARED } from "@shared/types/lyrics";
@@ -278,13 +282,29 @@ export interface PlayerSettings {
   playerBgTitaniumCrestShiftMs: number;
   /** Titanium 渲染器抖动开关 */
   playerBgTitaniumDithering: boolean;
-  /** 新版 Apple Music 背景节拍振动频率倍率（默认 1.0） */
+  /** Apple Music 背景节拍灵敏度（默认 1.0） */
+  playerBgBeatSensitivity: number;
+  /** Apple Music 背景节拍跳动强度（默认 1.0） */
+  playerBgBeatIntensity: number;
+  /** Apple Music 背景节拍平滑度（0~0.95，默认 0.5 对应原生包络） */
+  playerBgBeatSmoothing: number;
+  /** Apple Music 背景遮罩浓度倍率（默认 1.0） */
+  playerBgScrimStrength: number;
+  /** Apple Music 背景网格扭曲强度倍率（默认 1.0） */
+  playerBgWarpStrength: number;
+  /** Apple Music 背景 3D LUT 色彩分级混合强度（0~1，默认 1.0） */
+  playerBgColorGrading: number;
+  /** Apple Music 背景细节/性能档位（默认 native） */
+  playerBgDetailLevel: AppleMusicNextDetailLevel;
+  /** Apple Music 背景风格档位（默认 standard） */
+  playerBgStyle: AppleMusicNextStyle;
+  /** 经典 Apple Music 背景节拍振动频率倍率（默认 1.0） */
   playerBgVibrationFrequency: number;
-  /** 新版 Apple Music 背景模糊强度倍率（默认 1.0） */
+  /** Apple Music 背景模糊强度倍率（默认 1.0） */
   playerBgBlurStrength: number;
-  /** 新版 Apple Music 背景 3D ArtworkLUT 取色强度（0~1，默认 1.0） */
+  /** 经典 Apple Music 背景 3D ArtworkLUT 取色强度（0~1，默认 1.0） */
   playerBgColorExtraction: number;
-  /** 新版 Apple Music 背景饱和度外插倍率（默认 1.0） */
+  /** Apple Music 背景饱和度外插倍率（默认 1.0） */
   playerBgSaturationScale: number;
   /** 全屏播放器布局 */
   layout: PlayerLayout;

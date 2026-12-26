@@ -117,16 +117,55 @@ export const setSpeed = (value: number): void => {
   speed = value;
 };
 
+/** 原生三频段功率快照（与 Apple Music Next 音频响应接口对齐） */
+export interface SpectrumPowerFrame {
+  /** 低/中/高三频段归一化功率占比 */
+  bands: readonly [number, number, number];
+  /** 线性功率总和 */
+  powerLevel: number;
+  /** 单调递增序号，0 表示当前原生引擎未上报该字段（触发 128 段 FFT 回退） */
+  sequence: number;
+}
+
 /** 最新 FFT 频谱帧 */
 let fftFrame: [number[], number[]] = [[], []];
+
+/** 最新原生三频段功率快照 */
+let spectrumPowerFrame: SpectrumPowerFrame = {
+  bands: [0, 0, 0],
+  powerLevel: 0,
+  sequence: 0,
+};
 
 /** 主进程推送 FFT 数据时调用 */
 export const setFftFrame = (ldata: number[], rdata: number[]): void => {
   fftFrame = [ldata, rdata];
 };
 
+/**
+ * 写入原生三频段功率快照（由带 4096 点三频段输出的原生引擎推送）
+ * @param bands - 低/中/高三频段归一化功率占比
+ * @param powerLevel - 线性功率总和
+ */
+export const setSpectrumPowerFrame = (
+  bands: readonly [number, number, number],
+  powerLevel: number,
+): void => {
+  spectrumPowerFrame = {
+    bands,
+    powerLevel,
+    sequence: spectrumPowerFrame.sequence + 1,
+  };
+};
+
 /** RAF 循环读取最新频谱帧 */
 export const getFftFrame = (): readonly [number[], number[]] => fftFrame;
+
+/**
+ * RAF 循环读取最新原生三频段功率快照
+ * @returns 三频段占比、线性功率与递增序号
+ */
+export const getSpectrumPowerFrame = (): SpectrumPowerFrame => spectrumPowerFrame;
 
 /** 重置位置/时长/播放标志 */
 export const reset = (): void => {
@@ -136,4 +175,6 @@ export const reset = (): void => {
   playing = false;
   seeking = false;
   resyncPending = false;
+  fftFrame = [[], []];
+  spectrumPowerFrame = { bands: [0, 0, 0], powerLevel: 0, sequence: 0 };
 };

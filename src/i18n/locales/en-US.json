@@ -1917,6 +1917,43 @@
       "label": "Dithering",
       "description": "Add very faint noise to remove banding caused by grain"
     },
+    "playerBgStyle": {
+      "label": "Motion Style",
+      "description": "Switch between Standard and Expressive AM dynamic background styles",
+      "standard": "Standard (Native)",
+      "expressive": "Expressive"
+    },
+    "playerBgDetailLevel": {
+      "label": "Render Detail",
+      "description": "Control offscreen blur texture resolution; Native matches device spec",
+      "native": "Native (Recommended)",
+      "high": "High",
+      "performance": "Performance"
+    },
+    "playerBgBeatSensitivity": {
+      "label": "Beat Sensitivity",
+      "description": "Scale three-band spectral energy responsiveness (1.0 matches original)"
+    },
+    "playerBgBeatIntensity": {
+      "label": "Beat Intensity",
+      "description": "Adjust background pulse amplitude with music rhythm (1.0 matches original)"
+    },
+    "playerBgBeatSmoothing": {
+      "label": "Beat Smoothing",
+      "description": "Control spectral envelope smoothing between frames (0.5 matches original)"
+    },
+    "playerBgScrimStrength": {
+      "label": "Scrim Strength",
+      "description": "Scale black/white scrim and immersive artwork dimming (1.0 matches original)"
+    },
+    "playerBgWarpStrength": {
+      "label": "Mesh Warp Strength",
+      "description": "Scale Pinch subdivision mesh distortion intensity (1.0 matches original)"
+    },
+    "playerBgColorGrading": {
+      "label": "Color Grading Strength",
+      "description": "Control built-in 32³ 3D LUT grading blend (1.0 matches original)"
+    },
     "playerBgVibrationFrequency": {
       "label": "Beat Vibration Frequency",
       "description": "Scale beat pulse decay responsiveness (1.0 matches original)"

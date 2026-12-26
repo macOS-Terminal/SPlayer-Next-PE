@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import type { TitaniumRendererOptions } from "@applemusic-like-lyrics/core";
-import type { BackgroundVariant } from "@/modules/apple-music-background";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
+import { usePortraitMode } from "@/composables/usePortraitMode";
 import DEFAULT_COVER from "@/assets/images/song.jpg";
 
-/** 流体渲染器与 Apple Music 背景按需加载 */
+/** 流体渲染器、经典与新版 Apple Music Next 背景按需加载 */
 const BackgroundRender = defineAsyncComponent(() => import("./BackgroundRender.vue"));
 const AppleMusicBackground = defineAsyncComponent(() => import("./AppleMusicBackground.vue"));
+const AppleMusicNextBackground = defineAsyncComponent(
+  () => import("./AppleMusicNextBackground.vue"),
+);
 
 const props = defineProps<{
   /** 保持背景到面板退出动画结束 */
@@ -20,6 +23,7 @@ const props = defineProps<{
 const media = useMediaStore();
 const settings = useSettingsStore();
 const status = useStatusStore();
+const { isPortrait } = usePortraitMode();
 
 const bgType = computed(() => settings.player.playerBgType as string);
 
@@ -33,21 +37,31 @@ const titaniumOptions = computed<Partial<TitaniumRendererOptions>>(() => ({
   crestShiftMs: settings.player.playerBgTitaniumCrestShiftMs,
   dithering: settings.player.playerBgTitaniumDithering,
 }));
-const isAppleBg = computed(
+
+/** 经典 Apple Music 背景（保留供用户按需切换） */
+const isAppleClassicBg = computed(() => bgType.value === "apple-music-classic");
+
+/** 新版 Apple Music Next（iOS/iPadOS 27.3 复刻）动态背景 */
+const isAppleNextBg = computed(
   () =>
-    bgType.value === "apple-music-classic" ||
     bgType.value === "apple-music-modern" ||
     bgType.value === "apple-music-reverse" ||
-    bgType.value === "apple-music-web",
+    bgType.value === "apple-music-web" ||
+    bgType.value === "apple-music",
 );
 
-/** 将播放器背景类型映射为 AppleMusicBackground 渲染变体 */
-const appleBgVariant = computed<BackgroundVariant>(() => {
-  if (bgType.value === "apple-music-classic") return "classic";
-  return "device-modern";
+/** 判断是否处于沉浸封面形态（竖屏仅封面页启用沉浸，歌词页切回 portraitLyrics；横屏匹配 Duo 分栏封面） */
+const isImmersiveCover = computed(() => {
+  if (settings.player.layout === "fullCover") return true;
+  if (settings.player.layout !== "apple") return false;
+  if (isPortrait.value) {
+    if (status.showLyric && media.parsedLyric.length > 0 && !status.fullQueueOpen) return false;
+    return settings.player.portraitImmersiveCover !== "off";
+  }
+  return settings.player.landscapeImmersiveCover === "always" || !status.showLyric;
 });
 
-/** 判断横屏是否处于沉浸封面形态（匹配 iPhone Duo 色调档） */
+/** 经典背景横屏沉浸判定 */
 const isImmersiveLandscape = computed(
   () =>
     settings.player.layout === "fullCover" ||
@@ -182,15 +196,45 @@ onBeforeUnmount(() => {
       alt=""
     />
   </div>
-  <!-- Apple Music / 经典动态背景：直接渲染 WebGL2 画布并支持双向呼吸跳动 -->
+  <!-- 新版 Apple Music Next（iOS/iPadOS 27.3 复刻）动态背景 -->
   <Transition name="bg-fade">
     <div
-      v-if="isAppleBg && props.active"
+      v-if="isAppleNextBg && props.active"
+      class="bg-apple-wrap pointer-events-none absolute inset-0 overflow-hidden -z-10"
+    >
+      <AppleMusicNextBackground
+        :album="media.track?.cover || DEFAULT_COVER"
+        :visible="status.isPlayerExpanded && props.visible"
+        :playing="bgPlaying"
+        :audio-playing="status.isPlaying"
+        :fps="settings.player.playerBgFps"
+        :flow-speed="settings.player.playerBgFlowSpeed"
+        :beat-enabled="settings.player.playerBgBeat"
+        :beat-sensitivity="settings.player.playerBgBeatSensitivity"
+        :beat-intensity="settings.player.playerBgBeatIntensity"
+        :beat-smoothing="settings.player.playerBgBeatSmoothing"
+        :blur-strength="settings.player.playerBgBlurStrength"
+        :saturation-scale="settings.player.playerBgSaturationScale"
+        :scrim-strength="settings.player.playerBgScrimStrength"
+        :warp-strength="settings.player.playerBgWarpStrength"
+        :color-grading-strength="settings.player.playerBgColorGrading"
+        :detail-level="settings.player.playerBgDetailLevel"
+        :style-mode="settings.player.playerBgStyle"
+        :has-lyric="status.showLyric && media.parsedLyric.length > 0 && !status.fullQueueOpen"
+        :immersive="isImmersiveCover"
+        :freeze-on-pause="settings.player.playerBgFreezeOnPause"
+        :crossfade-duration="coverTransitionMs > 0 ? coverTransitionMs / 1000 : 0.8"
+      />
+    </div>
+  </Transition>
+  <!-- Apple Music 经典动态背景 -->
+  <Transition name="bg-fade">
+    <div
+      v-if="isAppleClassicBg && props.active"
       class="bg-apple-wrap pointer-events-none absolute inset-0 overflow-hidden -z-10"
     >
       <AppleMusicBackground
-        :key="appleBgVariant"
-        :variant="appleBgVariant"
+        variant="classic"
         :album="media.track?.cover || DEFAULT_COVER"
         :visible="status.isPlayerExpanded && props.visible"
         :playing="bgPlaying"

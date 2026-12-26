@@ -1,0 +1,94 @@
+# Apple Music Next — iOS 27.3 动态背景复刻
+
+本交付是面向 AMLL 歌词背景的独立渲染模块 `src/modules/apple-music-next/`，逆向复刻 iOS 27.3 (24C69) Apple Music「正在播放」动态背景，按四状态 × 三机型独立配置运行，默认值严格等于原生，并提供实时调参、真实三频段音频响应与可复现的离线对齐/视频验证链路。
+
+旧模块 `src/modules/apple-music-background/`、旧参数、旧 LUT 与旧文档已彻底删除，不再混用 iOS 17/18/26 的参数。
+
+## 1. 方案判定
+
+**原生方案 = Metal 三段管线 + 32³ RGBA8 3D LUT + Catmull-Clark 细分 Pinch 网格 + 真实三频段 FFT**：
+
+1. `blended_fragment`：封面切换时把旧封面快照与新封面按 `textureTransitionMix` 交叉淡化
+2. `rotation_vertex` / `rotation_fragment`：3 个独立 Model 矩阵实例（`instanceCount=3`），旋转 + 音频缩放 + 黑色遮罩 + 增益 + 饱和度矩阵
+3. `MPSImageGaussianBlur`：1/4 分辨率离屏双纹理，sigma = `blurRadius * displayScale / 4` 离屏 texel
+4. `pinch_vertex` / `pinch_fragment`：Catmull-Clark 细分深度 2 的网格扭曲，采样模糊纹理、去预乘、白色遮罩、3D LUT（`mirrorClampToEdge` 坐标折返）
+
+WebGL2 实现逐 pass、逐 uniform、逐常量对应，不使用截图、预烘焙视频或伪节拍冒充运行时纹理。
+
+## 2. 四状态 × 三机型参数表
+
+原生 `sub_1cf358758`（`CompositeRenderer` 环境状态写入函数）在 iOS 27.3 `iPhone19,7` `MediaCoreUI` 上以 Unicorn ARM64 硬件语义逐指令模拟确认以下真值：
+
+| 状态                              | 参考机型              | 型号 / 主板             | drawable (px / pt / scale) | `intensity` | `isWide` | `saturation` | `blurRadius` (pt) | `motionSpeed` | `secondaryLayerScale` | Pinch 网格  |
+| --------------------------------- | --------------------- | ----------------------- | -------------------------- | ----------- | -------- | ------------ | ----------------- | ------------- | --------------------- | ----------- |
+| 竖屏歌词页 `portraitLyrics`       | iPhone 18 Pro Max     | `iPhone19,7` / `v64sap` | 1320×2868 / 440×956 / 3    | 1.0         | false    | 2.0          | 85                | 1.0           | 0.7                   | compact N=5 |
+| 竖屏沉浸封面页 `portraitArtwork`  | iPhone 18 Pro Max     | `iPhone19,7` / `v64sap` | 1320×2868 / 440×956 / 3    | 0.2         | false    | 2.4          | 160               | 1.0           | 0.7                   | compact N=5 |
+| 横屏歌词页 `landscapeLyrics`      | iPad Pro 13-inch (M5) | `iPad17,3` / `j820ap`   | 2064×2752 / 1032×1376 / 2  | 1.0         | true     | 2.4          | 120               | 1.0           | 0.7                   | wide N=8    |
+| 横屏沉浸封面页 `landscapeArtwork` | iPhone Duo（外屏）    | `iPhone19,4` / `v68ap`  | 1398×2034 / 466×678 / 3    | 0.2         | true     | 2.9          | 200               | 1.0           | 0.7                   | wide N=8    |
+
+`artwork-device-subtype` 依次为 2868 / 2868 / 2752 / 2034。`.expressive` 风格固定 `saturation=2.4, blurRadius=50, motionSpeed=2.0, secondaryLayerScale=0.5, isWide=false, pinchWide=0`。
+
+其它锁定的原生常量：M0 = `diag(1.4,1.4,1,1)`，M1 = `scale(0.7)` + col3 `(-0.25,0.15,0,1)`，M2 = `scale(0.7)` + col3 `(0.7,0.7,0,1)`，`parentIndex=[-1,-1,0]`，`timeScale=[120,70,90]`；`warpMix = 0.5*(sin(time/3.5)+1)`；`whiteScrimAlpha=0.1`；`blackScrimAlpha=dark?0.5:0.35`；`downsample=4.0`；`crossfadeDuration=0.8s`；模糊出生半径 `80` 每帧 ±1 步进；默认流速刻度 `2.5 = 1×` 真机速度（`flowFactor = flowSpeed / 2.5`）。
+
+## 3. 模块 API 与集成
+
+```ts
+import { createAppleMusicNext } from "@/modules/apple-music-next";
+
+const bg = createAppleMusicNext(containerEl, {
+  audioSource: () => hostAudioFrame, // 三频段归一化功率占比 + powerLevel + sequence
+  subscribeAudio: (onReport) => player.on("fft", onReport),
+  onError: (error) => console.warn(error),
+});
+bg.setCover(coverUrl, true); // 切歌，0.8s 交叉淡化
+bg.setScene("portraitLyrics"); // 四状态实时切换
+bg.updateParams({ flowSpeed: 2.5, beatEnabled: true });
+bg.setPlaying(true, true); // 暂停冻结、静音节拍归零
+const stats = bg.getStats(); // fps / cpuFrameMs / 显存 / contextLossCount / fallback
+bg.dispose();
+```
+
+实例方法：`init`、`setCover`、`setScene`、`updateParams`、`setPlaying`、`resize`、`renderNow(advanceFrames=0)`、`getStats`、`dispose`。`renderNow` 按 1/60s 固定步长确定性推进仿真帧（减弱动态为 1/600s），供离线对齐、截图与逐帧视频录制。
+
+宿主接入文件：`src/components/player/FullPlayer/background/AppleMusicNextBackground.vue`、`src/components/player/FullPlayer/background/PlayerBackground.vue`、`src/settings/categories/appearance.ts`、`src/stores/settings.ts`、`src/types/settings.ts`、`src/i18n/locales/zh-CN.json`、`src/i18n/locales/en-US.json`。设置采用 schema 驱动，持久化、实时生效、默认严格等于原生；四状态场景由 `resolveAppleMusicNextScene()` 统一判定（沉浸封面在横竖屏均生效，非沉浸且有歌词进入歌词页），沉浸封面态叠加按 Apple Music App 内原版帧标定的暗化渐变补偿（受 `scrimStrength` 控制：Duo 横屏沉浸 `0.72→0.78`、iPadOS 横屏非沉浸 `0.42→0.50`、竖屏全铺沉浸 `0.34/0.22/0.78`）；音频链路为 Rust `native/audio-engine/src/dsp/fft.rs`（4096 点 FFT 三频段）→ `host-audio.ts` 去重/静音清零 → `SpectrumAnalysisState.pushBandReport`，无歌词行假节拍。
+
+## 4. 调参说明
+
+| 参数                                                                  | 默认                    | 作用                                                                     |
+| --------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------ |
+| `flowSpeed`                                                           | 2.5                     | 流速刻度，2.5 对应 1× 原生，只缩放 `time` 累计，不改变切歌过渡和音频衰减 |
+| `beatEnabled` / `beatSensitivity` / `beatIntensity` / `beatSmoothing` | true / 1.0 / 1.0 / 0.5  | 真实三频段响应开关、灵敏度、输出强度、帧间平滑（0.5 = 原生线性插值）     |
+| `blurStrength` / `saturationScale` / `scrimStrength`                  | 1.0 / 1.0 / 1.0         | 分别倍乘原生 `blurRadius`、`env.saturation`、黑白 scrim                  |
+| `warpStrength` / `colorGradingStrength`                               | 1.0 / 1.0               | Pinch 形变强度、3D LUT 混合强度（1.0 = 原生纯 LUT 输出）                 |
+| `detailLevel`                                                         | native                  | `native` = 1/4 离屏（严格原生），`high` = 1/2，`performance` = 1/8       |
+| `style` / `darkMode` / `reducedMotion`                                | standard / true / false | 风格、黑白遮罩深浅、减弱动态                                             |
+| `presetSeed`                                                          | 2703                    | 替代原生 `arc4random` 的可复现 Pinch 预设选择器                          |
+
+## 5. 实测性能（llvmpipe 纯 CPU 软件渲染，无 GPU 加速）
+
+| 分辨率                         | 帧数 | CPU 提交均值 | 含 `readPixels` 同步墙钟均值 | 等效帧率  | 1/4 模糊目标 | 估算显存 |
+| ------------------------------ | ---- | ------------ | ---------------------------- | --------- | ------------ | -------- |
+| 1920×1080                      | 90   | 0.198 ms     | 10.372 ms                    | 96.34 fps | 480×270      | 2.49 MB  |
+| 1320×2868（iPhone 18 Pro Max） | 60   | 0.197 ms     | 18.478 ms                    | 54.10 fps | 330×717      | 4.48 MB  |
+
+真实设备 GPU 上性能显著优于上述软件渲染基线。上下文丢失自动重建、WebGL2 浮点扩展缺失时静态回退、页面隐藏停止 RAF 并释放音频订阅、封面纹理有界缓存。
+
+## 6. 验证与已知限制
+
+- 代码自检：Prettier、ESLint、typecheck（node + web）、Vitest（模块 13 项 + 全仓 1026 项）、生产构建与 `cargo test -p audio-engine`（172 项通过、5 项因需音频设备忽略）全部通过；`cargo test --workspace` 被上游第三方依赖 `windows-future 0.3.2` 与 `windows_threading` 版本不兼容阻断，与本模块改动无关；全仓零页面错误。
+- 对齐量化：4 组**纯歌词**参考（无前置摄像头画面）的实测背景 RGB RMSE 为 12.551 / 14.793 / 20.744 / 16.823，主色相偏移 10.11° / 2.957° / 35.618° / 4.867°；20 封面 × 4 状态共 80 组回归无异常。**未达到 RMSE ≤10 / 网格偏差 ≤5 / 色相 ≤3° 的目标**，原因见 `ALIGNMENT.md`，未编造达标指标。
+- 沉浸封面页无纯背景参考（中央被大封面遮挡），故不提供沉浸态量化指标；用户上传目录下无截图，未使用任何用户截图作比对。
+- 参考截图来自营销局部尺寸与录屏帧，原生播放相位、随机 Pinch 预设与瞬时三频段频谱均不可观测；对齐采用有界相位/预设搜索并如实披露。
+- 视频中的三频段节拍为合成测试节奏，仅供演示；宿主实际响应由 Rust 4096 FFT 与 `host-audio.ts` 提供的真实音频驱动。
+
+## 7. 证据与样本索引
+
+| 内容                                                     | 位置                                                                                                                                                                                                                             |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 逆向证据（SHA256、地址、常量、Unicorn 真值表、管线顺序） | `REVERSE_ENGINEERING.md`                                                                                                                                                                                                         |
+| 对齐指标、掩膜规则、并排图、样本来源                     | `ALIGNMENT.md`、`comparison/`、`metrics/`                                                                                                                                                                                        |
+| 效果与对比视频                                           | `videos/apple-music-next-effect.mp4`（14s）、`videos/apple-music-next-comparison.mp4`（15s，5 组 × 3s，24fps，左侧全部为 Apple Music App 内原版实机/媒体参考帧，绝不使用锁屏界面；右侧按对应 `deviceProfile` 实时渲染并叠加原版封面与暗化补偿）：① 竖屏沉浸封面 `portraitArtwork`（iPhone 18 Pro Max `iPhone19,7`）、② 竖屏正常歌词 `portraitLyrics`（`iPhone19,7`）、③ 横屏沉浸封面 `landscapeArtwork`（iPhone Duo `iPhone19,4`，原版 `BV1m1xy66EkV`）、④ 横屏正常歌词 `landscapeLyrics`（`iPhone19,4`）、⑤ 横屏非沉浸封面（iPad Pro 13-inch M5 `iPad17,3`，iPadOS 固件实现，`landscapeArtwork` 参数 + `0.42→0.50` 暗化）。严禁把 iPhone Duo 与 iPad Pro M5 混为一谈；跨设备固件 `MediaCoreUI` 环境数值一致，差异在 UI 暗化层（iPad `ENV_ADDR=0x1d0abb3f0`）。流速 `flowSpeed=2.5` 恰为原生 1×，跳动包络 `beatSmoothing=0.5` 对应原生 `alpha=0.5`，取色/曲线/LUT/黑白 scrim 全部保持固件真值。 |
+| 官方原版封面                                             | `covers/official/*.jpg`（9 张 1000×1000，均从 Apple Music CDN 下载，含 URL 与 SHA256 清单 `manifest.json`，非抠图）                                                                                                              |
+| 20 封面 × 4 状态回归总览                                 | `gallery/regression_20covers_x_4states.png`                                                                                                                                                                                      |
+| 一键复跑脚本与验收清单                                   | `scripts/`、`CHECKLIST.md`                                                                                                                                                                                                       |
+| 源码补丁                                                 | `apple-music-next.patch`                                                                                                                                                                                                         |
