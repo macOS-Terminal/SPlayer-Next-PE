@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useSettingsDialog } from "@/settings/useSettingsDialog";
 import { useWindowControls } from "@/composables/useWindowControls";
+import { isAndroidEnvironment } from "@/platform/android/detect";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import { useLiquidGlassEl } from "@/composables/useLiquidGlassEl";
 import { useSettingsStore } from "@/stores/settings";
@@ -28,6 +29,7 @@ const status = useStatusStore();
 const theme = useThemeStore();
 const update = useUpdateStore();
 const { isBorderless } = useWindowControls();
+const isAndroid = computed(() => isAndroidEnvironment());
 const { isPortrait } = usePortraitMode();
 const settings = useSettingsStore();
 const isLiquidGlass = computed(() => settings.appearance.uiStyle === "liquidGlass");
@@ -192,7 +194,7 @@ const onMenuSelect = (key: string): void => {
           </span>
         </template>
       </SDropdownMenu>
-      <SDivider v-if="isBorderless && !isPortrait" vertical />
+      <SDivider v-if="isBorderless && !isPortrait && !isAndroid" vertical />
       <WindowControls :compact="isPortrait" />
     </div>
     <UiZoomDialog v-model:open="uiZoomOpen" />

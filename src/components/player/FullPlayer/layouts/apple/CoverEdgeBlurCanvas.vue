@@ -28,8 +28,6 @@ const props = withDefaults(
     blurPx?: number;
     /** 竖屏沉浸原画向下延展渐进迷雾模式（由封面下半部无缝镜像延展并分段施加渐进模糊） */
     extendMist?: boolean;
-    /** 横屏沉浸封面外围光晕层模式（高模糊+轻微提亮提纯，低开销模拟 iPadOS 26 外溢柔光） */
-    halo?: boolean;
     /** 延展迷雾模式下上方清晰封面的视口高度占比（0~1，用于像素级对齐交界线） */
     coverHeightRatio?: number;
   }>(),
@@ -39,17 +37,12 @@ const props = withDefaults(
     objectPosY: 0.5,
     blurPx: 3.6,
     extendMist: false,
-    halo: false,
     coverHeightRatio: 0.65,
   },
 );
 
 /** 横屏边缘微画布最长边像素上限（88px 既能保留细腻渐进柔焦又维持 <0.15ms 绘制开销） */
 const MAX_CANVAS_SIDE = 88;
-/** 横屏外围光晕微画布最长边像素上限 */
-const MAX_HALO_SIDE = 72;
-/** 基准模糊半径对应的参考画布边长（确保降采样后屏幕视觉模糊宽度保持一致） */
-const BASE_BLUR_REF_SIDE = 88;
 /** 竖屏延展迷雾画布最长边像素（略大以平滑承载两段式渐进模糊过渡） */
 const MAX_MIST_SIDE = 128;
 /** 动态封面模糊层刷新间隔（横屏柔焦边约 10fps 肉眼丝滑，大幅降低视频纹理回读） */
@@ -78,7 +71,7 @@ let boxHeight = 88;
 const syncCanvasSize = (): void => {
   const canvas = canvasRef.value;
   if (!canvas || boxWidth <= 0 || boxHeight <= 0) return;
-  const maxSide = props.extendMist ? MAX_MIST_SIDE : props.halo ? MAX_HALO_SIDE : MAX_CANVAS_SIDE;
+  const maxSide = props.extendMist ? MAX_MIST_SIDE : MAX_CANVAS_SIDE;
   const aspect = boxWidth / boxHeight;
   let targetW: number;
   let targetH: number;
@@ -276,11 +269,8 @@ const drawCoverFrame = (
 
   const cw = canvas.width;
   const ch = canvas.height;
-  // 按画布降采样比例等比缩放模糊半径，保持屏幕最终视觉柔焦宽度不变
-  const sideRef = props.halo ? MAX_HALO_SIDE : MAX_CANVAS_SIDE;
-  const scaledBlurPx = props.blurPx * (sideRef / BASE_BLUR_REF_SIDE);
   // 适度向外扩边，避免 blur 采样画布边界外透明黑导致边缘发灰
-  const bleed = Math.ceil(scaledBlurPx * 2.4) + 2;
+  const bleed = Math.ceil(props.blurPx * 2.4) + 2;
   const destW = cw + bleed * 2;
   const destH = ch + bleed * 2;
   const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, destW, destH);
@@ -288,9 +278,7 @@ const drawCoverFrame = (
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "medium";
-  ctx.filter = props.halo
-    ? `blur(${scaledBlurPx.toFixed(2)}px) saturate(1.22) brightness(1.08)`
-    : `blur(${scaledBlurPx.toFixed(2)}px)`;
+  ctx.filter = `blur(${props.blurPx.toFixed(2)}px)`;
   ctx.drawImage(source, sx, sy, sw, sh, -bleed, -bleed, destW, destH);
   ctx.restore();
 };
@@ -396,7 +384,6 @@ watch(
     props.objectPosY,
     props.blurPx,
     props.extendMist,
-    props.halo,
     props.coverHeightRatio,
     visibility.value,
   ],

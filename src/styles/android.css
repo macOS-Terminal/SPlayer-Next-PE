@@ -32,3 +32,9 @@
 :root[data-platform="android"][data-form-factor="phone"] .lg-tabbar-shell {
   padding-bottom: max(0px, var(--app-safe-bottom));
 }
+
+/* Android 端兜底隐藏窗口最小化/最大化/关闭按钮及歌词播放页右上角整排按钮 */
+:root[data-platform="android"] .window-control-button,
+:root[data-platform="android"] [data-android-hide-top-right] {
+  display: none !important;
+}

@@ -1165,6 +1165,10 @@
       "cancelFailed": "Couldn’t cancel. Try again.",
       "removeFailed": "Couldn’t delete the components. Try again."
     },
+    "vocalPrecomputeEnabled": {
+      "label": "Background vocal separation precomputation",
+      "description": "Precompute and cache vocal separation in the background even when K-song is off for instant activation"
+    },
     "keepVocalBalanceOnTrackChange": {
       "label": "Keep vocal separation when switching tracks",
       "description": "Turn this off to restore the original mix on the next track"

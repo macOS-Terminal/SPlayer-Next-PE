@@ -26,18 +26,28 @@ export const createVocalSeparator = (modelDirectory: string) => {
     cwd: modelDirectory,
     env,
   });
-  // 将后台推理子进程降为低于正常优先级，避免与 Electron 界面合成及音频线程争抢 CPU
-  if (child.pid) {
-    try {
-      setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
-    } catch {
-      // 部分受限环境不允许调整进程优先级，忽略即可
-    }
-  }
+  let lowPriority = false;
   let output = new Uint8Array();
   let received = 0;
   let closed: Error | undefined;
   let pending: PromiseWithResolvers<Float32Array> | undefined;
+
+  /**
+   * 调整推理子进程优先级：前台活跃分离保持正常优先级以保障响应，后台预计算降为低优先级避免抢占 UI
+   * @param low - 是否切换为低于正常优先级
+   */
+  const setLowPriority = (low: boolean): void => {
+    if (lowPriority === low || closed || !child.pid) return;
+    lowPriority = low;
+    try {
+      setPriority(
+        child.pid,
+        low ? osConstants.priority.PRIORITY_BELOW_NORMAL : osConstants.priority.PRIORITY_NORMAL,
+      );
+    } catch {
+      // 部分受限环境不允许调整进程优先级，忽略即可
+    }
+  };
 
   /**
    * 结束当前请求并回收进程，超时后即使原生推理仍阻塞也不能占用工作集
@@ -90,6 +100,11 @@ export const createVocalSeparator = (modelDirectory: string) => {
         pending = undefined;
       }
     },
+    /**
+     * 动态调整推理进程优先级
+     * @param low - 是否为后台预计算低优先级
+     */
+    setLowPriority,
     /** 终止在途推理并释放模型 */
     close() {
       stop(new Error("人声分离已取消"));

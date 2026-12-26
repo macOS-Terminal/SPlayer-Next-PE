@@ -175,6 +175,7 @@ export const defaultSystemConfig: SystemConfig = {
     neteaseScrobbleEnabled: false,
     neteaseScrobbleMode: "legacy",
     vocalSeparationEnabled: false,
+    vocalPrecomputeEnabled: false,
     keepVocalBalanceOnTrackChange: true,
     registerOrpheusProtocol: false,
   },

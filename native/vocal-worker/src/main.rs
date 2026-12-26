@@ -10,7 +10,7 @@ use rustfft::{num_complex::Complex32, Fft, FftPlanner};
 use std::{
     env, fs,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -82,7 +82,46 @@ fn half_model(path: &Path) -> Result<Vec<u8>> {
     Ok(model.write_to_bytes()?)
 }
 
-/// 按平台创建推理会话，控制线程数避免抢占前台渲染与音频线程
+/// 校验磁盘半精度模型缓存是否新鲜可用
+/// @param source - 原始单精度模型路径
+/// @param cached - 派生的半精度模型缓存路径
+/// @returns 缓存完整且不旧于原模型时返回真
+fn is_half_cache_valid(source: &Path, cached: &Path) -> bool {
+    let (Ok(src_meta), Ok(cache_meta)) = (fs::metadata(source), fs::metadata(cached)) else {
+        return false;
+    };
+    if cache_meta.len() < 1_000_000 {
+        return false;
+    }
+    match (src_meta.modified(), cache_meta.modified()) {
+        (Ok(src_time), Ok(cache_time)) => cache_time >= src_time,
+        _ => true,
+    }
+}
+
+/// 原子写入半精度模型缓存，跳过后续启动时的 Protobuf 解析与全量权重转换
+/// @param cached - 半精度模型目标路径
+/// @param bytes - 序列化后的半精度模型字节
+fn write_half_cache(cached: &Path, bytes: &[u8]) {
+    let tmp = cached.with_file_name(format!("UVR_MDXNET_9482.fp16.{}.tmp", std::process::id()));
+    if fs::write(&tmp, bytes).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return;
+    }
+    let _ = fs::remove_file(cached);
+    if fs::rename(&tmp, cached).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// 构造半精度模型缓存路径
+/// @param source - 原始模型路径
+/// @returns 同目录下的半精度缓存文件路径
+fn half_cache_path(source: &Path) -> PathBuf {
+    source.with_file_name("UVR_MDXNET_9482.fp16.onnx")
+}
+
+/// 按平台创建推理会话，加速模式优先直读磁盘半精度缓存并合理分配线程数
 /// @param path - 原始模型路径
 /// @param accelerated - 是否启用平台加速和半精度
 /// @returns 初始化完成的会话
@@ -100,10 +139,14 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
         );
     }
     providers.push(ep::CPU::default().with_arena_allocator(!accelerated).build());
-    // 预留一半核心给 Electron 渲染与音频线程，防止人声分离时界面掉帧迟钝
-    let intra_threads = std::thread::available_parallelism()
-        .map(|n| (n.get() / 2).clamp(2, 4))
-        .unwrap_or(2);
+    // GPU 加速由硬件承担主力卷积，CPU 仅保留轻量协同线程；纯 CPU 模式预留 2 核保障 UI 与音频流畅
+    let intra_threads = if accelerated {
+        2
+    } else {
+        std::thread::available_parallelism()
+            .map(|n| n.get().saturating_sub(2).clamp(2, 6))
+            .unwrap_or(2)
+    };
     // DirectML 要求关闭 memory_pattern，CPU 固定张量尺寸开启复用以减少逐片分配抖动
     let builder = Session::builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
@@ -113,7 +156,40 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
         .with_config_entry("session.intra_op.allow_spinning", "0")?
         .with_execution_providers(providers)?;
     if accelerated {
-        Ok(builder.commit_from_memory(&half_model(path)?)?)
+        let cached = half_cache_path(path);
+        if is_half_cache_valid(path, &cached) {
+            if let Ok(loaded) = builder.commit_from_file(&cached) {
+                return Ok(loaded);
+            }
+            let _ = fs::remove_file(&cached);
+            let retry_providers = {
+                let mut list = Vec::new();
+                #[cfg(windows)]
+                list.push(ep::DirectML::default().build().error_on_failure());
+                #[cfg(target_os = "macos")]
+                list.push(
+                    ep::CoreML::default()
+                        .with_model_format(ep::coreml::ModelFormat::MLProgram)
+                        .build()
+                        .error_on_failure(),
+                );
+                list.push(ep::CPU::default().with_arena_allocator(false).build());
+                list
+            };
+            let bytes = half_model(path)?;
+            write_half_cache(&cached, &bytes);
+            return Ok(Session::builder()?
+                .with_optimization_level(GraphOptimizationLevel::Level3)?
+                .with_intra_threads(intra_threads)?
+                .with_inter_threads(1)?
+                .with_memory_pattern(false)?
+                .with_config_entry("session.intra_op.allow_spinning", "0")?
+                .with_execution_providers(retry_providers)?
+                .commit_from_memory(&bytes)?);
+        }
+        let bytes = half_model(path)?;
+        write_half_cache(&cached, &bytes);
+        Ok(builder.commit_from_memory(&bytes)?)
     } else {
         Ok(builder.commit_from_file(path)?)
     }
@@ -154,14 +230,14 @@ fn predict(session: &mut Session, workspace: &mut Workspace, accelerated: bool) 
     Ok(())
 }
 
-/// 双声道打包单次复数正变换：将左右实声道装入同一复序列，STFT 算力减半且数学等价
+/// 双声道打包单次复数正变换：预乘 0.5 的 Hann 窗省去频域拆包乘法，与独立双声道 STFT 数学等价
 /// @param fft - 正向 FFT 计划
-/// @param window - 周期 Hann 窗
+/// @param half_window - 预乘 0.5 的周期 Hann 窗
 /// @param pcm - 交错立体声输入
 /// @param workspace - 复用的 FFT 与频谱缓冲
 fn forward_transform(
     fft: &Arc<dyn Fft<f32>>,
-    window: &[f32],
+    half_window: &[f32],
     pcm: &[f32],
     workspace: &mut Workspace,
 ) {
@@ -174,7 +250,7 @@ fn forward_transform(
         for (i, v) in buf.iter_mut().enumerate() {
             let frame = (start + i).wrapping_sub(PAD);
             if frame < frames {
-                let w = window[i];
+                let w = half_window[i];
                 v.re = pcm[frame * 2] * w;
                 v.im = pcm[frame * 2 + 1] * w;
             } else {
@@ -182,33 +258,33 @@ fn forward_transform(
             }
         }
         fft.process_with_scratch(buf, scratch);
-        // k = 0 的共轭索引为自身，直接拆出左右声道直流分量
+        // k = 0 还原预乘系数 2.0，直接拆出左右声道直流分量
         let z0 = buf[0];
-        spectrum[t] = z0.re;
+        spectrum[t] = 2.0 * z0.re;
         spectrum[PLANE + t] = 0.;
-        spectrum[2 * PLANE + t] = z0.im;
+        spectrum[2 * PLANE + t] = 2.0 * z0.im;
         spectrum[3 * PLANE + t] = 0.;
         for k in 1..BINS {
             let z = buf[k];
             let z_conj = buf[FFT - k];
             let index_l = k * STEPS + t;
             let index_r = 2 * PLANE + index_l;
-            spectrum[index_l] = 0.5 * (z.re + z_conj.re);
-            spectrum[index_l + PLANE] = 0.5 * (z.im - z_conj.im);
-            spectrum[index_r] = 0.5 * (z.im + z_conj.im);
-            spectrum[index_r + PLANE] = 0.5 * (z_conj.re - z.re);
+            spectrum[index_l] = z.re + z_conj.re;
+            spectrum[index_l + PLANE] = z.im - z_conj.im;
+            spectrum[index_r] = z.im + z_conj.im;
+            spectrum[index_r + PLANE] = z_conj.re - z.re;
         }
     }
 }
 
-/// 双声道打包单次复数逆变换并重叠相加：与独立双声道 ISTFT 数学等价且耗时减半
+/// 双声道打包单次复数逆变换并重叠相加：预乘增益窗省去逐采样乘法，与独立双声道 ISTFT 数学等价
 /// @param fft - 逆向 FFT 计划
-/// @param window - 周期 Hann 窗
+/// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param pcm - 交错立体声人声输出（调用前需清零）
 /// @param workspace - 复用的 FFT 与频谱缓冲
 fn inverse_transform(
     fft: &Arc<dyn Fft<f32>>,
-    window: &[f32],
+    inv_window: &[f32],
     pcm: &mut [f32],
     workspace: &mut Workspace,
 ) {
@@ -234,11 +310,10 @@ fn inverse_transform(
         }
         fft.process_with_scratch(buf, scratch);
         let start = t * HOP;
-        // 六倍重叠的 Hann 窗平方和为 2.25，1.035 为该模型的人声补偿
         for (i, v) in buf.iter().enumerate() {
             let frame = (start + i).wrapping_sub(PAD);
             if frame < frames {
-                let scale = window[i] * ISTFT_GAIN;
+                let scale = inv_window[i];
                 pcm[frame * 2] += v.re * scale;
                 pcm[frame * 2 + 1] += v.im * scale;
             }
@@ -277,8 +352,12 @@ fn main() -> Result<()> {
         .get_inplace_scratch_len()
         .max(inverse.get_inplace_scratch_len());
     let mut workspace = Workspace::new(scratch_len);
-    let window: Vec<_> = (0..FFT)
-        .map(|i| 0.5 - 0.5 * (i as f32 * std::f32::consts::TAU / FFT as f32).cos())
+    let half_window: Vec<f32> = (0..FFT)
+        .map(|i| 0.5 * (0.5 - 0.5 * (i as f32 * std::f32::consts::TAU / FFT as f32).cos()))
+        .collect();
+    // 六倍重叠的 Hann 窗平方和为 2.25，1.035 为该模型的人声补偿
+    let inv_window: Vec<f32> = (0..FFT)
+        .map(|i| (0.5 - 0.5 * (i as f32 * std::f32::consts::TAU / FFT as f32).cos()) * ISTFT_GAIN)
         .collect();
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -299,7 +378,7 @@ fn main() -> Result<()> {
             *dst = f32::from_le_bytes(*src);
         }
         let pcm = std::mem::take(&mut workspace.pcm);
-        forward_transform(&forward, &window, &pcm, &mut workspace);
+        forward_transform(&forward, &half_window, &pcm, &mut workspace);
         workspace.pcm = pcm;
         if let Err(error) = predict(&mut engine, &mut workspace, accelerated) {
             if accelerated {
@@ -314,7 +393,7 @@ fn main() -> Result<()> {
         }
         let mut pcm = std::mem::take(&mut workspace.pcm);
         pcm.fill(0.);
-        inverse_transform(&inverse, &window, &mut pcm, &mut workspace);
+        inverse_transform(&inverse, &inv_window, &mut pcm, &mut workspace);
         for (dst, &v) in workspace
             .bytes
             .as_chunks_mut::<4>()

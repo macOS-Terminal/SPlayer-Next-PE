@@ -14,6 +14,7 @@ export const isAndroidEnvironment = (
   if (!win) return false;
   if (win.SPlayerAndroid) return true;
   if (win.Capacitor?.getPlatform?.() === "android") return true;
+  if (win.document?.documentElement?.dataset?.platform === "android") return true;
   const ua = win.navigator?.userAgent ?? "";
   return /Android/i.test(ua);
 };

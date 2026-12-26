@@ -13,11 +13,16 @@ import {
 } from "@main/services/vocalBalance/assets";
 import {
   getVocalTarget,
+  isVocalPrecomputeEnabled,
   onVocalStatus,
+  onVocalTrackLoad,
   resetVocalPlayback,
+  setVocalPrecompute,
   setVocalTarget,
   updateVocalPlayback,
 } from "@main/services/vocalBalance/playback";
+import { clearAllVocalCacheFiles } from "@main/services/vocalBalance/cache";
+import * as songCache from "@main/services/songCache";
 import { sendToMain } from "@main/utils/broadcast";
 import { playerLog } from "@main/utils/logger";
 
@@ -36,10 +41,51 @@ const state: VocalBalanceState = {
 };
 let download: AbortController | undefined;
 let resetInspectCache: (() => void) | undefined;
+let inspectInstalled: ((verify?: boolean) => Promise<boolean>) | undefined;
 
 /** 将当前偏向和模型状态同步到主窗口 */
 const publish = (): void => {
   sendToMain("vocalBalance:state", { ...state });
+};
+
+/**
+ * 同步后台预计算运行状态：仅在总开关、预计算开关开启且模型已安装时运行
+ */
+const syncPrecomputeState = (): void => {
+  const want =
+    supported &&
+    store.get("system.vocalSeparationEnabled") === true &&
+    store.get("system.vocalPrecomputeEnabled") === true;
+  if (!want) {
+    setVocalPrecompute(false);
+    return;
+  }
+  if (state.component === "ready") {
+    try {
+      setVocalPrecompute(true, getPlayer(), current?.cueEndMs);
+    } catch {
+      setVocalPrecompute(true);
+    }
+    return;
+  }
+  if (!inspectInstalled) return;
+  void inspectInstalled(false)
+    .then((ready) => {
+      const stillWant =
+        ready &&
+        store.get("system.vocalSeparationEnabled") === true &&
+        store.get("system.vocalPrecomputeEnabled") === true;
+      if (!stillWant) {
+        setVocalPrecompute(false);
+        return;
+      }
+      try {
+        setVocalPrecompute(true, getPlayer(), current?.cueEndMs);
+      } catch {
+        setVocalPrecompute(true);
+      }
+    })
+    .catch(() => setVocalPrecompute(false));
 };
 
 /**
@@ -55,21 +101,25 @@ const applyBalance = (value: number): void => {
   if (state.status === previousStatus) publish();
 };
 
-/** 同步切歌策略，关闭总开关时停止下载并让当前曲和预载曲恢复原声 */
+/** 同步切歌与预计算策略，关闭总开关时停止下载、预计算并让当前曲和预载曲恢复原声 */
 export const syncVocalSettings = (): void => {
   if (store.get("system.vocalSeparationEnabled")) {
     resetInspectCache?.();
     setPreparedVocalBalance();
+    syncPrecomputeState();
     return;
   }
   download?.abort();
+  setVocalPrecompute(false);
   if (state.balance) applyBalance(0);
+  else resetVocalPlayback(true, true);
 };
 
 // 仅记录上一首的轻量标识，中途启用时也能识别同曲续播
 let current:
   | Pick<Track, "source" | "id" | "serverId" | "serverRevision" | "cueStartMs" | "cueEndMs">
   | undefined;
+let epochBumpedInBeforeLoad = false;
 
 /**
  * 同曲切换音质、续签或命中缓存时保留调节，CUE 按子曲目起点区分
@@ -112,6 +162,8 @@ const prepareVocalTransition = (id: string, source: string, options: LoadOptions
  * @param options - 已提交的加载选项
  */
 export const commitVocalTrack = (source: string, options: LoadOptions): void => {
+  if (epochBumpedInBeforeLoad) epochBumpedInBeforeLoad = false;
+  else onVocalTrackLoad();
   if (state.balance && !keepBalance(source, options)) applyBalance(0);
   const { meta } = options;
   current =
@@ -126,24 +178,35 @@ export const commitVocalTrack = (source: string, options: LoadOptions): void => 
 };
 
 const playback = {
-  prepare: prepareVocalTransition,
-  resume: resumePreparedVocals,
+  prepare(id: string, source: string, options: LoadOptions) {
+    if (state.balance) prepareVocalTransition(id, source, options);
+  },
+  resume(id: string) {
+    if (state.balance) resumePreparedVocals(id);
+  },
   /** 撤销旧的分离预读，保留常规预载队列 */
-  seek: () => setPreparedVocalBalance(false),
+  seek() {
+    if (state.balance) setPreparedVocalBalance(false);
+    resetVocalPlayback();
+  },
   /**
-   * 新音源加载前终止旧读头，即使加载失败也不会遗留任务
+   * 新音源加载前终止旧读头并推进加载代次，即使加载失败也不会遗留任务
    * @param source - 实际播放路径
    * @param options - 本次加载选项
    */
   beforeLoad(source: string, options: LoadOptions) {
-    if (options.preparedId) prepareVocalTransition(options.preparedId, source, options);
+    onVocalTrackLoad();
+    epochBumpedInBeforeLoad = true;
+    if (state.balance && options.preparedId)
+      prepareVocalTransition(options.preparedId, source, options);
     resetVocalPlayback();
   },
   update: updateVocalPlayback,
 };
 
-/** 原声播放跳过所有分离事件和原生调节 */
-export const activeVocals = () => (state.balance ? playback : undefined);
+/** 仅在开启人声调节或后台预计算时接管播放事件，原声关闭态零开销跳过 */
+export const activeVocals = () =>
+  state.balance || isVocalPrecomputeEnabled() ? playback : undefined;
 
 /** 注册独立的模型安装与人声调节入口，首次使用时才检查磁盘 */
 export const registerVocalBalanceIpc = (): void => {
@@ -182,6 +245,7 @@ export const registerVocalBalanceIpc = (): void => {
     }
     return check;
   };
+  inspectInstalled = inspect;
   onVocalStatus((status) => {
     state.status = status;
     if (removing) return;
@@ -191,12 +255,13 @@ export const registerVocalBalanceIpc = (): void => {
       void hasVocalModels().then((available) => {
         if (available || removing || check !== inspected || state.component !== "ready") return;
         setInstalled(false);
+        setVocalPrecompute(false);
         // 模型丢失后控件不可操作，切歌时也不能重启推理
         if (!state.balance) return publish();
         try {
           applyBalance(0);
         } catch {
-          resetVocalPlayback(true);
+          resetVocalPlayback(true, true);
           publish();
         }
       });
@@ -204,7 +269,10 @@ export const registerVocalBalanceIpc = (): void => {
   });
   onPlayerReset(() => {
     current = undefined;
-    if (!state.balance) return;
+    if (!state.balance) {
+      if (isVocalPrecomputeEnabled()) resetVocalPlayback();
+      return;
+    }
     const idle = state.status === "idle";
     resetVocalPlayback(true);
     if (idle) publish();
@@ -259,6 +327,7 @@ export const registerVocalBalanceIpc = (): void => {
       }
       verified = true;
       setInstalled(true);
+      syncPrecomputeState();
     })().finally(() => {
       installation = undefined;
       download = undefined;
@@ -275,8 +344,13 @@ export const registerVocalBalanceIpc = (): void => {
     removing = true;
     try {
       if (!(await inspect())) return;
+      setVocalPrecompute(false);
       if (state.balance) applyBalance(0);
+      resetVocalPlayback(true, true);
       await removeVocalModel();
+      if (typeof songCache.getCacheDir === "function") {
+        await clearAllVocalCacheFiles(songCache.getCacheDir());
+      }
       setInstalled(false);
     } finally {
       removing = false;
@@ -285,6 +359,8 @@ export const registerVocalBalanceIpc = (): void => {
   });
   app.once("before-quit", () => {
     download?.abort();
-    resetVocalPlayback(true);
+    setVocalPrecompute(false);
+    resetVocalPlayback(true, true);
   });
+  syncPrecomputeState();
 };

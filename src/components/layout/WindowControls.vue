@@ -16,7 +16,7 @@ const props = defineProps<{
 }>();
 
 const { isMaximized, isBorderless, minimize, toggleMaximize, close, quit } = useWindowControls();
-const isAndroid = isAndroidEnvironment();
+const isAndroid = computed(() => isAndroidEnvironment());
 
 const onClose = (): void => {
   props.directQuit ? quit() : close();

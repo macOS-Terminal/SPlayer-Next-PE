@@ -11,6 +11,8 @@ import {
   isDolbyAtmosQuality,
   shouldShowPlayerQualityBadge,
 } from "@/utils/quality";
+import losslessBadgeUrl from "@/assets/icons/lossless-badge.png";
+import hiresLosslessBadgeUrl from "@/assets/icons/hires-lossless-badge.png";
 import { canNavigateToResource, type ResourceNavigationTarget } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
 import { usePlayerResources } from "@/components/player/usePlayerResources";
@@ -77,17 +79,18 @@ const sourceLabel = computed(() => {
 
 /** 音质等级标签 */
 const quality = computed(() => media.detail?.quality ?? displayTrack.value?.quality);
+const qualityLevel = computed(() => getQualityLevel(quality.value));
 const qualityLabel = computed(() => getPlayerQualityLabel(quality.value));
 /** 是否为杜比全景声（显示 Dolby Logo） */
 const isDolby = computed(() => isDolbyAtmosQuality(quality.value));
+/** 无损与高解析度无损对应的完整徽章图资源 */
+const losslessBadgeSrc = computed(() => {
+  if (qualityLevel.value === "hi-res") return hiresLosslessBadgeUrl;
+  if (qualityLevel.value === "lossless") return losslessBadgeUrl;
+  return null;
+});
 /** 仅展示杜比全景声、无损与高解析度无损 */
 const showQualityBadge = computed(() => shouldShowPlayerQualityBadge(quality.value));
-
-/** 是否为无损级别（显示图标） */
-const showLosslessIcon = computed(() => {
-  const level = getQualityLevel(quality.value);
-  return level === "hi-res" || level === "lossless";
-});
 
 /** 歌词格式标签 */
 const lyricLabel = computed(() => media.activeLyric?.format.toUpperCase() ?? "NO-LRC");
@@ -165,12 +168,7 @@ const alignItems = computed(() => {
       </span>
       <span
         v-if="showQualityBadge"
-        class="inline-flex items-center gap-[0.35em] leading-none cursor-pointer transition-colors font-medium tracking-[0.01em]"
-        :class="
-          isDolby
-            ? 'py-0.5'
-            : 'px-1.5 py-0.5 rounded-md border border-solid border-cover/30 hover:border-cover/60'
-        "
+        class="inline-flex items-center leading-none cursor-pointer transition-opacity hover:opacity-95"
         @click="status.audioInfoOpen = true"
       >
         <template v-if="isDolby">
@@ -179,10 +177,14 @@ const alignItems = computed(() => {
             aria-label="Dolby Atmos"
           />
         </template>
-        <template v-else>
-          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[1.02em] w-[1.76em]" />
-          <span class="leading-none">{{ qualityLabel }}</span>
-        </template>
+        <img
+          v-else-if="losslessBadgeSrc"
+          :src="losslessBadgeSrc"
+          :alt="qualityLabel"
+          decoding="async"
+          draggable="false"
+          class="block h-[1.48em] w-auto shrink-0 select-none"
+        />
       </span>
       <STooltip
         v-if="manualPicked"

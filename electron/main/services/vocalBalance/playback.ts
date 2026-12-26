@@ -2,12 +2,19 @@ import type { AudioPlayer, VocalAnalysisReader } from "@splayer/audio-engine";
 import type { PlayerState } from "@shared/types/player";
 import type { VocalBalanceState } from "@shared/types/vocalBalance";
 import { getEngine } from "@main/services/engine";
+import * as songCache from "@main/services/songCache";
 import { playerLog } from "@main/utils/logger";
 import { vocalModelDir } from "@main/utils/paths";
+import {
+  applyVocalTailBlend,
+  openVocalCacheSession,
+  type VocalCacheSession,
+} from "./cache";
 import { createVocalSeparator, type VocalSeparator } from "./model";
 import { joinVocals, readStart, SAMPLE_RATE, SEGMENT_FRAMES, vocalWindows } from "./windows";
 
 type Status = VocalBalanceState["status"];
+type RunMode = "active" | "precompute";
 
 /** 预载槽位已接收的帧范围及接续时需要的交叉淡化尾部 */
 export interface VocalIntro {
@@ -16,10 +23,17 @@ export interface VocalIntro {
   tail: Float32Array;
 }
 
+type VocalWindow = ReturnType<typeof vocalWindows> extends AsyncGenerator<infer T> ? T : never;
+
 interface Run {
+  mode: RunMode;
   generation: number;
-  reader: VocalAnalysisReader;
-  windows: ReturnType<typeof vocalWindows>;
+  source: string;
+  endFrame: number;
+  reader?: VocalAnalysisReader;
+  windows?: ReturnType<typeof vocalWindows>;
+  prefetched?: Promise<IteratorResult<VocalWindow>>;
+  cachePromise: Promise<VocalCacheSession>;
   next: number;
   start: number;
   frame: number;
@@ -30,19 +44,27 @@ interface Run {
   publishedUntil: number;
 }
 
-/** 当前片段已覆盖播放进度时，给 GPU/UI 合成预留的帧间隔（ms） */
-const LOOKAHEAD_YIELD_MS = 120;
-/** 下一首预载片段间的节流间隔（ms），避免后台连续占满 GPU 队列导致界面掉帧 */
-const INTRO_YIELD_MS = 220;
-/** 下一首预载片数（约 7.4 秒），足够平滑切歌同时减少后台推理峰值 */
+/** 前台活跃分离在已有足够前瞻时让出的单个 60Hz 帧周期（ms），兼顾极速响应与 UI 流畅 */
+const ACTIVE_YIELD_MS = 16;
+/** 后台预计算分片间隔（ms），保持低负载零掉帧 */
+const PRECOMPUTE_YIELD_MS = 60;
+/** 下一首预载片段间的轻节流间隔（ms） */
+const INTRO_YIELD_MS = 48;
+/** 下一首预载片数（约 7.4 秒），足够平滑切歌 */
 const INTRO_SEGMENTS = 2;
+/** 空闲后保留热推理进程的时间（ms），避免切歌、跳播和短暂关闭反复触发冷启动重建着色器 */
+const WORKER_IDLE_MS = 90_000;
+/** 活跃分离前瞻覆盖片数（3 片 ≈ 11.1 秒） */
+const ACTIVE_LOOKAHEAD_SEGMENTS = 3;
 
 let target = 0;
+let precomputeEnabled = false;
+let trackLoadEpoch = 0;
 let run: Run | undefined;
 let separator: VocalSeparator | undefined;
 let inFlight: Promise<Float32Array> | undefined;
-// 首次使用按一秒估算，后续只计模型耗时，排除网络定位和磁盘读取
-let inferenceMs = 1000;
+// 首次使用按半秒估算，后续按实际模型耗时自适应
+let inferenceMs = 500;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 let paceTimer: ReturnType<typeof setTimeout> | undefined;
 let status: Status = "idle";
@@ -57,7 +79,7 @@ let failedGeneration: number | undefined;
  */
 const yieldSlice = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
+    if (ms <= 0 || signal?.aborted) return resolve();
     const onAbort = () => {
       clearTimeout(timer);
       resolve();
@@ -70,10 +92,34 @@ const yieldSlice = (ms: number, signal?: AbortSignal): Promise<void> =>
   });
 
 /**
+ * 判断音源是否严格来自当前歌曲缓存目录
+ * @param source - 播放音源路径或地址
+ * @returns 属于歌曲缓存文件时返回歌曲缓存目录，否则返回 undefined
+ */
+const resolveCachedSongDir = (source: string): string | undefined => {
+  if (typeof songCache.isCachedSongPath !== "function" || typeof songCache.getCacheDir !== "function")
+    return undefined;
+  return songCache.isCachedSongPath(source) ? songCache.getCacheDir() : undefined;
+};
+
+/**
  * 读取播放端的偏向供主进程发布状态
  * @returns 原生播放器已接受的目标偏向
  */
 export const getVocalTarget = (): number => target;
+
+/**
+ * 查询后台预计算是否开启
+ * @returns 预计算开启状态
+ */
+export const isVocalPrecomputeEnabled = (): boolean => precomputeEnabled;
+
+/**
+ * 每次正式加载新音源时推进加载代次，保证非缓存曲目重新拉取必然重算
+ */
+export const onVocalTrackLoad = (): void => {
+  trackLoadEpoch += 1;
+};
 
 /**
  * 监听播放侧分离状态，仅在状态变化时通知主窗口
@@ -96,51 +142,83 @@ const announce = (value: Status): void => {
 /** 释放分离子进程的模型权重与推理工作集 */
 const releaseModel = (): void => {
   clearTimeout(releaseTimer);
+  releaseTimer = undefined;
   separator?.close();
   separator = undefined;
   inFlight = undefined;
 };
 
+/** 排程推理进程空闲回收，切歌与跳播期间维持热会话零冷启开销 */
+const scheduleModelRelease = (): void => {
+  clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(releaseModel, WORKER_IDLE_MS);
+};
+
 /**
- * 串行复用同一个推理进程，预载和播放最多各持有一个在途窗口
+ * 串行复用同一个热推理进程，按前后台场景动态切换进程优先级
  * @param pcm - 包含模型上下文的双声道输入
  * @param canStart - 排队后窗口是否仍需推理
  * @param signal - 预载槽位的取消信号
+ * @param lowPriority - 是否为后台预计算低优先级任务
  * @returns 与输入对齐的人声预测，跳过过期窗口时为空
  */
 const predict = async (
   pcm: Float32Array,
   canStart: () => boolean,
   signal?: AbortSignal,
+  lowPriority = false,
 ): Promise<Float32Array | undefined> => {
   while (inFlight) await inFlight.catch(() => {});
   if (!canStart()) return;
   clearTimeout(releaseTimer);
+  releaseTimer = undefined;
   const begin = performance.now();
   separator ??= createVocalSeparator(vocalModelDir);
+  separator.setLowPriority(lowPriority);
   const request = separator.separate(pcm);
   inFlight = request;
-  // 仅在预载实际持有推理进程时响应取消，不能中止当前曲的请求
-  signal?.addEventListener("abort", releaseModel, { once: true });
+  // 预载取消时只放弃等待结果，不强杀热推理进程以免拖慢下一首切歌响应
   try {
     const samples = await request;
     if (inFlight !== request) return;
+    if (signal?.aborted) return;
     inferenceMs = performance.now() - begin;
     return samples;
   } catch (error) {
     if (inFlight === request) releaseModel();
     throw error;
   } finally {
-    signal?.removeEventListener("abort", releaseModel);
     if (inFlight === request) {
       inFlight = undefined;
-      releaseTimer = setTimeout(releaseModel, 20_000);
+      scheduleModelRelease();
     }
   }
 };
 
 /**
- * 在交接前用同一个模型分离下一曲开头
+ * 取出窗口中未混合的原始人声与尾部切片，供缓存持久化与零损耗复现
+ * @param window - 模型输入窗口
+ * @param prediction - 模型输出预测
+ * @returns 原始人声和尾部切片
+ */
+const extractRawVocalParts = (
+  window: VocalWindow,
+  prediction: Float32Array,
+): { rawVocals: Float32Array; tail: Float32Array } => {
+  const { frames, pcm, offset } = window;
+  if (prediction.length !== pcm.length) throw new Error("分轨输出未对齐");
+  const start = offset * 2;
+  const end = start + frames * 2;
+  // 8192 帧与 windows.ts 的 BLEND 常量保持一致
+  const blendSamples = 8 * 1024 * 2;
+  return {
+    rawVocals: prediction.slice(start, end),
+    tail: prediction.slice(end, Math.min(prediction.length, end + blendSamples)),
+  };
+};
+
+/**
+ * 在交接前用同一个模型或配对缓存分离下一曲开头
  * @param slot - 就绪的本地音源、预载槽位和 CUE 范围
  * @param signal - 预载槽位取消信号
  */
@@ -162,6 +240,7 @@ export const prepareVocalIntro = async (
   const start = Math.floor((startMs * SAMPLE_RATE) / 1000 / SEGMENT_FRAMES) * SEGMENT_FRAMES;
   const end = endMs == null ? Infinity : Math.ceil((endMs * SAMPLE_RATE) / 1000);
   const reader = new (getEngine().VocalAnalysisReader)(source, readStart(start));
+  const cache = await openVocalCacheSession(source, 0, resolveCachedSongDir(source));
   /** 立即停止解码或文件读取 */
   const cancel = () => reader.cancel();
   signal.addEventListener("abort", cancel, { once: true });
@@ -172,22 +251,31 @@ export const prepareVocalIntro = async (
       while (current() && run?.pending && run.publishedUntil - run.frame < SEGMENT_FRAMES)
         await run.pending;
       if (!current()) break;
-      const prediction = await predict(window.pcm, current, signal);
-      if (!prediction || !current()) break;
-      const segment = joinVocals(window, prediction, slot.vocals?.tail);
-      if (
-        !player.pushVocalSegment(
-          id,
-          window.start,
-          segment.vocals,
-          segment.reference,
-          reader.fileOrigin,
-        )
-      )
-        break;
-      slot.vocals = { start, next: window.start + window.frames, tail: segment.tail };
+      const cached = cache.get(window.start, window.frames);
+      let vocals: Float32Array;
+      let reference: Float32Array;
+      let tail: Float32Array;
+      let fromCache = false;
+      if (cached) {
+        fromCache = true;
+        const winStart = window.offset * 2;
+        reference = window.pcm.subarray(winStart, winStart + window.frames * 2);
+        vocals = applyVocalTailBlend(cached.rawVocals, slot.vocals?.tail);
+        tail = cached.tail;
+      } else {
+        const prediction = await predict(window.pcm, current, signal, false);
+        if (!prediction || !current()) break;
+        const parts = extractRawVocalParts(window, prediction);
+        cache.set(window.start, window.frames, parts.rawVocals, parts.tail);
+        const segment = joinVocals(window, prediction, slot.vocals?.tail);
+        vocals = segment.vocals;
+        reference = segment.reference;
+        tail = segment.tail;
+      }
+      if (!player.pushVocalSegment(id, window.start, vocals, reference, reader.fileOrigin)) break;
+      slot.vocals = { start, next: window.start + window.frames, tail };
       if (++count >= INTRO_SEGMENTS) break;
-      await yieldSlice(INTRO_YIELD_MS, signal);
+      if (!fromCache) await yieldSlice(INTRO_YIELD_MS, signal);
     }
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -196,31 +284,62 @@ export const prepareVocalIntro = async (
 };
 
 /**
- * 停止当前读头与推理，失败时保留代次，等切歌或用户重试
+ * 停止当前读头；默认保留热推理进程供切歌与跳播即时复用，仅在出错、卸载或退出时释放进程
  * @param result - 停止后的分离状态
  * @param generation - 发生错误的原生播放代次
+ * @param forceRelease - 是否立即终止推理子进程
  */
-const stopRun = (result: "idle" | "error", generation?: number): void => {
+const stopRun = (result: "idle" | "error", generation?: number, forceRelease = false): void => {
   clearTimeout(paceTimer);
   paceTimer = undefined;
-  run?.reader.cancel();
+  run?.reader?.cancel();
   run = undefined;
   failedGeneration = generation;
-  releaseModel();
+  if (forceRelease) {
+    releaseModel();
+  } else if (separator && !inFlight) {
+    scheduleModelRelease();
+  }
   announce(result);
 };
 
 /**
- * 在换歌、跳播和复位前取消预读，丢弃旧会话的预测
- * @param disable - 退出时同时关闭调节，避免迟到的播放事件重新启动任务
+ * 在换歌、跳播和复位前取消当前读头，丢弃旧会话的推进状态
+ * @param disable - 退出或关闭总开关时同时关闭当前调节偏向
+ * @param forceRelease - 是否立即回收推理子进程（如出错、移除模型或应用退出）
  */
-export const resetVocalPlayback = (disable = false): void => {
+export const resetVocalPlayback = (disable = false, forceRelease = false): void => {
   if (disable) target = 0;
-  stopRun("idle");
+  stopRun("idle", undefined, forceRelease || disable);
 };
 
 /**
- * 应用滑块目标并启动或取消后台准备
+ * 切换后台预计算开关；关闭且当前未开启人声偏向时立即停止后台任务
+ * @param enabled - 是否允许未开启人声分离时也在后台预先计算
+ * @param player - 可选的当前播放器，开启时立即对正在播放的曲目启动预计算
+ * @param endMs - 当前 CUE 子曲目的绝对终点
+ */
+export const setVocalPrecompute = (
+  enabled: boolean,
+  player?: AudioPlayer,
+  endMs?: number,
+): void => {
+  if (precomputeEnabled === enabled) return;
+  precomputeEnabled = enabled;
+  if (!enabled) {
+    if (target === 0 && run?.mode === "precompute") {
+      stopRun("idle");
+    }
+    return;
+  }
+  if (target === 0 && player && !run) {
+    failedGeneration = undefined;
+    updateVocalPlayback(player, undefined, endMs);
+  }
+};
+
+/**
+ * 应用滑块目标并启动或取消后台准备；开启瞬间优先复用预计算/缓存结果并在热进程上全速响应
  * @param player - 当前原生播放器
  * @param value - 从负一到一的人声偏向
  * @param endMs - 中途开启时当前 CUE 子曲目的绝对终点
@@ -229,23 +348,54 @@ export const setVocalTarget = (player: AudioPlayer, value: number, endMs?: numbe
   player.setVocalBalance(value);
   target = value;
   if (value === 0 || status === "error") {
-    resetVocalPlayback();
+    stopRun("idle", undefined, status === "error");
+    if (value === 0 && precomputeEnabled) {
+      failedGeneration = undefined;
+      updateVocalPlayback(player, undefined, endMs);
+    }
+    return;
   }
-  if (value !== 0 && !run) {
+  // 从后台预计算切换为前台激活：立刻恢复正常优先级并从当前播放位置读取缓存或推理
+  separator?.setLowPriority(false);
+  if (run?.mode === "precompute") {
+    stopRun("idle");
+  }
+  if (!run) {
     failedGeneration = undefined;
     updateVocalPlayback(player, undefined, endMs);
   }
 };
 
 /**
- * 按实际播放进度分离并投递一个有效区
+ * 按实际播放进度或预计算顺序处理一个有效区：优先命中内存/磁盘缓存（<1ms），未命中时流水线解码+推理并写回缓存
  * @param player - 当前播放器
  * @param active - 拥有当前预读任务的播放代次
  */
 const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
   let phase = "读取";
+  let fromCache = false;
   try {
-    const result = await active.windows.next();
+    const cache = await active.cachePromise;
+    if (run !== active) return;
+    if (active.mode === "precompute" && !active.windows) {
+      // 后台预计算启动前先跳过所有已缓存分片；若整曲已缓存则零解码直接结束
+      const missingStart = cache.firstMissingStart(active.next, active.endFrame);
+      if (missingStart == null) {
+        active.done = true;
+        return;
+      }
+      active.next = missingStart;
+      const reader = new (getEngine().VocalAnalysisReader)(active.source, readStart(missingStart));
+      active.reader = reader;
+      active.windows = vocalWindows((size) => reader.read(size), missingStart, active.endFrame);
+    }
+    if (!active.windows || !active.reader) {
+      active.done = true;
+      return;
+    }
+    const nextPromise = active.prefetched ?? active.windows.next();
+    active.prefetched = undefined;
+    const result = await nextPromise;
     if (run !== active) return;
     if (result.done) {
       active.done = true;
@@ -254,24 +404,70 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     }
     const window = result.value;
     active.next = window.start + window.frames;
-    // 同一代次只前进读头。网络定位较慢时略过过期窗口，避免再次下载整个前缀
-    if (active.next <= active.frame) {
+    // 在推理或查缓存的同时并行预解码下一片，消除读取与模型推理串行等待
+    active.prefetched = active.windows.next();
+    if (active.mode === "active" && active.next <= active.frame) {
       active.tail = undefined;
       return;
     }
+    const cached = cache.get(window.start, window.frames);
+    if (cached) {
+      fromCache = true;
+      if (active.mode === "precompute") {
+        active.tail = cached.tail;
+        active.publishedUntil = active.next;
+        return;
+      }
+      phase = "投递";
+      const winStart = window.offset * 2;
+      const vocals = applyVocalTailBlend(cached.rawVocals, active.tail);
+      const reference = window.pcm.subarray(winStart, winStart + window.frames * 2);
+      active.tail = cached.tail;
+      if (
+        player.pushVocalSegment(
+          active.generation,
+          window.start,
+          vocals,
+          reference,
+          active.reader.fileOrigin,
+        )
+      ) {
+        if (active.publishedUntil !== window.start) active.start = window.start;
+        active.publishedUntil = active.next;
+      }
+      return;
+    }
     phase = "推理";
-    const prediction = await predict(window.pcm, () => {
-      if (run !== active || active.next <= active.frame) return false;
-      if (!active.playing || active.frame <= window.start) return true;
-      // 给下一片留出推理时间，避免只生效一瞬就退回原声
-      const hasNext = window.pcm.length > (window.offset + window.frames) * 2;
-      const cost = (inferenceMs * SAMPLE_RATE * player.getSpeed()) / 1000;
-      return !hasNext || active.next - active.frame >= Math.min(SEGMENT_FRAMES, 2 * cost);
-    });
-    if (run !== active) return;
+    const isPrecompute = active.mode === "precompute";
+    const prediction = await predict(
+      window.pcm,
+      () => {
+        if (run !== active) return false;
+        if (isPrecompute) return precomputeEnabled && target === 0;
+        if (active.next <= active.frame) return false;
+        if (!active.playing || active.frame <= window.start) return true;
+        // 给下一片留出推理时间，避免只生效一瞬就退回原声
+        const hasNext = window.pcm.length > (window.offset + window.frames) * 2;
+        const cost = (inferenceMs * SAMPLE_RATE * player.getSpeed()) / 1000;
+        return !hasNext || active.next - active.frame >= Math.min(SEGMENT_FRAMES, 2 * cost);
+      },
+      undefined,
+      isPrecompute,
+    );
     if (!prediction) {
-      active.start = active.next;
-      active.tail = undefined;
+      if (run === active) {
+        active.start = active.next;
+        active.tail = undefined;
+      }
+      return;
+    }
+    // 即使在推理途中发生模式切换或跳播，已完成的分片依然写入缓存供新读头瞬间命中
+    const parts = extractRawVocalParts(window, prediction);
+    cache.set(window.start, window.frames, parts.rawVocals, parts.tail);
+    if (run !== active) return;
+    if (isPrecompute) {
+      active.tail = parts.tail;
+      active.publishedUntil = active.next;
       return;
     }
     phase = "投递";
@@ -291,31 +487,40 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     }
   } catch {
     if (run !== active) return;
+    if (active.mode === "precompute") {
+      // 后台预计算出错仅静默中止当前曲，不向界面报错或干扰正常播放
+      playerLog.warn("后台人声预计算中止", { phase, generation: active.generation });
+      stopRun("idle", active.generation, true);
+      return;
+    }
     // 不记录包含签名地址或认证参数的原始异常
     playerLog.warn("人声分离失败", { phase, generation: active.generation });
-    stopRun("error", active.generation);
+    stopRun("error", active.generation, true);
   } finally {
     active.pending = undefined;
     if (run === active) {
-      updateVocalPlayback(player, undefined, cueEnd);
+      updateVocalPlayback(player, undefined, cueEnd, undefined, fromCache);
     }
   }
 };
 
 /**
- * 随真实播放事件补齐有限前瞻；关闭功能时不查询引擎或读取音源
+ * 随真实播放事件补齐有限前瞻或在预计算模式下后台缓存整曲；未开启任何功能时零开销跳过
  * @param player - 产生事件的播放器
  * @param state - 当前播放状态
  * @param endMs - CUE 子曲目的绝对终点，单位为毫秒
  * @param intro - 原生播放器确认沿用的预载分片
+ * @param lastFromCache - 上一片是否来自缓存命中（命中时零延迟连续推进）
  */
 export const updateVocalPlayback = (
   player: AudioPlayer,
   state?: PlayerState,
   endMs?: number,
   intro?: VocalIntro,
+  lastFromCache = false,
 ): void => {
-  if (target === 0) return;
+  const mode: RunMode | null = target !== 0 ? "active" : precomputeEnabled ? "precompute" : null;
+  if (!mode) return;
   cueEnd = endMs;
   let generation = run?.generation;
   try {
@@ -323,28 +528,47 @@ export const updateVocalPlayback = (
     const position =
       state === "playing" || state === "paused" ? player.getVocalBalancePosition() : null;
     if (!position) {
-      resetVocalPlayback();
+      stopRun("idle");
+      return;
+    }
+    // 后台预计算仅在播放态推进，暂停时停止新增计算避免静置耗电
+    if (mode === "precompute" && state !== "playing") {
+      clearTimeout(paceTimer);
+      paceTimer = undefined;
+      if (run) run.playing = false;
       return;
     }
     generation = position.generation;
     if (failedGeneration === generation) return;
     const frame = Math.round(position.position * SAMPLE_RATE);
-    const sameGeneration = run?.generation === generation;
+    const sameGeneration = run?.generation === generation && run?.mode === mode;
     const pausedBeforeStart = run && !run.pending && state === "paused" && frame < run.start;
     if (!run || !sameGeneration || pausedBeforeStart || intro) {
-      if (sameGeneration || (intro && !inFlight)) run?.reader.cancel();
+      if (sameGeneration || (intro && !inFlight)) run?.reader?.cancel();
       else {
-        if (run || failedGeneration != null) resetVocalPlayback();
-        player.setVocalBalance(target);
+        if (run || failedGeneration != null) stopRun("idle");
+        if (mode === "active") player.setVocalBalance(target);
       }
       const start = Math.floor(Math.max(0, frame) / SEGMENT_FRAMES) * SEGMENT_FRAMES;
       const next = Math.max(start, intro?.next ?? 0);
       const end = endMs == null ? Infinity : Math.ceil((endMs * SAMPLE_RATE) / 1000);
-      const reader = new (getEngine().VocalAnalysisReader)(position.source, readStart(next));
+      // 后台预计算延迟创建解码读头，整曲命中缓存时可彻底跳过 FFmpeg 解码
+      const reader =
+        mode === "active"
+          ? new (getEngine().VocalAnalysisReader)(position.source, readStart(next))
+          : undefined;
       run = {
+        mode,
         generation,
+        source: position.source,
+        endFrame: end,
         reader,
-        windows: vocalWindows((size) => reader.read(size), next, end),
+        windows: reader ? vocalWindows((size) => reader.read(size), next, end) : undefined,
+        cachePromise: openVocalCacheSession(
+          position.source,
+          trackLoadEpoch,
+          resolveCachedSongDir(position.source),
+        ),
         start: intro?.start ?? start,
         next,
         tail: intro?.next === next ? intro.tail : undefined,
@@ -357,15 +581,43 @@ export const updateVocalPlayback = (
       run.frame = frame;
       run.playing = state === "playing";
     }
+
+    if (mode === "precompute") {
+      announce("idle");
+      if (!run.pending && !run.done) {
+        if (lastFromCache) {
+          clearTimeout(paceTimer);
+          paceTimer = undefined;
+          run.pending = prepare(player, run);
+        } else if (!paceTimer) {
+          const scheduledRun = run;
+          paceTimer = setTimeout(() => {
+            paceTimer = undefined;
+            if (
+              run === scheduledRun &&
+              !run.pending &&
+              !run.done &&
+              target === 0 &&
+              precomputeEnabled &&
+              run.playing
+            ) {
+              run.pending = prepare(player, run);
+            }
+          }, PRECOMPUTE_YIELD_MS);
+        }
+      }
+      return;
+    }
+
     const covered =
       frame >= run.start &&
       (frame < run.publishedUntil || (run.done && run.publishedUntil === run.next));
     const missed =
       frame >= (run.publishedUntil < 0 ? run.start + SEGMENT_FRAMES : run.publishedUntil);
     announce(covered ? "ready" : missed ? "slow" : "preparing");
-    if (!run.pending && !run.done && run.next <= frame + SEGMENT_FRAMES * 2) {
-      // 当前播放位置尚未覆盖时立即推理保障即时生效；已覆盖时短暂让出 GPU/UI 帧周期防掉帧
-      if (!covered || run.publishedUntil - frame < SEGMENT_FRAMES * 0.65) {
+    if (!run.pending && !run.done && run.next <= frame + SEGMENT_FRAMES * ACTIVE_LOOKAHEAD_SEGMENTS) {
+      // 命中缓存、尚未覆盖当前播放位置或余量不足 1.2 片时立即推进；前瞻充裕时仅让出单帧 16ms 保持 60 FPS
+      if (lastFromCache || !covered || run.publishedUntil - frame < SEGMENT_FRAMES * 1.2) {
         clearTimeout(paceTimer);
         paceTimer = undefined;
         run.pending = prepare(player, run);
@@ -376,11 +628,16 @@ export const updateVocalPlayback = (
           if (run === scheduledRun && !run.pending && !run.done && target !== 0) {
             run.pending = prepare(player, run);
           }
-        }, LOOKAHEAD_YIELD_MS);
+        }, ACTIVE_YIELD_MS);
       }
     }
   } catch {
+    if (mode === "precompute") {
+      playerLog.warn("后台人声预计算初始化失败", { generation });
+      stopRun("idle", generation);
+      return;
+    }
     playerLog.warn("人声预读初始化失败", { generation });
-    stopRun("error", generation);
+    stopRun("error", generation, true);
   }
 };

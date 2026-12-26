@@ -39,11 +39,11 @@ const toggleLyric = (): void => {
 </script>
 
 <template>
-  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表，与上方三键 25% / 50% / 75% 垂直居中对齐 -->
+  <!-- 竖屏（iPhone Apple Music）：左歌词、中隔空投送、右播放列表，与上方三键 22.7% / 50% / 77.3% 垂直居中对齐 -->
   <div
     v-if="props.mode === 'portrait'"
     data-player-layout="bottom-bar"
-    class="app-no-drag grid grid-cols-3 items-center justify-items-center w-[75vw] max-w-[460px] mx-auto"
+    class="app-no-drag grid grid-cols-3 items-center justify-items-center w-[82vw] max-w-[480px] mx-auto"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -51,7 +51,7 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="size-[clamp(38px,min(10.6vw,5.0vh),56px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+      class="size-[clamp(36px,min(9.8vw,4.6vh),52px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
       :class="
         !hasLyric
           ? 'text-white opacity-35'
@@ -66,22 +66,22 @@ const toggleLyric = (): void => {
     >
       <IconSpAmLyricsActive
         v-if="lyricVisible"
-        class="size-[clamp(36px,min(10.4vw,4.9vh),54px)]"
+        class="size-[clamp(34px,min(9.5vw,4.4vh),50px)]"
       />
-      <IconSpAmLyrics v-else class="size-[clamp(30px,min(8.6vw,4.1vh),46px)]" />
+      <IconSpAmLyrics v-else class="size-[clamp(27px,min(8.0vw,3.85vh),42px)]" />
     </SButton>
 
     <SButton
       type="cover"
       variant="text"
       size="auto"
-      class="size-[clamp(38px,min(10.6vw,5.0vh),56px)] p-0 inline-flex items-center !justify-center text-white opacity-[0.68] pointer-events-none"
+      class="size-[clamp(36px,min(9.8vw,4.6vh),52px)] p-0 inline-flex items-center !justify-center text-white opacity-[0.68] pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-[clamp(32px,min(9.0vw,4.3vh),48px)]" />
+      <IconSpAmAirdrop class="size-[clamp(28px,min(8.4vw,3.85vh),44px)]" />
     </SButton>
 
     <SButton
@@ -89,7 +89,7 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="size-[clamp(38px,min(10.6vw,5.0vh),56px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+      class="size-[clamp(36px,min(9.8vw,4.6vh),52px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
       :class="
         status.fullQueueOpen
           ? 'text-white/[0.74] hover:text-white/[0.86]'
@@ -101,9 +101,9 @@ const toggleLyric = (): void => {
     >
       <IconSpAmPlaylistActive
         v-if="status.fullQueueOpen"
-        class="size-[clamp(36px,min(10.4vw,4.9vh),54px)]"
+        class="size-[clamp(34px,min(9.5vw,4.4vh),50px)]"
       />
-      <IconSpAmPlaylist v-else class="size-[clamp(31px,min(8.8vw,4.2vh),47px)]" />
+      <IconSpAmPlaylist v-else class="size-[clamp(29px,min(8.6vw,4.1vh),44px)]" />
     </SButton>
     <span v-else aria-hidden="true" />
   </div>
@@ -120,21 +120,21 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="size-[clamp(34px,4.8vh,48px)] p-0 inline-flex items-center !justify-center text-white opacity-60 pointer-events-none"
+      class="size-[clamp(32px,4.6vh,46px)] p-0 inline-flex items-center !justify-center text-white opacity-60 pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-[clamp(32px,4.4vh,46px)]" />
+      <IconSpAmAirdrop class="size-[clamp(28px,4.15vh,42px)]" />
     </SButton>
 
-    <div class="flex items-center gap-[clamp(16px,2.0vw,28px)]">
+    <div class="flex items-center gap-[clamp(14px,2.0vw,26px)]">
       <SButton
         type="cover"
         variant="text"
         size="auto"
-        class="size-[clamp(38px,5.2vh,52px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="size-[clamp(34px,4.8vh,48px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           !hasLyric
             ? 'text-white opacity-30'
@@ -147,8 +147,8 @@ const toggleLyric = (): void => {
         :aria-pressed="lyricVisible"
         @click="toggleLyric"
       >
-        <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(36px,5.0vh,50px)]" />
-        <IconSpAmLyrics v-else class="size-[clamp(32px,4.4vh,46px)]" />
+        <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(32px,4.65vh,46px)]" />
+        <IconSpAmLyrics v-else class="size-[clamp(28px,4.0vh,40px)]" />
       </SButton>
 
       <SButton
@@ -156,7 +156,7 @@ const toggleLyric = (): void => {
         type="cover"
         variant="text"
         size="auto"
-        class="size-[clamp(38px,5.2vh,52px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="size-[clamp(34px,4.8vh,48px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           status.fullQueueOpen
             ? 'text-white/[0.74] hover:text-white/[0.86]'
@@ -166,8 +166,8 @@ const toggleLyric = (): void => {
         :aria-pressed="status.fullQueueOpen"
         @click="status.fullQueueOpen = !status.fullQueueOpen"
       >
-        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(36px,5.0vh,50px)]" />
-        <IconSpAmPlaylist v-else class="size-[clamp(32px,4.4vh,46px)]" />
+        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(32px,4.65vh,46px)]" />
+        <IconSpAmPlaylist v-else class="size-[clamp(28px,4.1vh,42px)]" />
       </SButton>
     </div>
   </div>

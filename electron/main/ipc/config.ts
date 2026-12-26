@@ -63,6 +63,7 @@ const applyConfigChange = async (
   switch (keyPath) {
     case "system":
     case "system.vocalSeparationEnabled":
+    case "system.vocalPrecomputeEnabled":
     case "system.keepVocalBalanceOnTrackChange":
       syncVocalSettings();
       break;

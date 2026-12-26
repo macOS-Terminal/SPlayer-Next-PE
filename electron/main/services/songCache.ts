@@ -12,6 +12,13 @@ import { getSongCacheDir } from "@main/utils/config";
 import { songCacheLog } from "@main/utils/logger";
 import type { TrackSource } from "@shared/types/player";
 import {
+  clearAllVocalCacheFiles,
+  clearVocalMemoryCache,
+  pruneOrphanVocalCacheFiles,
+  removeVocalCacheFile,
+  VOCAL_CACHE_SUBDIR,
+} from "@main/services/vocalBalance/cache";
+import {
   clearAll as dbClearAll,
   deleteByKey,
   findByFilename,
@@ -188,7 +195,7 @@ const cleanupOrphans = async (): Promise<void> => {
 
   const known = new Set(listAllFilenames());
   for (const name of entries) {
-    if (name.endsWith(".part")) continue;
+    if (name.endsWith(".part") || name === VOCAL_CACHE_SUBDIR) continue;
     if (!known.has(name)) {
       try {
         await fsp.unlink(path.join(cacheDir, name));
@@ -202,12 +209,15 @@ const cleanupOrphans = async (): Promise<void> => {
     if (!fs.existsSync(path.join(cacheDir, filename))) {
       const row = findByFilename(filename);
       if (row) deleteByKey(row.cacheKey);
+      known.delete(filename);
       missingRows += 1;
     }
   }
 
+  const orphanVocals = await pruneOrphanVocalCacheFiles(cacheDir, known);
+
   songCacheLog.info(
-    `[init] dir=${cacheDir} orphans.part=${partRemoved} orphan-files=${orphanFiles} missing-rows=${missingRows}`,
+    `[init] dir=${cacheDir} orphans.part=${partRemoved} orphan-files=${orphanFiles} orphan-vocals=${orphanVocals} missing-rows=${missingRows}`,
   );
 };
 
@@ -234,6 +244,7 @@ const evictIfNeeded = async (): Promise<void> => {
       try {
         await fsp.unlink(absPath(victim.filename));
       } catch {}
+      await removeVocalCacheFile(cacheDir, victim.filename);
       deleteByKey(victim.cacheKey);
       current -= victim.size;
       freed += victim.size;
@@ -376,10 +387,33 @@ export const init = async (): Promise<void> => {
   }
 };
 
-/** 切换缓存目录后调用，让服务感知新前缀 */
+/** 切换缓存目录后调用，让服务感知新前缀并清空旧目录的人声内存索引 */
 export const reloadDir = (): void => {
   cacheDir = getSongCacheDir();
   initialization = null;
+  clearVocalMemoryCache();
+};
+
+/**
+ * 获取当前歌曲缓存根目录
+ * @returns 歌曲缓存目录绝对路径
+ */
+export const getCacheDir = (): string => cacheDir;
+
+/**
+ * 判断给定音源路径是否严格来自当前歌曲缓存目录内的缓存文件
+ * @param sourcePath - 播放音源路径或网络地址
+ * @returns 属于当前歌曲缓存文件时返回 true，网络流与本地非缓存文件均返回 false
+ */
+export const isCachedSongPath = (sourcePath: string): boolean => {
+  if (!sourcePath || /^[a-z][a-z\d+.-]*:\/\//i.test(sourcePath)) return false;
+  const dir = path.normalize(path.dirname(sourcePath));
+  const root = path.normalize(cacheDir);
+  const sameDir =
+    process.platform === "win32" ? dir.toLowerCase() === root.toLowerCase() : dir === root;
+  if (!sameDir) return false;
+  const name = path.basename(sourcePath);
+  return name.endsWith(".bin") && !name.endsWith(".part");
 };
 
 /** 查询命中；命中则更新 last_used_at 并返回本地绝对路径 */
@@ -474,6 +508,7 @@ export const invalidate = async (sourcePath: string): Promise<void> => {
   }
   deleteByKey(row.cacheKey);
   await fsp.unlink(absPath(filename)).catch(() => {});
+  await removeVocalCacheFile(cacheDir, filename);
   songCacheLog.info(`[invalidate] path=${sourcePath}`);
 };
 
@@ -484,9 +519,14 @@ export const clearAll = async (): Promise<void> => {
   for (const entry of pending) entry.controller.abort();
   await Promise.allSettled(pending.map((entry) => entry.promise));
   dbClearAll();
+  await clearAllVocalCacheFiles(cacheDir);
   try {
     const entries = await fsp.readdir(cacheDir);
-    await Promise.all(entries.map((name) => fsp.unlink(path.join(cacheDir, name)).catch(() => {})));
+    await Promise.all(
+      entries
+        .filter((name) => name !== VOCAL_CACHE_SUBDIR)
+        .map((name) => fsp.unlink(path.join(cacheDir, name)).catch(() => {})),
+    );
   } catch {}
   songCacheLog.info("[clearAll] done");
 };

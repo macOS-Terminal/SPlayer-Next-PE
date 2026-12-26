@@ -1165,6 +1165,10 @@
       "cancelFailed": "取消失败，可再试一次",
       "removeFailed": "删除失败，可再试一次"
     },
+    "vocalPrecomputeEnabled": {
+      "label": "后台预计算人声分离",
+      "description": "未开启人声分离时也在后台预先计算并缓存，开启时立即生效"
+    },
     "keepVocalBalanceOnTrackChange": {
       "label": "切歌时保留人声分离效果",
       "description": "关闭后，切到下一首时恢复原声"

@@ -268,6 +268,13 @@ const playerCategory: SettingCategory = {
               visible: () => useSettingsStore().system.system.vocalSeparationEnabled,
             },
             {
+              key: "vocalPrecomputeEnabled",
+              type: "switch",
+              binding: { store: "settings", path: "system.system.vocalPrecomputeEnabled" },
+              defaultValue: false,
+              visible: () => useSettingsStore().system.system.vocalSeparationEnabled,
+            },
+            {
               key: "keepVocalBalanceOnTrackChange",
               type: "switch",
               binding: { store: "settings", path: "system.system.keepVocalBalanceOnTrackChange" },

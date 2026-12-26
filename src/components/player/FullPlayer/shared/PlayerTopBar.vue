@@ -2,6 +2,7 @@
 import type { PlayerLayout } from "@/types/settings";
 import { useSettingsStore } from "@/stores/settings";
 import { useWindowControls } from "@/composables/useWindowControls";
+import { isAndroidEnvironment } from "@/platform/android/detect";
 import { useFullPlayer } from "../context";
 
 withDefaults(
@@ -24,6 +25,8 @@ const { t } = useI18n();
 const settings = useSettingsStore();
 const { immersive, onBarEnter, onBarLeave } = useFullPlayer();
 const { isFullscreen, toggleFullscreen } = useWindowControls();
+/** Android 端隐藏播放页右上角整排按钮（布局切换、全屏及窗口控制） */
+const isAndroid = computed(() => isAndroidEnvironment());
 
 /** 布局弹层是否打开；打开期间顶栏保持可见 */
 const layoutPopoverOpen = ref(false);
@@ -53,7 +56,12 @@ const selectLayout = (layout: PlayerLayout): void => {
       <!-- 左侧内容 -->
       <slot name="left" />
     </div>
-    <div class="app-no-drag flex items-center" :class="compact ? 'gap-0.5' : 'gap-3'">
+    <div
+      v-if="!isAndroid"
+      data-android-hide-top-right
+      class="app-no-drag flex items-center"
+      :class="compact ? 'gap-0.5' : 'gap-3'"
+    >
       <SPopover
         v-model:open="layoutPopoverOpen"
         trigger="click"
