@@ -26,7 +26,7 @@ WebGL2 实现逐 pass、逐 uniform、逐常量对应，不使用截图、预烘
 | 横屏歌词页 `landscapeLyrics`      | iPad Pro 13-inch (M5) | `iPad17,3` / `j820ap`   | 2064×2752 / 1032×1376 / 2  | 1.0         | true     | 2.4          | 120               | 1.0           | 0.7                   | wide N=8    |
 | 横屏沉浸封面页 `landscapeArtwork` | iPhone Duo（外屏）    | `iPhone19,4` / `v68ap`  | 1398×2034 / 466×678 / 3    | 0.2         | true     | 2.9          | 200               | 1.0           | 0.7                   | wide N=8    |
 
-`artwork-device-subtype` 依次为 2868 / 2868 / 2752 / 2034。`.expressive` 风格固定 `saturation=2.4, blurRadius=50, motionSpeed=2.0, secondaryLayerScale=0.5, isWide=false, pinchWide=0`。
+`artwork-device-subtype` 依次为 2868 / 2868 / 2752 / 2034。**灵动（expressive）风格已删除**，仅保留与 iOS/iPadOS 27.3 原生一致的 `standard` 单一风格；Pinch 控制网格固定为索引 1（compact/wide 均无三角形翻转），不再按种子在 5 组预设间随机切换，消除「部分封面边缘撕裂、部分不明显」的一致性缺陷。
 
 其它锁定的原生常量：M0 = `diag(1.4,1.4,1,1)`，M1 = `scale(0.7)` + col3 `(-0.25,0.15,0,1)`，M2 = `scale(0.7)` + col3 `(0.7,0.7,0,1)`，`parentIndex=[-1,-1,0]`，`timeScale=[120,70,90]`；`warpMix = 0.5*(sin(time/3.5)+1)`；`whiteScrimAlpha=0.1`；`blackScrimAlpha=dark?0.5:0.35`；`downsample=4.0`；`crossfadeDuration=0.8s`；模糊出生半径 `80` 每帧 ±1 步进；默认流速刻度 `2.5 = 1×` 真机速度（`flowFactor = flowSpeed / 2.5`）。
 
@@ -50,19 +50,20 @@ bg.dispose();
 
 实例方法：`init`、`setCover`、`setScene`、`updateParams`、`setPlaying`、`resize`、`renderNow(advanceFrames=0)`、`getStats`、`dispose`。`renderNow` 按 1/60s 固定步长确定性推进仿真帧（减弱动态为 1/600s），供离线对齐、截图与逐帧视频录制。
 
-宿主接入文件：`src/components/player/FullPlayer/background/AppleMusicNextBackground.vue`、`src/components/player/FullPlayer/background/PlayerBackground.vue`、`src/settings/categories/appearance.ts`、`src/stores/settings.ts`、`src/types/settings.ts`、`src/i18n/locales/zh-CN.json`、`src/i18n/locales/en-US.json`。设置采用 schema 驱动，持久化、实时生效、默认严格等于原生；四状态场景由 `resolveAppleMusicNextScene()` 统一判定（沉浸封面在横竖屏均生效，非沉浸且有歌词进入歌词页），沉浸封面态叠加按 Apple Music App 内原版帧标定的暗化渐变补偿（受 `scrimStrength` 控制：Duo 横屏沉浸 `0.72→0.78`、iPadOS 横屏非沉浸 `0.42→0.50`、竖屏全铺沉浸 `0.34/0.22/0.78`）；音频链路为 Rust `native/audio-engine/src/dsp/fft.rs`（4096 点 FFT 三频段）→ `host-audio.ts` 去重/静音清零 → `SpectrumAnalysisState.pushBandReport`，无歌词行假节拍。
+宿主接入文件：`src/components/player/FullPlayer/background/AppleMusicNextBackground.vue`、`src/components/player/FullPlayer/background/PlayerBackground.vue`、`src/settings/categories/appearance.ts`、`src/stores/settings.ts`、`src/types/settings.ts`、`src/i18n/locales/zh-CN.json`、`src/i18n/locales/en-US.json`。设置采用 schema 驱动，持久化、实时生效、默认严格等于原生；四状态场景由 `resolveAppleMusicNextScene()` 统一判定，宿主沉浸态通过共享组合式 `useAppleImmersiveState` 与 `AppleLayout` 的 `portraitCover` / `landscapeImmersive` 同源（修复横屏沉浸封面未调暗与对比视频不一致的问题），沉浸封面态叠加按 Apple Music App 内原版帧标定的暗化渐变补偿（受 `scrimStrength` 控制：Duo 横屏沉浸 `0.72→0.78`、iPadOS 横屏非沉浸 `0.42→0.50`、竖屏全铺沉浸 `0.34/0.22/0.78`）；音频链路为 Rust `native/audio-engine/src/dsp/fft.rs`（4096 点 FFT 三频段）→ `host-audio.ts` 去重/静音清零 → `SpectrumAnalysisState.pushBandReport`，无歌词行假节拍。
 
 ## 4. 调参说明
 
 | 参数                                                                  | 默认                    | 作用                                                                     |
 | --------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------ |
 | `flowSpeed`                                                           | 2.5                     | 流速刻度，2.5 对应 1× 原生，只缩放 `time` 累计，不改变切歌过渡和音频衰减 |
-| `beatEnabled` / `beatSensitivity` / `beatIntensity` / `beatSmoothing` | true / 1.0 / 1.0 / 0.5  | 真实三频段响应开关、灵敏度、输出强度、帧间平滑（0.5 = 原生线性插值）     |
+| `beatEnabled` / `beatSensitivity` / `beatIntensity` / `beatSmoothing` | true / 1.5 / 1.5 / 0.5  | 真实三频段响应开关、灵敏度、输出强度、帧间平滑（0.5 = 原生线性插值）；封面态 `intensity=0.2` 按 `1/intensity` 补偿可视化幅度，着色器增益系数保持原生 |
+| `renderScale`                                                         | 1.0                     | 画布渲染倍率（原生细节档下生效）：1.0 = 原生像素、0.5 = 低 GPU 开销、2.0 = 更高边缘细腻度；离屏模糊固定原生 1/4 规格 |
 | `blurStrength` / `saturationScale` / `scrimStrength`                  | 1.0 / 1.0 / 1.0         | 分别倍乘原生 `blurRadius`、`env.saturation`、黑白 scrim                  |
 | `warpStrength` / `colorGradingStrength`                               | 1.0 / 1.0               | Pinch 形变强度、3D LUT 混合强度（1.0 = 原生纯 LUT 输出）                 |
-| `detailLevel`                                                         | native                  | `native` = 1/4 离屏（严格原生），`high` = 1/2，`performance` = 1/8       |
-| `style` / `darkMode` / `reducedMotion`                                | standard / true / false | 风格、黑白遮罩深浅、减弱动态                                             |
-| `presetSeed`                                                          | 2703                    | 替代原生 `arc4random` 的可复现 Pinch 预设选择器                          |
+| `detailLevel`                                                         | native                  | 仅 `native` 一档 = 1/4 离屏（严格原生）       |
+| `style` / `darkMode` / `reducedMotion`                                | standard / true / false | 仅 standard 原生风格、黑白遮罩深浅、减弱动态                             |
+| `presetSeed`                                                          | 2703（保留兼容）        | 已锁定单一原生 Pinch 预设（索引 1），不再随种子或 arc4random 变化         |
 
 ## 5. 实测性能（llvmpipe 纯 CPU 软件渲染，无 GPU 加速）
 
@@ -75,7 +76,7 @@ bg.dispose();
 
 ## 6. 验证与已知限制
 
-- 代码自检：Prettier、ESLint、typecheck（node + web）、Vitest（模块 13 项 + 全仓 1026 项）、生产构建与 `cargo test -p audio-engine`（172 项通过、5 项因需音频设备忽略）全部通过；`cargo test --workspace` 被上游第三方依赖 `windows-future 0.3.2` 与 `windows_threading` 版本不兼容阻断，与本模块改动无关；全仓零页面错误。
+- 代码自检：Prettier、ESLint、typecheck（node + web）、Vitest（模块 14 项 + 全仓 1026 项）、生产构建与 `cargo test -p audio-engine`（172 项通过、5 项因需音频设备忽略）全部通过；`cargo test --workspace` 被上游第三方依赖 `windows-future 0.3.2` 与 `windows_threading` 版本不兼容阻断，与本模块改动无关；全仓零页面错误。
 - 对齐量化：4 组**纯歌词**参考（无前置摄像头画面）的实测背景 RGB RMSE 为 12.551 / 14.793 / 20.744 / 16.823，主色相偏移 10.11° / 2.957° / 35.618° / 4.867°；20 封面 × 4 状态共 80 组回归无异常。**未达到 RMSE ≤10 / 网格偏差 ≤5 / 色相 ≤3° 的目标**，原因见 `ALIGNMENT.md`，未编造达标指标。
 - 沉浸封面页无纯背景参考（中央被大封面遮挡），故不提供沉浸态量化指标；用户上传目录下无截图，未使用任何用户截图作比对。
 - 参考截图来自营销局部尺寸与录屏帧，原生播放相位、随机 Pinch 预设与瞬时三频段频谱均不可观测；对齐采用有界相位/预设搜索并如实披露。

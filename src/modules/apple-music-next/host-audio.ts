@@ -46,7 +46,9 @@ export const createHostAudioSource = (): AppleMusicNextAudioSource => {
       } else {
         lastBands = [0, 0, 0];
       }
-      lastPower = (sqSum / ldata.length) * 100000;
+      // ldata 为 [0,1] 归一化幅度；原生 vDSP powerLevel 为未归一化 4096 点功率和，
+      // 用 1e7 标定使 20*log10(powerLevel) 落在 95~125 dB，dB/120 与原生三频段尺度一致
+      lastPower = (sqSum / ldata.length) * 10000000;
       fallbackSeq++;
     }
 

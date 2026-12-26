@@ -1877,7 +1877,7 @@
     },
     "playerBgRenderScale": {
       "label": "Render Scale",
-      "description": "Higher values reduce edge aliasing for a smoother look, but increase GPU load"
+      "description": "1.0 matches native Apple Music; lower to 0.5 for lower GPU cost, higher to 2 for smoother edges"
     },
     "playerBgFps": {
       "label": "Frame Rate",
@@ -1889,7 +1889,7 @@
     },
     "playerBgBeat": {
       "label": "Beat Pulse",
-      "description": "Make the fluid background pulse with the low-frequency beat of the music"
+      "description": "Make the dynamic background pulse with three-band audio energy (enabled by default)"
     },
     "playerBgTitaniumPaletteAlgorithm": {
       "label": "Palette Algorithm",
@@ -1917,26 +1917,20 @@
       "label": "Dithering",
       "description": "Add very faint noise to remove banding caused by grain"
     },
-    "playerBgStyle": {
-      "label": "Motion Style",
-      "description": "Switch between Standard and Expressive AM dynamic background styles",
-      "standard": "Standard (Native)",
-      "expressive": "Expressive"
-    },
     "playerBgDetailLevel": {
       "label": "Render Detail",
-      "description": "Control offscreen blur texture resolution; Native matches device spec",
+      "description": "Locked to offscreen texture specification matching native iOS/iPadOS",
       "native": "Native (Recommended)",
       "high": "High",
       "performance": "Performance"
     },
     "playerBgBeatSensitivity": {
       "label": "Beat Sensitivity",
-      "description": "Scale three-band spectral energy responsiveness (1.0 matches original)"
+      "description": "Scale three-band spectral energy responsiveness (1.5 recommended)"
     },
     "playerBgBeatIntensity": {
       "label": "Beat Intensity",
-      "description": "Adjust background pulse amplitude with music rhythm (1.0 matches original)"
+      "description": "Adjust background pulse amplitude with music rhythm (1.5 recommended)"
     },
     "playerBgBeatSmoothing": {
       "label": "Beat Smoothing",

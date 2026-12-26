@@ -13,8 +13,8 @@ export const DEFAULT_PARAMS: AppleMusicNextParams = {
   style: "standard",
   flowSpeed: 2.5,
   beatEnabled: true,
-  beatSensitivity: 1.0,
-  beatIntensity: 1.0,
+  beatSensitivity: 1.5,
+  beatIntensity: 1.5,
   beatSmoothing: 0.5,
   blurStrength: 1.0,
   saturationScale: 1.0,
@@ -71,7 +71,6 @@ interface DeviceMeta {
   marketingName: string;
   boardConfig: string;
   display: AppleMusicNextDeviceProfile["display"];
-  presetSeedOffset: number;
 }
 
 const DEVICE_META: Record<AppleMusicNextDeviceId, DeviceMeta> = {
@@ -85,7 +84,6 @@ const DEVICE_META: Record<AppleMusicNextDeviceId, DeviceMeta> = {
       pointWidth: 440,
       pointHeight: 956,
     },
-    presetSeedOffset: 107,
   },
   "iPad17,3": {
     marketingName: "iPad Pro 13-inch (M5)",
@@ -97,7 +95,6 @@ const DEVICE_META: Record<AppleMusicNextDeviceId, DeviceMeta> = {
       pointWidth: 1032,
       pointHeight: 1376,
     },
-    presetSeedOffset: 211,
   },
   "iPhone19,4": {
     marketingName: "iPhone Duo",
@@ -111,13 +108,11 @@ const DEVICE_META: Record<AppleMusicNextDeviceId, DeviceMeta> = {
       innerPixelWidth: 2007,
       innerPixelHeight: 2853,
     },
-    presetSeedOffset: 307,
   },
 };
 
 /**
- * 原生 env_select 的纯函数复刻（0x1cf358758，iPad17,3 对应 0x1d0abb3f0）
- * .expressive 固定 saturation=2.4、blurRadius=50、motionSpeed=2.0、secondaryLayerScale=0.5 且 isWide=false
+ * 原生 env_select 的纯函数复刻（0x1cf358758，iPad17,3 对应 0x1d0abb3f0）；仅 standard 风格
  * .standard 下由 intensity==1.0（歌词态）与 isWide（宽高方向）共同决定四组数值
  * @param style - 背景风格档位
  * @param intensity - SpectrumAnalysis 当前 intensity
@@ -131,15 +126,7 @@ export const computeNativeEnv = (
   drawableWidth: number,
   drawableHeight: number,
 ): AppleMusicNextNativeEnv => {
-  if (style === "expressive") {
-    return {
-      isWide: false,
-      saturation: 2.4,
-      blurRadius: 50,
-      motionSpeed: 2.0,
-      secondaryLayerScale: 0.5,
-    };
-  }
+  void style; // 仅 standard 一种原生风格
   const isWide = drawableHeight < drawableWidth;
   const isBehindLyrics = intensity === 1.0;
   let saturation: number;
@@ -268,14 +255,12 @@ export const selectPresetIndex = (seed: number, maxInclusive: number): number =>
  * @returns compact 与 wide 预设索引
  */
 export const getDefaultPresetIndices = (
-  deviceId: AppleMusicNextDeviceId,
-  baseSeed: number,
+  _deviceId?: AppleMusicNextDeviceId,
+  _baseSeed?: number,
 ): { compact: number; wide: number } => {
-  const salt = DEVICE_META[deviceId].presetSeedOffset;
-  return {
-    compact: selectPresetIndex(mixSeed(baseSeed, salt), 4),
-    wide: selectPresetIndex(mixSeed(baseSeed, salt + 1), 4),
-  };
+  // 固定为与原生 Apple Music 一致的单一平滑 Pinch 控制网格（索引 1，compact/wide 均无三角形翻转）
+  // 不再按 arc4random/种子在 5 组预设间随机切换，消除「有些封面撕裂、有些不明显」的不一致
+  return { compact: 1, wide: 1 };
 };
 
 /**

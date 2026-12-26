@@ -30,6 +30,10 @@ const props = withDefaults(
     extendMist?: boolean;
     /** 延展迷雾模式下上方清晰封面的视口高度占比（0~1，用于像素级对齐交界线） */
     coverHeightRatio?: number;
+    /** 横屏沉浸双向延展模式：向底部播控区扩散中轴暖光并向右侧漫射彩窗光晕（零 backdrop-filter，稳 60 FPS） */
+    landscapeExtend?: boolean;
+    /** 横屏双向延展模式下清晰封面占本画布宽度的比例（0~1，用于右缘像素级对齐） */
+    coverWidthRatio?: number;
   }>(),
   {
     getVideo: undefined,
@@ -38,6 +42,8 @@ const props = withDefaults(
     blurPx: 3.6,
     extendMist: false,
     coverHeightRatio: 0.65,
+    landscapeExtend: false,
+    coverWidthRatio: 0.7,
   },
 );
 
@@ -71,7 +77,7 @@ let boxHeight = 88;
 const syncCanvasSize = (): void => {
   const canvas = canvasRef.value;
   if (!canvas || boxWidth <= 0 || boxHeight <= 0) return;
-  const maxSide = props.extendMist ? MAX_MIST_SIDE : MAX_CANVAS_SIDE;
+  const maxSide = props.extendMist || props.landscapeExtend ? MAX_MIST_SIDE : MAX_CANVAS_SIDE;
   const aspect = boxWidth / boxHeight;
   let targetW: number;
   let targetH: number;
@@ -150,11 +156,7 @@ const ensureMistOffscreen = (width: number, height: number): boolean => {
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
  */
-const drawExtendedMistFrame = (
-  source: CanvasImageSource,
-  srcW: number,
-  srcH: number,
-): void => {
+const drawExtendedMistFrame = (source: CanvasImageSource, srcW: number, srcH: number): void => {
   const canvas = canvasRef.value;
   if (!canvas || srcW <= 0 || srcH <= 0) return;
   syncCanvasSize();
@@ -247,18 +249,173 @@ const drawExtendedMistFrame = (
 };
 
 /**
+ * 横屏沉浸双向延展绘制：在低分辨率画布中对齐清晰封面，同时向底部播控区拉长中轴光影、
+ * 向右侧（x: 46%~74%）漫射封面右缘彩窗反射光晕，再经两段高斯柔焦输出平滑无残影光层
+ * @param source - 图片或视频元素
+ * @param srcW - 源固有宽度
+ * @param srcH - 源固有高度
+ */
+const drawLandscapeExtendedFrame = (
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+): void => {
+  const canvas = canvasRef.value;
+  if (!canvas || srcW <= 0 || srcH <= 0) return;
+  syncCanvasSize();
+  ctx ??= canvas.getContext("2d", { alpha: false });
+  if (!ctx) return;
+
+  const cw = canvas.width;
+  const ch = canvas.height;
+  if (!ensureMistOffscreen(cw, ch) || !scratchCanvas || !scratchCtx || !deepCanvas || !deepCtx) {
+    return;
+  }
+
+  const coverW = Math.max(12, Math.round(cw * props.coverWidthRatio));
+  const coverH = Math.max(12, Math.round(ch * props.coverHeightRatio));
+  const extW = Math.max(4, cw - coverW);
+  const extH = Math.max(4, ch - coverH);
+  const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, coverW, coverH);
+
+  // 1) 拼接四象限无缝底图：左上原画与清晰封面严格像素对齐，左下垂直镜像延展底光，右上/右下水平镜像延展右缘亮窗光晕
+  scratchCtx.save();
+  scratchCtx.imageSmoothingEnabled = true;
+  scratchCtx.imageSmoothingQuality = "medium";
+  // 左上：原画区域
+  scratchCtx.drawImage(source, sx, sy, sw, sh, 0, 0, coverW, coverH);
+  // 左下：底部 55% 区域垂直镜像向下拉长中轴走廊暖光
+  const bottomSliceH = sh * 0.55;
+  const bottomSrcY = sy + sh - bottomSliceH;
+  scratchCtx.save();
+  scratchCtx.translate(0, coverH + extH);
+  scratchCtx.scale(1, -1);
+  scratchCtx.drawImage(source, sx, bottomSrcY, sw, bottomSliceH, 0, 0, coverW, extH);
+  scratchCtx.restore();
+  // 右上：右缘 42% 区域水平镜像向右漫射彩窗光源
+  const rightSliceW = sw * 0.42;
+  const rightSrcX = sx + sw - rightSliceW;
+  scratchCtx.save();
+  scratchCtx.translate(coverW + extW, 0);
+  scratchCtx.scale(-1, 1);
+  scratchCtx.drawImage(source, rightSrcX, sy, rightSliceW, sh, 0, 0, extW, coverH);
+  scratchCtx.restore();
+  // 右下：将已拼好的左下光带水平镜像到右下，避免接缝色块
+  scratchCtx.save();
+  scratchCtx.translate(coverW + extW, 0);
+  scratchCtx.scale(-1, 1);
+  scratchCtx.drawImage(
+    scratchCanvas,
+    Math.max(0, coverW - Math.round(coverW * 0.42)),
+    coverH,
+    Math.max(4, Math.round(coverW * 0.42)),
+    extH,
+    0,
+    coverH,
+    extW,
+    extH,
+  );
+  scratchCtx.restore();
+  scratchCtx.restore();
+
+  // 2) 中段渐进模糊基底（对应约 32~38px CSS 柔焦），承接歌名附近与右窗外缘的柔和散焦过渡
+  const midBlur = Math.max(3.8, props.blurPx);
+  const bleedMid = Math.ceil(midBlur * 2.0) + 2;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "medium";
+  ctx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.04) brightness(0.94)`;
+  ctx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    cw,
+    ch,
+    -bleedMid,
+    -bleedMid,
+    cw + bleedMid * 2,
+    ch + bleedMid * 2,
+  );
+  ctx.restore();
+
+  // 3) 强模糊漫射层（对应约 52~64px CSS 强模糊），在底部播控区与右窗外侧彻底消除竖线残影并拉出连续光晕
+  const deepBlur = Math.max(7.2, midBlur * 1.85);
+  const bleedDeep = Math.ceil(deepBlur * 1.8) + 3;
+  deepCtx.save();
+  deepCtx.globalCompositeOperation = "source-over";
+  deepCtx.clearRect(0, 0, cw, ch);
+  deepCtx.imageSmoothingEnabled = true;
+  deepCtx.imageSmoothingQuality = "medium";
+  deepCtx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.06) brightness(0.88)`;
+  deepCtx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    cw,
+    ch,
+    -bleedDeep,
+    -bleedDeep,
+    cw + bleedDeep * 2,
+    ch + bleedDeep * 2,
+  );
+  deepCtx.filter = "none";
+  deepCtx.globalCompositeOperation = "destination-in";
+  // 底部（y: 52% -> 76%）与右侧（x: coverW*0.78 -> coverW*1.08）叠加进入强模糊漫射
+  const vMask = deepCtx.createLinearGradient(0, ch * 0.5, 0, ch * 0.78);
+  vMask.addColorStop(0, "rgba(0, 0, 0, 0)");
+  vMask.addColorStop(0.45, "rgba(0, 0, 0, 0.55)");
+  vMask.addColorStop(1, "rgba(0, 0, 0, 1)");
+  deepCtx.fillStyle = vMask;
+  deepCtx.fillRect(0, 0, cw, ch);
+  deepCtx.restore();
+
+  ctx.save();
+  ctx.filter = "none";
+  ctx.drawImage(deepCanvas, 0, 0);
+  // 再次对右侧漫射带做强模糊柔化叠加，让彩窗光晕由紧贴右缘处向外平滑发散
+  deepCtx.save();
+  deepCtx.globalCompositeOperation = "source-over";
+  deepCtx.clearRect(0, 0, cw, ch);
+  deepCtx.imageSmoothingEnabled = true;
+  deepCtx.imageSmoothingQuality = "medium";
+  deepCtx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.08) brightness(0.92)`;
+  deepCtx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    cw,
+    ch,
+    -bleedDeep,
+    -bleedDeep,
+    cw + bleedDeep * 2,
+    ch + bleedDeep * 2,
+  );
+  deepCtx.filter = "none";
+  deepCtx.globalCompositeOperation = "destination-in";
+  const hMask = deepCtx.createLinearGradient(coverW * 0.74, 0, coverW * 1.06, 0);
+  hMask.addColorStop(0, "rgba(0, 0, 0, 0)");
+  hMask.addColorStop(0.5, "rgba(0, 0, 0, 0.62)");
+  hMask.addColorStop(1, "rgba(0, 0, 0, 1)");
+  deepCtx.fillStyle = hMask;
+  deepCtx.fillRect(0, 0, cw, ch);
+  deepCtx.restore();
+  ctx.drawImage(deepCanvas, 0, 0);
+  ctx.restore();
+};
+
+/**
  * 以 object-fit: cover + object-position 算法将图片或视频帧绘制到微画布并施加柔和模糊
  * @param source - 图片或视频元素
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
  */
-const drawCoverFrame = (
-  source: CanvasImageSource,
-  srcW: number,
-  srcH: number,
-): void => {
+const drawCoverFrame = (source: CanvasImageSource, srcW: number, srcH: number): void => {
   if (props.extendMist) {
     drawExtendedMistFrame(source, srcW, srcH);
+    return;
+  }
+  if (props.landscapeExtend) {
+    drawLandscapeExtendedFrame(source, srcW, srcH);
     return;
   }
   const canvas = canvasRef.value;
@@ -316,12 +473,7 @@ const stopLoop = (): void => {
  */
 const tick = (now: number): void => {
   rafId = 0;
-  if (
-    !props.active ||
-    !props.motionReady ||
-    !props.playing ||
-    visibility.value !== "visible"
-  ) {
+  if (!props.active || !props.motionReady || !props.playing || visibility.value !== "visible") {
     return;
   }
   if (now - lastVideoDraw >= VIDEO_REDRAW_INTERVAL_MS) {
@@ -385,6 +537,8 @@ watch(
     props.blurPx,
     props.extendMist,
     props.coverHeightRatio,
+    props.landscapeExtend,
+    props.coverWidthRatio,
     visibility.value,
   ],
   () => syncPlayback(),
@@ -444,7 +598,7 @@ onBeforeUnmount(() => {
     width="88"
     height="88"
     class="pointer-events-none block size-full"
-    :style="props.extendMist ? 'transform: translateZ(0)' : undefined"
+    :style="props.extendMist || props.landscapeExtend ? 'transform: translateZ(0)' : undefined"
     aria-hidden="true"
   />
 </template>

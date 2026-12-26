@@ -1,8 +1,8 @@
 use super::vocal_balance::{VocalSegment, MODEL_RATE};
 
 const PHASES: usize = 512;
-/// 16 抽头窗化 sinc（>96 dB 阻带衰减，透明音质的同时将实时音频线程插值算力压低约 5 倍）
-pub(super) const WING: usize = 8;
+/// 32 抽头窗化 sinc（与上游完全一致的带限相位精度，配合内部无分支快路径降低实时音频线程开销）
+pub(super) const WING: usize = 16;
 type StereoPair = [f32; 4];
 
 /// 共用一组带限插值系数，保证估计声部与原曲参考在设备端逐帧同相

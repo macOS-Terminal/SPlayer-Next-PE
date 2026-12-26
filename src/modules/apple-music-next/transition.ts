@@ -242,11 +242,17 @@ export class BackdropStateModel {
 
     const rawSpectrum = this.spectrum.getSpectrumPower();
     const beatScale = params.beatEnabled ? params.beatIntensity : 0;
+    // 原生 SpectrumAnalysis.intensity 在封面态为 0.2，会把三频段幅度整体压低 5 倍；
+    // 桌面端按 1/intensity 补偿后再乘 beatIntensity，保留原生 alpha=0.5 包络与着色器增益系数，
+    // 使背景跳动在沉浸封面态与歌词态都清晰可见且不会过冲
+    const intensityComp =
+      this.spectrum.intensity > 0 ? Math.min(5, 1 / this.spectrum.intensity) : 1;
+    const beatGain = beatScale * intensityComp;
     const spectrumPower: [number, number, number, number] = [
-      rawSpectrum[0] * beatScale,
-      rawSpectrum[1] * beatScale,
-      rawSpectrum[2] * beatScale,
-      rawSpectrum[3] * beatScale,
+      Math.min(1, rawSpectrum[0] * beatGain),
+      Math.min(1, rawSpectrum[1] * beatGain),
+      Math.min(1, rawSpectrum[2] * beatGain),
+      Math.min(1, rawSpectrum[3] * beatGain),
     ];
 
     return {

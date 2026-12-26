@@ -6,10 +6,12 @@ export type AppleMusicNextScene =
   "portraitLyrics" | "portraitArtwork" | "landscapeLyrics" | "landscapeArtwork";
 
 /** 背景风格档位，对应原生 Backdrop.Style */
-export type AppleMusicNextStyle = "standard" | "expressive";
+/** 仅保留与 iOS/iPadOS 27.3 原生一致的标准风格（移除灵动/expressive 风格） */
+export type AppleMusicNextStyle = "standard";
 
 /** 细节/性能档位，native 严格等于原生离屏与像素倍率 */
-export type AppleMusicNextDetailLevel = "native" | "high" | "performance";
+/** 仅保留与原生 Apple Music 一致的原生细节档 */
+export type AppleMusicNextDetailLevel = "native";
 
 /** 原生环境参数（对应 CompositeRenderer 内部 env 结构体） */
 export interface AppleMusicNextNativeEnv {

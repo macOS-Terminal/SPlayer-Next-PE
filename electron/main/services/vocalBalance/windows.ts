@@ -1,11 +1,11 @@
 /** 所有分片位置均为原音源在 44.1 kHz 时间轴上的立体声帧号 */
 export const SAMPLE_RATE = 44_100;
-// 单次推理有效区提升至 210 Ki 帧（约 4.88s），单曲总推理次数减少约 25% 且落在 MDX 252,928 帧窗口上限内
-export const SEGMENT_FRAMES = 210 * 1024;
-/** 两侧模型感受野保护边距（16 Ki 帧 ≈ 0.37s，为 STFT 边界填充的 2.3 倍） */
-const CONTEXT = 16 * 1024;
-/** 相邻有效区线性交叉淡化长度（4 Ki 帧 ≈ 93ms，保证平滑无接缝） */
-export const BLEND = 4 * 1024;
+// 与 MDX-Net 256 步感受野严格对齐，避免上下文不足引起边界相位与伴奏失真
+export const SEGMENT_FRAMES = 160 * 1024;
+/** 两侧模型感受野保护边距（32 Ki 帧 ≈ 0.74s，完整覆盖 U-Net 时域感受野） */
+const CONTEXT = 32 * 1024;
+/** 相邻有效区线性交叉淡化长度（8 Ki 帧 ≈ 186ms，保证段间无接缝） */
+export const BLEND = 8 * 1024;
 
 /** 读取一段可发布的中心音频及其两端的模型上下文 */
 interface VocalWindow {

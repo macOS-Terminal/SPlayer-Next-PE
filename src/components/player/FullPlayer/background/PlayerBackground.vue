@@ -3,7 +3,7 @@ import type { TitaniumRendererOptions } from "@applemusic-like-lyrics/core";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
-import { usePortraitMode } from "@/composables/usePortraitMode";
+import { useAppleImmersiveState } from "@/composables/useAppleImmersiveState";
 import DEFAULT_COVER from "@/assets/images/song.jpg";
 
 /** 流体渲染器、经典与新版 Apple Music Next 背景按需加载 */
@@ -23,7 +23,8 @@ const props = defineProps<{
 const media = useMediaStore();
 const settings = useSettingsStore();
 const status = useStatusStore();
-const { isPortrait } = usePortraitMode();
+const { isNextImmersive, landscapeImmersive: isLayoutLandscapeImmersive } =
+  useAppleImmersiveState();
 
 const bgType = computed(() => settings.player.playerBgType as string);
 
@@ -50,23 +51,12 @@ const isAppleNextBg = computed(
     bgType.value === "apple-music",
 );
 
-/** 判断是否处于沉浸封面形态（竖屏仅封面页启用沉浸，歌词页切回 portraitLyrics；横屏匹配 Duo 分栏封面） */
-const isImmersiveCover = computed(() => {
-  if (settings.player.layout === "fullCover") return true;
-  if (settings.player.layout !== "apple") return false;
-  if (isPortrait.value) {
-    if (status.showLyric && media.parsedLyric.length > 0 && !status.fullQueueOpen) return false;
-    return settings.player.portraitImmersiveCover !== "off";
-  }
-  return settings.player.landscapeImmersiveCover === "always" || !status.showLyric;
-});
+/** 沉浸封面判定与 AppleLayout 封面舞台共享同一真值（竖屏仅封面页启用，歌词/队列页切回 portraitLyrics） */
+const isImmersiveCover = isNextImmersive;
 
 /** 经典背景横屏沉浸判定 */
 const isImmersiveLandscape = computed(
-  () =>
-    settings.player.layout === "fullCover" ||
-    (settings.player.layout === "apple" &&
-      (settings.player.landscapeImmersiveCover === "always" || !status.showLyric)),
+  () => settings.player.layout === "fullCover" || isLayoutLandscapeImmersive.value,
 );
 
 /** 当前自动混音/交叉淡入对应的背景切歌时长（毫秒） */
@@ -208,6 +198,7 @@ onBeforeUnmount(() => {
         :playing="bgPlaying"
         :audio-playing="status.isPlaying"
         :fps="settings.player.playerBgFps"
+        :render-scale="settings.player.playerBgRenderScale"
         :flow-speed="settings.player.playerBgFlowSpeed"
         :beat-enabled="settings.player.playerBgBeat"
         :beat-sensitivity="settings.player.playerBgBeatSensitivity"
@@ -240,6 +231,7 @@ onBeforeUnmount(() => {
         :playing="bgPlaying"
         :audio-playing="status.isPlaying"
         :fps="settings.player.playerBgFps"
+        :render-scale="settings.player.playerBgRenderScale"
         :flow-speed="settings.player.playerBgFlowSpeed"
         :render-scale="settings.player.playerBgRenderScale"
         :has-lyric="status.showLyric && media.parsedLyric.length > 0"

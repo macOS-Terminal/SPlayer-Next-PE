@@ -16,6 +16,7 @@ const props = defineProps<{
   playing: boolean;
   audioPlaying: boolean;
   fps: number;
+  renderScale: number;
   flowSpeed: number;
   beatEnabled: boolean;
   beatSensitivity: number;
@@ -53,12 +54,13 @@ const currentScene = computed<AppleMusicNextScene>(() =>
   resolveAppleMusicNextScene(props.hasLyric, props.immersive, landscape.value),
 );
 
-/** 封面态暗化补偿：横屏沉浸对齐 Duo 深渐变；横屏非沉浸对齐 iPadOS 封面页中等压暗；竖屏沉浸上轻下重 */
+/** 封面态暗化补偿：横屏沉浸左侧承托亮光晕、右侧及右上远端向深暗平滑收束；横屏非沉浸中等压暗；竖屏沉浸上轻下重 */
 const artworkScrimStyle = computed(() => {
   const scene = currentScene.value;
   if (scene === "portraitLyrics" || scene === "landscapeLyrics") return null;
   const opacity = Math.min(1, Math.max(0, props.scrimStrength));
-  let background = "linear-gradient(90deg, rgba(12, 15, 19, 0.72) 0%, rgba(14, 18, 23, 0.78) 100%)";
+  let background =
+    "linear-gradient(90deg, rgba(10, 12, 16, 0.68) 0%, rgba(10, 12, 16, 0.64) 46%, rgba(12, 14, 18, 0.76) 68%, rgba(12, 14, 18, 0.84) 100%)";
   if (scene === "portraitArtwork") {
     background =
       "linear-gradient(180deg, rgba(10, 12, 16, 0.34) 0%, rgba(10, 12, 16, 0.22) 35%, rgba(8, 10, 14, 0.78) 100%)";
@@ -83,6 +85,7 @@ const buildParams = (): Partial<AppleMusicNextParams> => ({
   colorGradingStrength: props.colorGradingStrength,
   detailLevel: props.detailLevel,
   fps: props.fps,
+  renderScale: props.renderScale,
   crossfadeDuration: props.crossfadeDuration,
   paused: !props.playing && props.freezeOnPause,
   visible: props.visible,

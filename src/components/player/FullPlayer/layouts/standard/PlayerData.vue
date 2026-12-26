@@ -173,7 +173,7 @@ const alignItems = computed(() => {
       >
         <template v-if="isDolby">
           <IconSpDolbyAtmos
-            class="h-[1.24em] w-[8.78em] translate-y-[0.08em] shrink-0 opacity-95"
+            class="h-[0.94em] w-[6.66em] translate-y-[0.04em] shrink-0 text-white/[0.58]"
             aria-label="Dolby Atmos"
           />
         </template>
@@ -183,7 +183,7 @@ const alignItems = computed(() => {
           :alt="qualityLabel"
           decoding="async"
           draggable="false"
-          class="block h-[1.48em] w-auto shrink-0 select-none"
+          class="block h-[1.52em] w-auto shrink-0 select-none"
         />
       </span>
       <STooltip

@@ -23,80 +23,26 @@ const LIMIT: usize = (STEPS - 1) * HOP - 8192;
 const PLANE: usize = BINS * STEPS;
 const SHAPE: [usize; 4] = [1, 4, BINS, STEPS];
 const ISTFT_GAIN: f32 = 1.035 / FFT as f32 / 2.25;
-/// 缓存分块转置宽度（16 步 × f16 = 32 字节连续写入，消除 1 KB 跨步带来的百万级缓存未命中）
-const TILE: usize = 16;
 
-/// 单线程 FFT 复数工作槽位，跨窗口复用以消除逐片堆分配
-struct ThreadSlot {
+/// 跨窗口复用的单线程工作区，避免逐片分配与多线程缓冲膨胀
+struct Workspace {
     buf: Vec<Complex32>,
     scratch: Vec<Complex32>,
-    /// 当前分块暂存的 4 平面连续频谱（每平面按 [BINS][chunk_steps] 排列）
-    local_f16: Vec<f16>,
-    local_f32: Vec<f32>,
-    /// 逆变换时当前时间块对应的局部重叠相加缓冲
-    partial_pcm: Vec<f32>,
-    /// 缓存分块转置缓冲（4 平面 × BINS × TILE），确保所有写出与读入均为顺序缓存行
-    tile: Vec<f32>,
-}
-
-impl ThreadSlot {
-    /// 按最大单次变换需求分配线程独占工作区
-    /// @param scratch_len - FFT 就地计算所需的临时缓冲长度
-    /// @param chunk_steps - 当前线程负责的 STFT 时间步数
-    /// @param accelerated - 是否使用半精度路径
-    /// @returns 可跨窗口复用的线程槽位
-    fn new(scratch_len: usize, chunk_steps: usize, accelerated: bool) -> Self {
-        let local_len = 4 * BINS * chunk_steps;
-        Self {
-            buf: vec![Complex32::default(); FFT],
-            scratch: vec![Complex32::default(); scratch_len],
-            local_f16: if accelerated {
-                vec![f16::ZERO; local_len]
-            } else {
-                Vec::new()
-            },
-            local_f32: if accelerated {
-                Vec::new()
-            } else {
-                vec![0.; local_len]
-            },
-            partial_pcm: Vec::new(),
-            tile: vec![0.; 4 * BINS * TILE],
-        }
-    }
-
-    /// 加速推理回退至 CPU 时惰性补齐单精度暂存缓冲
-    /// @param chunk_steps - 当前线程负责的 STFT 时间步数
-    fn ensure_f32(&mut self, chunk_steps: usize) {
-        let local_len = 4 * BINS * chunk_steps;
-        if self.local_f32.len() != local_len {
-            self.local_f32.resize(local_len, 0.);
-        }
-    }
-}
-
-/// 跨窗口复用的全量频谱、输入输出与多线程变换缓冲
-struct Workspace {
     f16_input: Vec<f16>,
     f32_input: Vec<f32>,
     bytes: Vec<u8>,
     pcm: Vec<f32>,
-    slots: Vec<ThreadSlot>,
-    chunk_steps: usize,
 }
 
 impl Workspace {
-    /// 按线程数一次性分配所有工作区，加速路径省去 8 MB 单精度中间频谱
+    /// 按当前精度路径一次性分配复用缓冲
     /// @param scratch_len - FFT 就地计算所需的临时缓冲长度
-    /// @param fft_threads - STFT/ISTFT 并行线程数（整除 STEPS）
     /// @param accelerated - 是否使用半精度加速路径
-    /// @returns 可复用的工作区实例
-    fn new(scratch_len: usize, fft_threads: usize, accelerated: bool) -> Self {
-        let chunk_steps = STEPS / fft_threads;
-        let slots = (0..fft_threads)
-            .map(|_| ThreadSlot::new(scratch_len, chunk_steps, accelerated))
-            .collect();
+    /// @returns 可跨窗口复用的工作区实例
+    fn new(scratch_len: usize, accelerated: bool) -> Self {
         Self {
+            buf: vec![Complex32::default(); FFT],
+            scratch: vec![Complex32::default(); scratch_len],
             f16_input: if accelerated {
                 vec![f16::ZERO; 4 * PLANE]
             } else {
@@ -109,19 +55,13 @@ impl Workspace {
             },
             bytes: Vec::new(),
             pcm: Vec::new(),
-            slots,
-            chunk_steps,
         }
     }
 
-    /// 从加速路径降级到 CPU 时补齐单精度输入与线程槽位
+    /// 加速路径回退至 CPU 时切换为单精度输入并释放半精度缓冲
     fn switch_to_f32(&mut self) {
         if self.f32_input.len() != 4 * PLANE {
             self.f32_input.resize(4 * PLANE, 0.);
-        }
-        let chunk_steps = self.chunk_steps;
-        for slot in &mut self.slots {
-            slot.ensure_f32(chunk_steps);
         }
         self.f16_input = Vec::new();
     }
@@ -198,11 +138,27 @@ fn half_cache_path(source: &Path) -> PathBuf {
     source.with_file_name("UVR_MDXNET_9482.fp16.onnx")
 }
 
-/// 按平台创建推理会话，加速模式优先直读磁盘半精度缓存并合理分配线程数
-/// @param path - 原始模型路径
-/// @param accelerated - 是否启用平台加速和半精度
-/// @returns 初始化完成的会话
-fn session(path: &Path, accelerated: bool) -> Result<Session> {
+/// 计算兼顾响应速度与低 CPU 占用的推理线程数，对齐 MDX 2 的幂张量划分并避开超线程争抢
+/// @param accelerated - 是否启用 GPU/NPU 平台加速
+/// @returns ORT 算子内并行线程数
+fn optimal_intra_threads(accelerated: bool) -> usize {
+    if accelerated {
+        return 2;
+    }
+    let logical = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    if logical <= 3 {
+        2
+    } else {
+        4
+    }
+}
+
+/// 创建平台执行提供器列表，禁用 CPU Arena 内存池以防止常驻内存膨胀至 1 GB 以上
+/// @param accelerated - 是否启用平台硬件加速
+/// @returns 按优先级排列的执行提供器
+fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
     let mut providers = Vec::new();
     if accelerated {
         #[cfg(windows)]
@@ -215,23 +171,30 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
                 .error_on_failure(),
         );
     }
-    providers.push(ep::CPU::default().with_arena_allocator(!accelerated).build());
-    // GPU 加速由硬件承担主力卷积，CPU 仅保留轻量协同线程；纯 CPU 模式预留 2 核保障 UI 与音频流畅
-    let intra_threads = if accelerated {
-        2
-    } else {
-        std::thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(2).clamp(2, 6))
-            .unwrap_or(2)
-    };
-    // DirectML 要求关闭 memory_pattern，CPU 固定张量尺寸开启复用以减少逐片分配抖动
-    let builder = Session::builder()?
+    providers.push(ep::CPU::default().with_arena_allocator(false).build());
+    providers
+}
+
+/// 构造带全图优化、非空转与次正规数归零的会话构建器
+/// @param accelerated - 是否启用平台硬件加速
+/// @returns 配置完成的会话构建器
+fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::SessionBuilder> {
+    Ok(Session::builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(intra_threads)?
+        .with_intra_threads(optimal_intra_threads(accelerated))?
         .with_inter_threads(1)?
-        .with_memory_pattern(!accelerated)?
+        .with_memory_pattern(false)?
         .with_config_entry("session.intra_op.allow_spinning", "0")?
-        .with_execution_providers(providers)?;
+        .with_config_entry("session.set_denormal_as_zero", "1")?
+        .with_execution_providers(build_providers(accelerated))?)
+}
+
+/// 按平台创建推理会话，加速模式优先直读磁盘半精度缓存
+/// @param path - 原始模型路径
+/// @param accelerated - 是否启用平台加速和半精度
+/// @returns 初始化完成的会话
+fn session(path: &Path, accelerated: bool) -> Result<Session> {
+    let builder = build_session_builder(accelerated)?;
     if accelerated {
         let cached = half_cache_path(path);
         if is_half_cache_valid(path, &cached) {
@@ -239,30 +202,9 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
                 return Ok(loaded);
             }
             let _ = fs::remove_file(&cached);
-            let retry_providers = {
-                let mut list = Vec::new();
-                #[cfg(windows)]
-                list.push(ep::DirectML::default().build().error_on_failure());
-                #[cfg(target_os = "macos")]
-                list.push(
-                    ep::CoreML::default()
-                        .with_model_format(ep::coreml::ModelFormat::MLProgram)
-                        .build()
-                        .error_on_failure(),
-                );
-                list.push(ep::CPU::default().with_arena_allocator(false).build());
-                list
-            };
             let bytes = half_model(path)?;
             write_half_cache(&cached, &bytes);
-            return Ok(Session::builder()?
-                .with_optimization_level(GraphOptimizationLevel::Level3)?
-                .with_intra_threads(intra_threads)?
-                .with_inter_threads(1)?
-                .with_memory_pattern(false)?
-                .with_config_entry("session.intra_op.allow_spinning", "0")?
-                .with_execution_providers(retry_providers)?
-                .commit_from_memory(&bytes)?);
+            return Ok(build_session_builder(true)?.commit_from_memory(&bytes)?);
         }
         let bytes = half_model(path)?;
         write_half_cache(&cached, &bytes);
@@ -272,108 +214,31 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
     }
 }
 
-/// 在单个线程槽位上计算连续时间块的双声道打包 STFT，并按分块缓存行布局写入槽位缓冲
-/// @param fft - 正向 FFT 计划
-/// @param half_window - 预乘 0.5 的周期 Hann 窗
-/// @param pcm - 交错立体声输入
-/// @param t_begin - 本线程负责的起始 STFT 步
-/// @param chunk_steps - 本线程负责的 STFT 步数（TILE 的整数倍）
-/// @param slot - 线程独占缓冲
-/// @param accelerated - 为真时直接量化为 f16，消除中间 8 MB 单精度搬运
-fn forward_chunk(
-    fft: &Arc<dyn Fft<f32>>,
-    half_window: &[f32],
-    pcm: &[f32],
-    t_begin: usize,
-    chunk_steps: usize,
-    slot: &mut ThreadSlot,
-    accelerated: bool,
-) {
-    let frames = pcm.len() / 2;
-    let buf = &mut slot.buf;
-    let scratch = &mut slot.scratch;
-    let tile = &mut slot.tile;
-    let tile_plane = BINS * TILE;
-    let local_plane = BINS * chunk_steps;
+/// 读取模型输出切片中的标量并转为 f32，供 f16/f32 统一逆变换复用
+trait SpecElem: Copy {
+    fn to_f32_value(self) -> f32;
+}
 
-    for local_t0 in (0..chunk_steps).step_by(TILE) {
-        for dt in 0..TILE {
-            let t = t_begin + local_t0 + dt;
-            let start = t * HOP;
-            // 跳过完全落在零填充区外的空帧
-            if start >= frames + PAD || start + FFT <= PAD {
-                for k in 0..BINS {
-                    let row = k * TILE + dt;
-                    tile[row] = 0.;
-                    tile[tile_plane + row] = 0.;
-                    tile[2 * tile_plane + row] = 0.;
-                    tile[3 * tile_plane + row] = 0.;
-                }
-                continue;
-            }
-            for (i, v) in buf.iter_mut().enumerate() {
-                let frame = (start + i).wrapping_sub(PAD);
-                if frame < frames {
-                    let w = half_window[i];
-                    v.re = pcm[frame * 2] * w;
-                    v.im = pcm[frame * 2 + 1] * w;
-                } else {
-                    *v = Complex32::default();
-                }
-            }
-            fft.process_with_scratch(buf, scratch);
-            let z0 = buf[0];
-            tile[dt] = 2.0 * z0.re;
-            tile[tile_plane + dt] = 0.;
-            tile[2 * tile_plane + dt] = 2.0 * z0.im;
-            tile[3 * tile_plane + dt] = 0.;
-            for k in 1..BINS {
-                let z = buf[k];
-                let z_conj = buf[FFT - k];
-                let row = k * TILE + dt;
-                tile[row] = z.re + z_conj.re;
-                tile[tile_plane + row] = z.im - z_conj.im;
-                tile[2 * tile_plane + row] = z.im + z_conj.im;
-                tile[3 * tile_plane + row] = z_conj.re - z.re;
-            }
-        }
-        // 将 L2 驻留分块按连续 16 元素缓存行写回槽位平面
-        if accelerated {
-            let dst_all = &mut slot.local_f16;
-            for p in 0..4 {
-                let src_p = p * tile_plane;
-                let dst_p = p * local_plane;
-                for k in 0..BINS {
-                    let src_row = &tile[src_p + k * TILE..src_p + (k + 1) * TILE];
-                    let dst_row =
-                        &mut dst_all[dst_p + k * chunk_steps + local_t0..dst_p + k * chunk_steps + local_t0 + TILE];
-                    for (d, &s) in dst_row.iter_mut().zip(src_row) {
-                        *d = f16::from_f32(s);
-                    }
-                }
-            }
-        } else {
-            let dst_all = &mut slot.local_f32;
-            for p in 0..4 {
-                let src_p = p * tile_plane;
-                let dst_p = p * local_plane;
-                for k in 0..BINS {
-                    let src_row = &tile[src_p + k * TILE..src_p + (k + 1) * TILE];
-                    let dst_row =
-                        &mut dst_all[dst_p + k * chunk_steps + local_t0..dst_p + k * chunk_steps + local_t0 + TILE];
-                    dst_row.copy_from_slice(src_row);
-                }
-            }
-        }
+impl SpecElem for f16 {
+    #[inline(always)]
+    fn to_f32_value(self) -> f32 {
+        self.to_f32()
     }
 }
 
-/// 多线程缓存分块正变换：并发计算 STFT 并按 4 平面并行合并到连续模型输入张量
+impl SpecElem for f32 {
+    #[inline(always)]
+    fn to_f32_value(self) -> f32 {
+        self
+    }
+}
+
+/// 双声道打包正向 STFT（单次复数 FFT 同步算完左右声道，与上游逐通道变换数学等价）
 /// @param fft - 正向 FFT 计划
 /// @param half_window - 预乘 0.5 的周期 Hann 窗
 /// @param pcm - 交错立体声输入
-/// @param workspace - 复用的多线程与输入张量工作区
-/// @param accelerated - 是否直接输出半精度张量
+/// @param workspace - 复用的变换与张量工作区
+/// @param accelerated - 为真时直接量化为 f16
 fn forward_transform(
     fft: &Arc<dyn Fft<f32>>,
     half_window: &[f32],
@@ -381,225 +246,117 @@ fn forward_transform(
     workspace: &mut Workspace,
     accelerated: bool,
 ) {
-    let chunk_steps = workspace.chunk_steps;
-    let slots = &mut workspace.slots;
-    if slots.len() == 1 {
-        forward_chunk(fft, half_window, pcm, 0, chunk_steps, &mut slots[0], accelerated);
-        if accelerated {
-            workspace.f16_input.copy_from_slice(&slots[0].local_f16);
-        } else {
-            workspace.f32_input.copy_from_slice(&slots[0].local_f32);
-        }
-        return;
-    }
-
-    std::thread::scope(|s| {
-        for (idx, slot) in slots.iter_mut().enumerate() {
-            let t_begin = idx * chunk_steps;
-            s.spawn(move || {
-                forward_chunk(fft, half_window, pcm, t_begin, chunk_steps, slot, accelerated);
-            });
-        }
-    });
-
-    // 按 4 个平面并行顺序拷贝到连续张量，零锁且全程命中硬件预取
-    let local_plane = BINS * chunk_steps;
-    let slots_ref: &[ThreadSlot] = &workspace.slots;
+    let frames = pcm.len() / 2;
+    let buf = &mut workspace.buf;
+    let scratch = &mut workspace.scratch;
     if accelerated {
-        std::thread::scope(|s| {
-            for (p, out_plane) in workspace.f16_input.chunks_exact_mut(PLANE).enumerate() {
-                s.spawn(move || {
-                    for (idx, slot) in slots_ref.iter().enumerate() {
-                        let t_begin = idx * chunk_steps;
-                        let src_p = &slot.local_f16[p * local_plane..(p + 1) * local_plane];
-                        for k in 0..BINS {
-                            let src_row = &src_p[k * chunk_steps..(k + 1) * chunk_steps];
-                            out_plane[k * STEPS + t_begin..k * STEPS + t_begin + chunk_steps]
-                                .copy_from_slice(src_row);
-                        }
-                    }
-                });
-            }
-        });
+        workspace.f16_input.fill(f16::ZERO);
     } else {
-        std::thread::scope(|s| {
-            for (p, out_plane) in workspace.f32_input.chunks_exact_mut(PLANE).enumerate() {
-                s.spawn(move || {
-                    for (idx, slot) in slots_ref.iter().enumerate() {
-                        let t_begin = idx * chunk_steps;
-                        let src_p = &slot.local_f32[p * local_plane..(p + 1) * local_plane];
-                        for k in 0..BINS {
-                            let src_row = &src_p[k * chunk_steps..(k + 1) * chunk_steps];
-                            out_plane[k * STEPS + t_begin..k * STEPS + t_begin + chunk_steps]
-                                .copy_from_slice(src_row);
-                        }
-                    }
-                });
-            }
-        });
+        workspace.f32_input.fill(0.);
     }
-}
-
-/// 读取模型输出切片中的一维标量并转为 f32，供 f16/f32 统一逆变换复用
-trait SpecElem: Copy + Sync {
-    fn to_f32_checked(self) -> f32;
-}
-
-impl SpecElem for f16 {
-    #[inline(always)]
-    fn to_f32_checked(self) -> f32 {
-        self.to_f32()
-    }
-}
-
-impl SpecElem for f32 {
-    #[inline(always)]
-    fn to_f32_checked(self) -> f32 {
-        self
-    }
-}
-
-/// 在单个线程槽位上直接从模型输出张量做分块逆变换与局部重叠相加，零中间频谱拷贝
-/// @param fft - 逆向 FFT 计划
-/// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
-/// @param spec - ORT 零拷贝输出频谱（f16 或 f32）
-/// @param frames - 目标立体声总帧数
-/// @param t_begin - 本线程起始时间步
-/// @param chunk_steps - 本线程负责的时间步数
-/// @param slot - 线程独占缓冲
-/// @returns 本块对应的输出帧起点以及是否出现非有限值
-fn inverse_chunk<T: SpecElem>(
-    fft: &Arc<dyn Fft<f32>>,
-    inv_window: &[f32],
-    spec: &[T],
-    frames: usize,
-    t_begin: usize,
-    chunk_steps: usize,
-    slot: &mut ThreadSlot,
-) -> (usize, bool) {
-    let t_end = t_begin + chunk_steps;
-    let frame_min = (t_begin * HOP).saturating_sub(PAD).min(frames);
-    let frame_max = ((t_end - 1) * HOP + FFT).saturating_sub(PAD).min(frames);
-    let local_frames = frame_max.saturating_sub(frame_min);
-    slot.partial_pcm.resize(local_frames * 2, 0.);
-    slot.partial_pcm.fill(0.);
-    if local_frames == 0 {
-        return (frame_min, true);
-    }
-
-    let buf = &mut slot.buf;
-    let scratch = &mut slot.scratch;
-    let tile = &mut slot.tile;
-    let tile_plane = BINS * TILE;
-    let partial = &mut slot.partial_pcm;
-
-    for local_t0 in (0..chunk_steps).step_by(TILE) {
-        let t0 = t_begin + local_t0;
-        if t0 * HOP >= frames + PAD {
-            break;
+    for t in 0..STEPS {
+        let start = t * HOP;
+        if start >= frames + PAD || start + FFT <= PAD {
+            continue;
         }
-        // 顺序读取连续 16 步缓存行到 L2 分块并校验数值有限性
-        for p in 0..4 {
-            let src_p = p * PLANE;
-            let dst_p = p * tile_plane;
-            for k in 0..BINS {
-                let src_row = &spec[src_p + k * STEPS + t0..src_p + k * STEPS + t0 + TILE];
-                let dst_row = &mut tile[dst_p + k * TILE..dst_p + (k + 1) * TILE];
-                for (d, &s) in dst_row.iter_mut().zip(src_row) {
-                    let v = s.to_f32_checked();
-                    if !v.is_finite() {
-                        return (frame_min, false);
-                    }
-                    *d = v;
-                }
+        for (i, v) in buf.iter_mut().enumerate() {
+            let frame = (start + i).wrapping_sub(PAD);
+            if frame < frames {
+                let w = half_window[i];
+                v.re = pcm[frame * 2] * w;
+                v.im = pcm[frame * 2 + 1] * w;
+            } else {
+                *v = Complex32::default();
             }
         }
-        for dt in 0..TILE {
-            let t = t0 + dt;
-            let start = t * HOP;
-            if start >= frames + PAD || start + FFT <= PAD {
-                continue;
-            }
-            buf.fill(Complex32::default());
-            buf[0] = Complex32::new(
-                tile[dt] - tile[3 * tile_plane + dt],
-                tile[tile_plane + dt] + tile[2 * tile_plane + dt],
-            );
+        fft.process_with_scratch(buf, scratch);
+        let z0 = buf[0];
+        if accelerated {
+            let spec = &mut workspace.f16_input;
+            spec[t] = f16::from_f32(2.0 * z0.re);
+            spec[2 * PLANE + t] = f16::from_f32(2.0 * z0.im);
             for k in 1..BINS {
-                let row = k * TILE + dt;
-                let rl = tile[row];
-                let il = tile[tile_plane + row];
-                let rr = tile[2 * tile_plane + row];
-                let ir = tile[3 * tile_plane + row];
-                buf[k] = Complex32::new(rl - ir, il + rr);
-                buf[FFT - k] = Complex32::new(rl + ir, rr - il);
+                let z = buf[k];
+                let z_conj = buf[FFT - k];
+                let idx = k * STEPS + t;
+                spec[idx] = f16::from_f32(z.re + z_conj.re);
+                spec[PLANE + idx] = f16::from_f32(z.im - z_conj.im);
+                spec[2 * PLANE + idx] = f16::from_f32(z.im + z_conj.im);
+                spec[3 * PLANE + idx] = f16::from_f32(z_conj.re - z.re);
             }
-            fft.process_with_scratch(buf, scratch);
-            for (i, v) in buf.iter().enumerate() {
-                let frame = (start + i).wrapping_sub(PAD);
-                if (frame_min..frame_max).contains(&frame) {
-                    let local_i = (frame - frame_min) * 2;
-                    let scale = inv_window[i];
-                    partial[local_i] += v.re * scale;
-                    partial[local_i + 1] += v.im * scale;
-                }
+        } else {
+            let spec = &mut workspace.f32_input;
+            spec[t] = 2.0 * z0.re;
+            spec[2 * PLANE + t] = 2.0 * z0.im;
+            for k in 1..BINS {
+                let z = buf[k];
+                let z_conj = buf[FFT - k];
+                let idx = k * STEPS + t;
+                spec[idx] = z.re + z_conj.re;
+                spec[PLANE + idx] = z.im - z_conj.im;
+                spec[2 * PLANE + idx] = z.im + z_conj.im;
+                spec[3 * PLANE + idx] = z_conj.re - z.re;
             }
         }
     }
-    (frame_min, true)
 }
 
-/// 多线程直读 ORT 输出频谱并完成逆变换重叠相加，彻底消除 8 MB 中间频谱拷贝
+/// 双声道打包逆向 ISTFT 与重叠相加（零中间频谱拷贝，直流分量与上游逐声道 IFFT 严格一致）
 /// @param fft - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param spec - ORT 零拷贝输出频谱切片
 /// @param pcm - 交错立体声人声输出缓冲
-/// @param slots - 线程槽位集合
-/// @param chunk_steps - 单线程时间步数
+/// @param buf - 复数 FFT 工作缓冲
+/// @param scratch - FFT 就地临时缓冲
 /// @returns 所有频谱有限且重建成功时返回 Ok
 fn inverse_transform_slice<T: SpecElem>(
     fft: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     spec: &[T],
     pcm: &mut [f32],
-    slots: &mut [ThreadSlot],
-    chunk_steps: usize,
+    buf: &mut [Complex32],
+    scratch: &mut [Complex32],
 ) -> Result<()> {
-    ensure!(spec.len() == 4 * PLANE, "MDX 输出长度无效");
+    ensure!(
+        spec.len() == 4 * PLANE && spec.iter().all(|x| x.to_f32_value().is_finite()),
+        "MDX 输出无效"
+    );
     let frames = pcm.len() / 2;
     pcm.fill(0.);
-    if slots.len() == 1 {
-        let (frame_min, ok) = inverse_chunk(fft, inv_window, spec, frames, 0, chunk_steps, &mut slots[0]);
-        ensure!(ok, "MDX 输出无效");
-        let dst_start = frame_min * 2;
-        let len = slots[0].partial_pcm.len();
-        pcm[dst_start..dst_start + len].copy_from_slice(&slots[0].partial_pcm);
-        return Ok(());
-    }
-
-    let mut ranges = vec![(0usize, true); slots.len()];
-    std::thread::scope(|s| {
-        for (idx, (slot, meta)) in slots.iter_mut().zip(ranges.iter_mut()).enumerate() {
-            let t_begin = idx * chunk_steps;
-            s.spawn(move || {
-                *meta = inverse_chunk(fft, inv_window, spec, frames, t_begin, chunk_steps, slot);
-            });
+    for t in 0..STEPS {
+        let start = t * HOP;
+        if start >= frames + PAD || start + FFT <= PAD {
+            continue;
         }
-    });
-    for (slot, (frame_min, ok)) in slots.iter().zip(ranges) {
-        ensure!(ok, "MDX 输出无效");
-        let dst_start = frame_min * 2;
-        for (dst, &src) in pcm[dst_start..dst_start + slot.partial_pcm.len()]
-            .iter_mut()
-            .zip(&slot.partial_pcm)
-        {
-            *dst += src;
+        buf.fill(Complex32::default());
+        // 直流项仅取左右声道实部，与上游逐通道 IFFT 取实部完全一致，避免声道间串扰
+        buf[0] = Complex32::new(
+            spec[t].to_f32_value(),
+            spec[2 * PLANE + t].to_f32_value(),
+        );
+        for k in 1..BINS {
+            let idx = k * STEPS + t;
+            let rl = spec[idx].to_f32_value();
+            let il = spec[PLANE + idx].to_f32_value();
+            let rr = spec[2 * PLANE + idx].to_f32_value();
+            let ir = spec[3 * PLANE + idx].to_f32_value();
+            buf[k] = Complex32::new(rl - ir, il + rr);
+            buf[FFT - k] = Complex32::new(rl + ir, rr - il);
+        }
+        fft.process_with_scratch(buf, scratch);
+        for (i, v) in buf.iter().enumerate() {
+            let frame = (start + i).wrapping_sub(PAD);
+            if frame < frames {
+                let scale = inv_window[i];
+                pcm[frame * 2] += v.re * scale;
+                pcm[frame * 2 + 1] += v.im * scale;
+            }
         }
     }
     Ok(())
 }
 
-/// 在当前后端运行一次 MDX 推理并直接从 ORT 输出张量执行并行 ISTFT，避免 8 MB 频谱复制
+/// 在当前后端运行一次 MDX 推理并直接从 ORT 输出张量执行逆变换，避免中间频谱拷贝
 /// @param session - 当前模型会话
 /// @param inverse - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
@@ -613,7 +370,6 @@ fn predict_and_invert(
     workspace: &mut Workspace,
     accelerated: bool,
 ) -> Result<()> {
-    let chunk_steps = workspace.chunk_steps;
     if accelerated {
         let input = TensorRef::from_array_view((SHAPE, workspace.f16_input.as_slice()))?;
         let out = session.run(ort::inputs![input])?;
@@ -623,8 +379,8 @@ fn predict_and_invert(
             inv_window,
             slice,
             &mut workspace.pcm,
-            &mut workspace.slots,
-            chunk_steps,
+            &mut workspace.buf,
+            &mut workspace.scratch,
         )
     } else {
         let input = TensorRef::from_array_view((SHAPE, workspace.f32_input.as_slice()))?;
@@ -635,8 +391,8 @@ fn predict_and_invert(
             inv_window,
             slice,
             &mut workspace.pcm,
-            &mut workspace.slots,
-            chunk_steps,
+            &mut workspace.buf,
+            &mut workspace.scratch,
         )
     }
 }
@@ -671,15 +427,7 @@ fn main() -> Result<()> {
     let scratch_len = forward
         .get_inplace_scratch_len()
         .max(inverse.get_inplace_scratch_len());
-    // 选取整除 STEPS(256) 且为 TILE(16) 整数倍的并行度，预留核心避免抢占 UI 与音频线程
-    let fft_threads = std::thread::available_parallelism()
-        .map(|n| match n.get() {
-            0..=2 => 1,
-            3..=5 => 2,
-            _ => 4,
-        })
-        .unwrap_or(2);
-    let mut workspace = Workspace::new(scratch_len, fft_threads, accelerated);
+    let mut workspace = Workspace::new(scratch_len, accelerated);
     let half_window: Vec<f32> = (0..FFT)
         .map(|i| 0.5 * (0.5 - 0.5 * (i as f32 * std::f32::consts::TAU / FFT as f32).cos()))
         .collect();
@@ -717,7 +465,6 @@ fn main() -> Result<()> {
                 drop(engine);
                 engine = session(&path, false)?;
                 workspace.switch_to_f32();
-                // 从原始输入重新计算单精度频谱后走 CPU 兜底
                 let mut pcm_retry = vec![0.; sample_len];
                 for (dst, src) in pcm_retry
                     .iter_mut()

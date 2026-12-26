@@ -155,11 +155,11 @@ export const useSettingsStore = defineStore(
       playerBgRenderer: "mesh",
       playerBgFps: 60,
       playerBgFlowSpeed: 2.5,
-      playerBgRenderScale: 0.5,
+      playerBgRenderScale: 1.0,
       playerBgFreezeOnPause: false,
       playerBgBeat: true,
-      playerBgBeatSensitivity: 1.0,
-      playerBgBeatIntensity: 1.0,
+      playerBgBeatSensitivity: 1.5,
+      playerBgBeatIntensity: 1.5,
       playerBgBeatSmoothing: 0.5,
       playerBgScrimStrength: 1.0,
       playerBgWarpStrength: 1.0,
@@ -655,11 +655,12 @@ export const useSettingsStore = defineStore(
               ? player.playerBgColorExtraction
               : 1.0;
         }
-        if (!["native", "high", "performance"].includes(player.playerBgDetailLevel)) {
-          player.playerBgDetailLevel = "native";
-        }
-        if (!["standard", "expressive"].includes(player.playerBgStyle)) {
-          player.playerBgStyle = "standard";
+        // 仅保留与原生 Apple Music 一致的单一细节预设与标准风格
+        player.playerBgDetailLevel = "native";
+        player.playerBgStyle = "standard";
+        // 旧默认 0.5 缩放会导致分界线锯齿，迁移到 1.0 原生缩放
+        if (player.playerBgRenderScale === 0.5) {
+          player.playerBgRenderScale = 1.0;
         }
         const isImmersiveMode = (val: unknown): val is ImmersiveCoverMode =>
           val === "always" || val === "dynamic" || val === "off";

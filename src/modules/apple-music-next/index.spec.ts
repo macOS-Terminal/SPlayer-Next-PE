@@ -5,6 +5,7 @@ import {
   DEVICE_PROFILE_IDS,
   DEVICE_PROFILES,
   computeNativeEnv,
+  getDefaultPresetIndices,
   getSceneIntensity,
   resolveAppleMusicNextScene,
 } from "./config";
@@ -168,18 +169,29 @@ describe("四状态 × 三机型配置表与 env_select 原生常量", () => {
     expect(pa).toMatchObject({ saturation: 2.4, blurRadius: 160 });
     const la = computeNativeEnv("standard", 0.2, 2034, 1398);
     expect(la).toMatchObject({ isWide: true, saturation: 2.9, blurRadius: 200 });
-    const ex = computeNativeEnv("expressive", 0.2, 2034, 1398);
-    expect(ex).toMatchObject({
-      isWide: false,
-      saturation: 2.4,
-      blurRadius: 50,
-      motionSpeed: 2.0,
-      secondaryLayerScale: 0.5,
-    });
+    // 灵动风格已移除，仅保留与原生一致的 standard 单一预设
+    expect(getDefaultPresetIndices("iPhone19,7", 2703)).toEqual({ compact: 1, wide: 1 });
+    expect(getDefaultPresetIndices("iPad17,3", 9999)).toEqual({ compact: 1, wide: 1 });
   });
 });
 
 describe("Pinch 网格与 32³ 原生 LUT", () => {
+  it("细分邻接边去重，cg 基准网格无任何三角形翻转（消除边缘撕裂）", () => {
+    for (const kind of ["compact", "wide"] as const) {
+      const m = buildPinchMesh(1, kind);
+      const stride = 16;
+      for (let k = 0; k < m.indices.length; k += 3) {
+        const a = m.indices[k] * stride;
+        const b = m.indices[k + 1] * stride;
+        const c = m.indices[k + 2] * stride;
+        const j =
+          (m.vertices[b] - m.vertices[a]) * (m.vertices[c + 1] - m.vertices[a + 1]) -
+          (m.vertices[b + 1] - m.vertices[a + 1]) * (m.vertices[c] - m.vertices[a]);
+        expect(j).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("compact 与 wide 网格拓扑尺寸和原生一致，缓存命中复用引用", () => {
     const c = buildPinchMesh(0, "compact");
     expect(c.N).toBe(5);

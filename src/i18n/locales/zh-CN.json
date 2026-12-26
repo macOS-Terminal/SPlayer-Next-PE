@@ -1877,7 +1877,7 @@
     },
     "playerBgRenderScale": {
       "label": "渲染缩放",
-      "description": "适当提高可减少分界线锯齿、画面更细腻，但会增加显卡压力"
+      "description": "1.0 与原生 Apple Music 一致；调低到 0.5 可显著降低显卡开销，调高到 2 减少边缘锯齿"
     },
     "playerBgFps": {
       "label": "动画帧率",
@@ -1889,7 +1889,7 @@
     },
     "playerBgBeat": {
       "label": "背景跳动",
-      "description": "使流体背景随音乐低频节拍产生脉动效果"
+      "description": "使动态背景随真实三频段音频能量产生脉动效果（默认开启）"
     },
     "playerBgTitaniumPaletteAlgorithm": {
       "label": "取色算法",
@@ -1917,26 +1917,20 @@
       "label": "抖动",
       "description": "叠加极弱噪声消除颗粒产生的色带"
     },
-    "playerBgStyle": {
-      "label": "动态风格",
-      "description": "切换标准与灵动两种 AM 动态背景风格",
-      "standard": "标准（原生）",
-      "expressive": "灵动"
-    },
     "playerBgDetailLevel": {
       "label": "渲染细节",
-      "description": "控制离屏模糊纹理分辨率，原生档与实机保持一致",
+      "description": "固定为与 iOS/iPadOS 原生一致的离屏纹理规格",
       "native": "原生（推荐）",
       "high": "高清晰",
       "performance": "性能优先"
     },
     "playerBgBeatSensitivity": {
       "label": "节拍灵敏度",
-      "description": "缩放三频段能量响应灵敏度（1.0 为原版）"
+      "description": "缩放三频段能量响应灵敏度（1.5 为实机最佳可见度）"
     },
     "playerBgBeatIntensity": {
       "label": "节拍强度",
-      "description": "调节背景随音乐律动缩放的幅度（1.0 为原版）"
+      "description": "调节背景随音乐律动缩放的幅度（1.5 为实机最佳可见度）"
     },
     "playerBgBeatSmoothing": {
       "label": "节拍平滑度",

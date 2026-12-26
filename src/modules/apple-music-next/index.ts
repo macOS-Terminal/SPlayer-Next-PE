@@ -440,7 +440,8 @@ export class AppleMusicNext implements AppleMusicNextInstance {
     const cssW = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const cssH = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    const scaleFactor = this.params.detailLevel === "native" ? 1 : this.params.renderScale;
+    // 原生细节档下仍遵循渲染缩放：1.0 = 原生像素，0.5 = 低开销，2 = 高细腻
+    const scaleFactor = this.params.renderScale;
     const drawableW = Math.max(1, Math.round(cssW * dpr * scaleFactor));
     const drawableH = Math.max(1, Math.round(cssH * dpr * scaleFactor));
     return { cssW, cssH, drawableW, drawableH };

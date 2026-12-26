@@ -85,8 +85,10 @@ const subdivideOnce = (input: MeshTopology): MeshTopology => {
     info.faceIndices.push(faceIdx);
     if (!incidentEdges.has(a)) incidentEdges.set(a, []);
     if (!incidentEdges.has(b)) incidentEdges.set(b, []);
-    incidentEdges.get(a)!.push(key);
-    incidentEdges.get(b)!.push(key);
+    // 同一条边可能被两个相邻面各注册一次，邻接边表必须去重，
+    // 否则内部顶点 n 翻倍、Catmull-Clark 权重失衡，细分网格错位并产生三角形翻转（边缘撕裂）
+    if (!incidentEdges.get(a)!.includes(key)) incidentEdges.get(a)!.push(key);
+    if (!incidentEdges.get(b)!.includes(key)) incidentEdges.get(b)!.push(key);
     return key;
   };
 

@@ -309,7 +309,8 @@ export class AppleMusicNextGpuPipeline {
     detail: AppleMusicNextDetailLevel,
   ): void {
     const gl = this.gl;
-    const divisor = detail === "high" ? 2 : detail === "performance" ? 8 : 4;
+    void detail; // 仅原生 1/4 离屏规格
+    const divisor = 4;
     const w =
       drawableWidth >= 4 && drawableHeight >= 4
         ? Math.max(1, Math.trunc(drawableWidth / divisor))
@@ -393,8 +394,13 @@ export class AppleMusicNextGpuPipeline {
     return next;
   }
 
+  private gaussianWeightCache = new Map<string, { weights: Float32Array; radius: number }>();
+
   private computeGaussianWeights(sigma: number): { weights: Float32Array; radius: number } {
     const effectiveSigma = Math.max(0.01, sigma);
+    const key = effectiveSigma.toFixed(3);
+    const cached = this.gaussianWeightCache.get(key);
+    if (cached) return cached;
     const radius = Math.min(32, Math.max(1, Math.ceil(effectiveSigma * 3)));
     const weights = new Float32Array(33);
     let total = 0;
@@ -404,7 +410,10 @@ export class AppleMusicNextGpuPipeline {
       total += i === 0 ? w : 2 * w;
     }
     for (let i = 0; i <= radius; i++) weights[i] /= total;
-    return { weights, radius };
+    const result = { weights, radius };
+    if (this.gaussianWeightCache.size >= 64) this.gaussianWeightCache.clear();
+    this.gaussianWeightCache.set(key, result);
+    return result;
   }
 
   /**
