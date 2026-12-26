@@ -14,8 +14,8 @@ import {
   isDolbyAtmosQuality,
   shouldShowPlayerQualityBadge,
 } from "@/utils/quality";
-import losslessBadgeUrl from "@/assets/icons/lossless-badge.png";
-import hiresLosslessBadgeUrl from "@/assets/icons/hires-lossless-badge.png";
+import losslessBadgeUrl from "@/assets/icons/lossless-badge.svg?url";
+import hiresLosslessBadgeUrl from "@/assets/icons/hires-lossless-badge.svg?url";
 import { usePlaylistPicker } from "@/composables/usePlaylistPicker";
 import { useDownload } from "@/composables/useDownload";
 import { useTrackMenu } from "@/composables/useTrackMenu";

@@ -11,8 +11,8 @@ import {
   isDolbyAtmosQuality,
   shouldShowPlayerQualityBadge,
 } from "@/utils/quality";
-import losslessBadgeUrl from "@/assets/icons/lossless-badge.png";
-import hiresLosslessBadgeUrl from "@/assets/icons/hires-lossless-badge.png";
+import losslessBadgeUrl from "@/assets/icons/lossless-badge.svg?url";
+import hiresLosslessBadgeUrl from "@/assets/icons/hires-lossless-badge.svg?url";
 import { canNavigateToResource, type ResourceNavigationTarget } from "@/utils/navigate";
 import { getValidArtists } from "@shared/utils/track";
 import { usePlayerResources } from "@/components/player/usePlayerResources";
