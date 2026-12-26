@@ -292,6 +292,18 @@ export declare const LiquidGlassUI: {
     setSelected?: (idx: number) => void;
     resetThemeCache?: () => void;
   };
+  GlassSegmentedControl(opts?: {
+    binding?: State<number>;
+    tabs?: TabItem[];
+    sidebarTitle?: string;
+    bare?: boolean;
+    hideBody?: boolean;
+    onSelect?: (idx: number, tab: TabItem) => void;
+    onSidebarToggle?: (open: boolean) => void;
+  }): View & {
+    setSelected?: (idx: number) => void;
+    resetThemeCache?: () => void;
+  };
   showAlert(opts: AlertOptions): { close: () => void };
   GlassAlert(opts: AlertOptions): {
     open: (anchor?: HTMLElement | null) => void;

@@ -127,10 +127,10 @@ const lyricFontSize = computed(() => {
       ? settings.lyric.portraitFontSize
       : settings.lyric.fontSize;
   if (props.portrait) {
-    // 竖屏下将默认 48 字号校准为正版 iPhone Apple Music 视觉比例（390px 视口约 27–28px）
+    // 竖屏下按视口宽度将默认 48 字号对齐正版 Apple Music 视觉体量（约 8.8vw，390px 约 34px，525px 约 46px）
     return settings.lyric.adaptiveFontSize
-      ? `clamp(14px, calc((${mainSize} / 48) * (13.5px + 3.5vw)), ${Math.round(mainSize * 0.95)}px)`
-      : `${Math.round(mainSize * 0.58)}px`;
+      ? `clamp(18px, calc((${mainSize} / 48) * 8.8vw), ${Math.round(mainSize * 1.45)}px)`
+      : `${Math.round(mainSize * 0.9)}px`;
   }
   return settings.lyric.adaptiveFontSize
     ? `clamp(24px, calc(${mainSize} / 860 * 100vh), ${Math.round(mainSize * 1.15)}px)`
@@ -147,8 +147,8 @@ const lyricSubFontSize = computed(() => {
       : settings.lyric.translationFontSize;
   if (props.portrait) {
     return settings.lyric.adaptiveFontSize
-      ? `clamp(11px, calc((${subSize} / 24) * (7.5px + 1.9vw)), 36px)`
-      : `${Math.round(subSize * 0.62)}px`;
+      ? `clamp(13px, calc((${subSize} / 24) * 4.5vw), ${Math.round(subSize * 1.5)}px)`
+      : `${Math.round(subSize * 0.9)}px`;
   }
   return settings.lyric.adaptiveFontSize
     ? `max(12px, calc(${subSize} / 860 * 100vh))`

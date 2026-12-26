@@ -16,6 +16,9 @@ const DEFAULT_GUIDE_VOCAL_LEVEL = 0.12;
 /** 开启状态下保持上游分离管线常热的最小偏向值 */
 const ACTIVE_MIN_BALANCE = -0.01;
 
+/** 拖动 K 歌胶囊时的 IPC 节流间隔（ms），避免高频拖动手势引发主进程广播风暴 */
+const IPC_PACING_MS = 32;
+
 /**
  * 将 K歌滑块位置映射为上游人声平衡值（-1 为纯伴奏，0 为原声）
  * @param enabled - 是否处于 K歌模式
@@ -47,6 +50,12 @@ export const useKaraokeVocal = () => {
   let ipcInFlight = false;
   let pendingBalance: number | null = null;
   let lastSentKey = "";
+  let lastIpcAt = 0;
+  let paceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onScopeDispose(() => {
+    clearTimeout(paceTimer);
+  });
 
   /**
    * 将主进程推送的人声平衡状态同步到本地 K歌滑块
@@ -84,7 +93,7 @@ export const useKaraokeVocal = () => {
     void refreshState();
   }
 
-  /** 串行合并队列：快速拖动时仅保留最新目标值，避免 IPC 乱序与积压 */
+  /** 串行合并队列：快速拖动时仅保留最新目标值并节流发送，避免 IPC 积压与界面迟钝 */
   const flushIpc = async (): Promise<void> => {
     const api = window.api?.vocalBalance;
     if (!api || ipcInFlight) return;
@@ -96,6 +105,7 @@ export const useKaraokeVocal = () => {
         const key = next.toFixed(4);
         if (key === lastSentKey) continue;
         try {
+          lastIpcAt = performance.now();
           await api.setBalance(next);
           lastSentKey = key;
         } catch {
@@ -110,6 +120,15 @@ export const useKaraokeVocal = () => {
             }
           }
         }
+        if (pendingBalance !== null) {
+          const wait = IPC_PACING_MS - (performance.now() - lastIpcAt);
+          if (wait > 4) {
+            await new Promise<void>((resolve) => {
+              clearTimeout(paceTimer);
+              paceTimer = setTimeout(resolve, wait);
+            });
+          }
+        }
       }
     } finally {
       ipcInFlight = false;
@@ -118,12 +137,31 @@ export const useKaraokeVocal = () => {
   };
 
   /**
-   * 入队下发目标人声平衡值
+   * 入队下发目标人声平衡值（开关切换立即执行，连续拖动按 32ms 合并节流）
    * @param balance - 上游人声平衡值（-1..0）
+   * @param immediate - 是否跳过节流立即发送
    */
-  const queueBalance = (balance: number): Promise<void> => {
+  const queueBalance = (balance: number, immediate = false): Promise<void> => {
     pendingBalance = balance;
-    return flushIpc();
+    if (immediate) {
+      clearTimeout(paceTimer);
+      paceTimer = undefined;
+      return flushIpc();
+    }
+    if (ipcInFlight) return Promise.resolve();
+    const wait = IPC_PACING_MS - (performance.now() - lastIpcAt);
+    if (wait <= 4) {
+      clearTimeout(paceTimer);
+      paceTimer = undefined;
+      return flushIpc();
+    }
+    if (!paceTimer) {
+      paceTimer = setTimeout(() => {
+        paceTimer = undefined;
+        void flushIpc();
+      }, wait);
+    }
+    return Promise.resolve();
   };
 
   /**
@@ -158,7 +196,7 @@ export const useKaraokeVocal = () => {
     if (clamped < 0.985) lastGuideSlider = clamped;
     sliderValue.value = clamped;
     enabled.value = true;
-    await queueBalance(mapKaraokeSliderToBalance(true, clamped));
+    await queueBalance(mapKaraokeSliderToBalance(true, clamped), true);
   };
 
   /**
@@ -188,7 +226,7 @@ export const useKaraokeVocal = () => {
   /** 关闭人声分离并恢复原曲 */
   const disable = (): void => {
     enabled.value = false;
-    void queueBalance(0);
+    void queueBalance(0, true);
   };
 
   watch(

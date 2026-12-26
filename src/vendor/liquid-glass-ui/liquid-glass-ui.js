@@ -1157,6 +1157,63 @@
       const padLensMap = buildGlasmioLensMap(172, 104, 52, 0.10, 0.15, 36, 9);
       const swLensMap = buildGlasmioLensMap(192, 128, 38.3, 0.18, 0.30, 36, 9);
 
+      // C) Exact FlClash prism_ui (shaders/liquid_glass.frag L438-455) optical profiles:
+      //    1) Raised backdrop lens (LiquidGlassStyle.lens: refraction=-4.3, bevel=5.5, dispersion=0)
+      //    2) Foreground LensContent (LiquidGlassStyle.lensContent: refraction=+8.0, bevel=11.2, dispersion=1.5)
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / Math.max(1e-6, e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const buildPrismLensMap = (w, h, refH, refractionDp, bevelDp) => {
+        bgcv.width = w; bgcv.height = h;
+        const hw = w * 0.5, hh = h * 0.5, radB = hh, shB = Math.max(0, hw - radB);
+        const pxPerDp = h / refH;
+        const halfMinorDp = refH * 0.5;
+        const dxArr = new Float32Array(w * h);
+        const dyArr = new Float32Array(w * h);
+        let maxAbs = 0.001;
+        for (let y = 0; y < h; y++) {
+          const py = y + 0.5 - hh;
+          for (let x = 0; x < w; x++) {
+            const px = x + 0.5 - hw;
+            const [sdPx, nx, ny] = capSdfNormal(px, py, shB, radB);
+            if (sdPx <= 0.5) {
+              const insetDp = Math.max(0, -sdPx) / pxPerDp;
+              let dxDp = 0, dyDp = 0;
+              if (refractionDp < 0) {
+                const amp = (-refractionDp) * smoothstep(0, bevelDp, insetDp) * (1.0 - smoothstep(bevelDp, halfMinorDp, insetDp));
+                dxDp = nx * amp;
+                dyDp = ny * amp;
+              } else {
+                const rise = clamp(1.0 - insetDp / bevelDp, 0, 1);
+                const depth = Math.min(refractionDp, halfMinorDp) * (1.0 - Math.sqrt(Math.max(0, 1.0 - rise * rise)));
+                dxDp = -nx * depth;
+                dyDp = -ny * depth;
+              }
+              const pIdx = y * w + x;
+              dxArr[pIdx] = dxDp;
+              dyArr[pIdx] = dyDp;
+              const adx = Math.abs(dxDp), ady = Math.abs(dyDp);
+              if (adx > maxAbs) maxAbs = adx;
+              if (ady > maxAbs) maxAbs = ady;
+            }
+          }
+        }
+        const img = bgctx.createImageData(w, h);
+        const d = img.data;
+        for (let i = 0; i < w * h; i++) {
+          const idx = i * 4;
+          d[idx] = clamp(Math.round(128 + (dxArr[i] / maxAbs) * 127), 0, 255);
+          d[idx + 1] = clamp(Math.round(128 + (dyArr[i] / maxAbs) * 127), 0, 255);
+          d[idx + 2] = 128;
+          d[idx + 3] = 255;
+        }
+        bgctx.putImageData(img, 0, 0);
+        return { url: bgcv.toDataURL('image/png'), scale: 2 * maxAbs };
+      };
+      const flSegBgMap = buildPrismLensMap(180, 114, 56.57, -4.3, 5.5);
+      const flSegContentMap = buildPrismLensMap(180, 114, 56.57, 8.0, 11.2);
+
       const appendDispFilter = (id, url, fw, fh, dispScale, useObjBox = true, chromatic = false) => {
         const f = document.createElementNS(ns, 'filter');
         f.setAttribute('id', id);
@@ -1228,6 +1285,9 @@
       appendDispFilter('lgDockLensBg', dockLensMap.url, 96, 59, Number(dockLensMap.scale.toFixed(2)), true, true);
       appendDispFilter('lgPadLensBg', padLensMap.url, 86, 52, Number(padLensMap.scale.toFixed(2)), true, true);
       appendDispFilter('lgSwitchLensBg', swLensMap.url, 58, 38.3, Number(swLensMap.scale.toFixed(2)), true, false);
+      // FlClash prism_ui SegmentedControl thumb: dispersion = 0 on backdrop, subtle chromatic dispersion on foreground LensContent
+      appendDispFilter('lgFlSegLensBg', flSegBgMap.url, 120, 56.57, Number(flSegBgMap.scale.toFixed(2)), true, false);
+      appendDispFilter('lgFlSegContentRefract', flSegContentMap.url, 120, 56.57, Number(flSegContentMap.scale.toFixed(2)), false, true);
     }
     defsEl.appendChild(frag);
   }
@@ -3159,7 +3219,9 @@
   }
 
   /* ============================================================================
-     iPadOS 26 Floating Liquid Glass Tab Bar (Pure Floating Pill + Q-Bounce Lens)
+     FlClash prism_ui SegmentedControl (1:1 Physics & Optics + Live Responsive
+     Track Height for Compact / Portrait Tabs)
+     Exported as GlassPadTabBar (and alias GlassSegmentedControl)
      ============================================================================ */
   function GlassPadTabBar(opts = {}) {
     ensureInit();
@@ -3171,230 +3233,403 @@
       { label: '广播' },
       { label: '搜索' },
     ];
+    const count = Math.max(1, tabs.length);
+
+    // FlClash prism_ui/lib/segmented_control.dart spring & geometry constants
+    const TRACK_H = 48;
+    const INSET = 3;
+    const BASE_THUMB_H = TRACK_H - INSET * 2;
+    const RATIO = 36 / 28;
+    const LIFT_X = 10 * RATIO;
+    const LIFT_Y = 7 * RATIO;
+    const REACH = 10;
+    const LIFT_DISTANCE = 25 * RATIO;
+    const STRETCH_GAIN = 1.2e-4;
+    const STRETCH_AREA = 1.07;
+    const LIFT_K = 600, LIFT_C = 48;
+    const FOLLOW_K = 500, FOLLOW_C = 39;
+    const SLIDE_K = 240.25, SLIDE_C = 26.35;
+    const WIDTH_K = 320, WIDTH_C = 32;
+    const STRETCH_K = 162, STRETCH_C = 7.6;
+    const DIM_K = 169, DIM_C = 26;
+    const MAX_SUBSTEP = 0.004;
 
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const evOpts = ac ? { signal: ac.signal } : undefined;
-    const stage = document.createElement('div'); stage.className = 'lg-pad-stage' + ((opts.bare || opts.hideBody) ? ' bare' : '');
-    const topBar = document.createElement('div'); topBar.className = 'lg-pad-top';
-    const pill = document.createElement('div'); pill.className = 'lg-pad-pill';
-    applyGlass(pill, 'lgPadPill');
 
-    // Glasmio dual-layer accent portal architecture (identical to iPhone GlassTabBar)
-    const baseRow = document.createElement('div'); baseRow.className = 'lg-pad-tabs-base';
-    const lens = document.createElement('div'); lens.className = 'lg-pad-lens';
-    const lensRefract = document.createElement('div'); lensRefract.className = 'lg-pad-lens-refract';
-    const lensRow = document.createElement('div'); lensRow.className = 'lg-pad-lens-grid';
+    const stage = document.createElement('div');
+    stage.className = 'lg-pad-stage' + ((opts.bare || opts.hideBody) ? ' bare' : '');
+    const topBar = document.createElement('div');
+    topBar.className = 'lg-pad-top';
+
+    const track = document.createElement('div');
+    track.className = 'lg-flseg-track';
+    track.setAttribute('role', 'tablist');
+    applyGlass(track, 'lgPadPill');
+
+    const baseRow = document.createElement('div');
+    baseRow.className = 'lg-flseg-base';
+
+    const thumb = document.createElement('div');
+    thumb.className = 'lg-flseg-thumb';
+    const thumbFill = document.createElement('div');
+    thumbFill.className = 'lg-flseg-fill';
+    const thumbRim = document.createElement('div');
+    thumbRim.className = 'lg-flseg-rim';
+
+    const lensRefract = document.createElement('div');
+    lensRefract.className = 'lg-flseg-lens-refract';
+    const lensRow = document.createElement('div');
+    lensRow.className = 'lg-flseg-lens-labels';
     lensRefract.appendChild(lensRow);
-    lens.appendChild(lensRefract);
-    pill.append(baseRow, lens);
 
-    const body = document.createElement('div'); body.className = 'lg-pad-body';
+    thumb.append(thumbFill, lensRefract, thumbRim);
+    track.append(baseRow, thumb);
+
+    const body = document.createElement('div');
+    body.className = 'lg-pad-body';
     const bodyTitle = document.createElement('div');
     bodyTitle.style.cssText = 'font-family:var(--lg-sf-display);font-size:22px;font-weight:700;margin-bottom:6px;';
     const bodyDesc = document.createElement('div');
     bodyDesc.style.cssText = 'font-size:13.5px;color:var(--lg-sub);line-height:1.55;max-width:520px;margin:0 auto;';
     body.append(bodyTitle, bodyDesc);
 
-    let sel = binding ? clamp(binding.value, 0, tabs.length - 1) : 0;
-    let hoverIdx = sel, down = false, lastX = 0, prevSign = 0, tapTimer = 0, impactFired = true;
-    const baseTabEls = [], lensTabEls = [];
-    const lxS = new Spring(0, 340, 23), lwS = new Spring(72, 340, 23);
-    const liftS = new Spring(0, 560, 26), jxS = new Spring(1, 300, 15), jyS = new Spring(1, 300, 15);
-    let lastK = '', lastLg = null, smoothPadSpeed = 0;
+    let sel = binding ? clamp(binding.value, 0, count - 1) : 0;
+    const baseTabEls = [];
+    const lensTabEls = [];
+    const dimVals = new Float32Array(count).fill(1);
+    const dimVels = new Float32Array(count).fill(0);
 
-    function syncSelected(hideBaseSel = true) {
-      for (let i = 0; i < baseTabEls.length; i++) {
-        baseTabEls[i].classList.toggle('active', i === sel);
-        baseTabEls[i].style.opacity = (hideBaseSel && i === sel) ? '0' : '';
-        lensTabEls[i].classList.toggle('active', i === sel);
-      }
-    }
+    tabs.forEach((t, i) => {
+      const bte = document.createElement('div');
+      bte.className = 'lg-flseg-seg' + (i === sel ? ' active' : '');
+      bte.setAttribute('role', 'tab');
+      bte.setAttribute('aria-selected', i === sel ? 'true' : 'false');
+      bte.textContent = t.label;
+      baseRow.appendChild(bte);
+      baseTabEls.push(bte);
+
+      const lte = document.createElement('div');
+      lte.className = 'lg-flseg-seg' + (i === sel ? ' active' : '');
+      lte.textContent = t.label;
+      lensRow.appendChild(lte);
+      lensTabEls.push(lte);
+    });
+
     function syncBody() {
       const t = tabs[sel];
       bodyTitle.textContent = t.label;
-      bodyDesc.textContent = t.description || `当前处于 iPadOS 26「${t.label}」视图。按住并左右拖动上方液态玻璃悬浮标签栏，可体验与 iOS 26 底栏同款的 Glasmio 双级内壁反射透镜滑行与松手切换效果。`;
+      bodyDesc.textContent = t.description || `当前处于 FlClash「${t.label}」视图。按住滑块拖动或点击远距标签，可体验 prism_ui 4ms 子步弹簧、恒定面积速度挤压拉伸与透明凸透镜抬升折射。`;
     }
-    function targetMetrics(idx) {
-      const el = baseTabEls[idx];
-      if (!el) return { x: 0, w: 56 };
-      return { x: el.offsetLeft, w: Math.max(40, el.offsetWidth) };
+
+    let trackW = 0;
+    let tabCenters = new Float32Array(count);
+    let tabWidths = new Float32Array(count);
+    let x = 0, vx = 0;
+    let wCur = 64, vw = 0;
+    let lift = 0, vlift = 0;
+    let stretch = 1, vstretch = 0;
+    let dragging = false, grab = 0, dragGoal = 0, pressedIdx = -1, downLocalX = 0;
+    let initializedPos = false;
+    let lastK = '', lastGlassActive = null, lastThemeLight = null;
+    let curLensW = 64;
+
+    const centerOf = (i) => tabCenters[clamp(i, 0, count - 1)] || 0;
+    const widthOf = (i) => tabWidths[clamp(i, 0, count - 1)] || 64;
+
+    function indexAt(px) {
+      let best = 0, bestDist = 1e9;
+      for (let i = 0; i < count; i++) {
+        const d = Math.abs(px - tabCenters[i]);
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+      return best;
     }
+
+    function measureTrack(snapIfNeeded = false) {
+      const tw = track.clientWidth;
+      if (tw <= 0) return false;
+      let changed = Math.abs(tw - trackW) > 0.5;
+      trackW = tw;
+      for (let i = 0; i < count; i++) {
+        const el = baseTabEls[i];
+        const ew = Math.max(36, el.offsetWidth);
+        const ec = INSET + el.offsetLeft + ew * 0.5;
+        if (Math.abs(ew - tabWidths[i]) > 0.5 || Math.abs(ec - tabCenters[i]) > 0.5) changed = true;
+        tabWidths[i] = ew;
+        tabCenters[i] = ec;
+      }
+      if (!initializedPos || (snapIfNeeded && !dragging && Math.abs(vx) < 0.1)) {
+        x = centerOf(sel);
+        vx = 0;
+        wCur = widthOf(sel);
+        vw = 0;
+        initializedPos = true;
+      }
+      if (changed) lastK = '';
+      return true;
+    }
+
+    function syncSelectedAria() {
+      for (let i = 0; i < count; i++) {
+        const isSel = i === sel;
+        baseTabEls[i].classList.toggle('active', isSel);
+        baseTabEls[i].setAttribute('aria-selected', isSel ? 'true' : 'false');
+        lensTabEls[i].classList.toggle('active', isSel);
+      }
+    }
+
     function commitTab(idx) {
-      const next = clamp(idx, 0, tabs.length - 1);
+      const next = clamp(idx, 0, count - 1);
       if (next !== sel) {
         sel = next;
-        syncSelected(!lastLg);
+        syncSelectedAria();
         syncBody();
         if (binding) binding.value = sel;
         if (opts.onSelect) opts.onSelect(sel, tabs[sel]);
       }
-      const m = targetMetrics(sel);
-      lxS.set(m.x); lwS.set(m.w);
       wake();
     }
 
-    tabs.forEach((t, i) => {
-      const bte = document.createElement('div');
-      bte.className = 'lg-pad-tab' + (i === sel ? ' active' : '');
-      bte.textContent = t.label;
-      baseRow.appendChild(bte); baseTabEls.push(bte);
-      const lte = document.createElement('div');
-      lte.className = 'lg-pad-tab' + (i === sel ? ' active' : '');
-      lte.textContent = t.label;
-      lensRow.appendChild(lte); lensTabEls.push(lte);
-    });
-    syncSelected(true);
     const unsubBind = binding ? binding.subscribe((v) => { if (v !== sel) commitTab(v); }) : null;
 
-    function idxFromX(clientX) {
-      let best = 0, bestDist = 1e9;
-      baseTabEls.forEach((el, i) => {
-        const r = el.getBoundingClientRect();
-        const d = Math.abs(clientX - (r.left + r.width * 0.5));
-        if (d < bestDist) { bestDist = d; best = i; }
-      });
-      return best;
-    }
-
-    pill.addEventListener('pointerdown', (e) => {
+    track.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
-      e.preventDefault(); clearTimeout(tapTimer);
-      down = true; liftS.k = 560; liftS.c = 26; liftS.set(1); lastX = e.clientX; prevSign = 0;
-      try { pill.setPointerCapture(e.pointerId); } catch (_) {}
-      hoverIdx = idxFromX(e.clientX);
-      const m = targetMetrics(hoverIdx);
-      lxS.set(m.x); lwS.set(m.w);
-      wake();
-    });
-    pill.addEventListener('pointermove', (e) => {
-      if (!down) return;
-      const dx = e.clientX - lastX; lastX = e.clientX;
-      const absDx = Math.abs(dx);
-      const sign = dx > 3 ? 1 : (dx < -3 ? -1 : 0);
-      if (sign !== 0 && prevSign !== 0 && sign !== prevSign && absDx > 4) { jxS.vel -= 2.4; jyS.vel += 2.4; }
-      if (sign !== 0) prevSign = sign;
-      const fastDrag = clamp((absDx - 4) / 36, 0, 0.16);
-      jxS.set(1 + fastDrag); jyS.set(1 - fastDrag * 0.72);
-      const nextH = idxFromX(e.clientX);
-      if (nextH !== hoverIdx) { hoverIdx = nextH; impactFired = false; }
-      const br = baseRow.getBoundingClientRect();
-      const m = targetMetrics(hoverIdx);
-      lxS.set(clamp(e.clientX - br.left - m.w * 0.5, 0, Math.max(0, br.width - m.w)));
-      lwS.set(m.w);
-      wake();
-    });
-    const relPad = (ev) => {
-      if (!down) return;
-      down = false;
-      const cancelled = ev && (ev.type === 'pointercancel' || ev.type === 'lostpointercapture');
-      if (!cancelled) commitTab(hoverIdx);
-      else { hoverIdx = sel; const m = targetMetrics(sel); lxS.set(m.x); lwS.set(m.w); }
-      tapTimer = setTimeout(() => { liftS.k = 210; liftS.c = 21; liftS.set(0); jxS.set(1); jyS.set(1); wake(); }, 45);
-      wake();
-    };
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => pill.addEventListener(ev, relPad, evOpts));
-
-    const padTick = () => {
-      const lift = clamp(liftS.v, 0, 1.15);
-      const pressFrac = clamp(lift, 0, 1.0);
-      const speedX = Math.abs(lxS.vel);
-      smoothPadSpeed += (speedX - smoothPadSpeed) * 0.28;
-      const velNorm = clamp((smoothPadSpeed - 35) / 620, 0, 1);
-      if (!impactFired && Math.abs(lxS.t - lxS.v) < 12 && speedX > 240) {
-        impactFired = true;
-        const imp = clamp((speedX - 200) / 580, 0.35, 1.35);
-        jxS.vel -= 3.0 * imp; jyS.vel += 3.5 * imp;
-      }
-      const baseSx = lerp(1.0, lerp(1.16, 1.30, velNorm), pressFrac);
-      const baseSy = lerp(1.0, lerp(1.26, 1.14, velNorm), pressFrac);
-      const sx = clamp(baseSx * jxS.v, 0.90, 1.38);
-      const sy = clamp(baseSy * jyS.v, 0.90, 1.34);
-      const lgActive = down || lift > 0.035 || speedX > 14 || Math.abs(jxS.v - 1) > 0.015 || Math.abs(jyS.v - 1) > 0.015;
-      const k = `${lxS.v.toFixed(1)}|${lwS.v.toFixed(1)}|${sx.toFixed(3)}|${sy.toFixed(3)}|${pressFrac.toFixed(3)}|${lgActive ? 1 : 0}`;
-      if (k === lastK) return; lastK = k;
-
-      const rowW = Math.max(48, baseRow.clientWidth || 320);
-      const rowH = Math.max(20, baseRow.clientHeight || 42);
-      const curW = Math.max(40, lwS.v);
-      lensRow.style.width = `${rowW}px`;
-      lensRow.style.height = `${rowH}px`;
-
-      const pcx = lxS.v + curW * 0.5;
-      const pcy = rowH * 0.5;
-      const pw = curW * sx;
-      const ph = rowH * sy;
-      const pl = pcx - pw * 0.5;
-      const pt = pcy - ph * 0.5;
-      const pr = Math.min(pw, ph) * 0.5;
-
-      lens.style.width = `${pw.toFixed(2)}px`;
-      lens.style.height = `${ph.toFixed(2)}px`;
-      lens.style.borderRadius = `${pr.toFixed(2)}px`;
-      lens.style.transform = `translate3d(${pl.toFixed(2)}px, ${pt.toFixed(2)}px, 0)`;
-      lens.style.setProperty('--lens-lift', pressFrac.toFixed(3));
-
-      const isLightNow = globalTheme === 'light' || document.body.classList.contains('light');
-      if (pressFrac > 0.01) {
-        lens.style.boxShadow = isLightNow
-          ? `0 ${(6 * pressFrac).toFixed(1)}px ${(18 * pressFrac).toFixed(1)}px rgba(0, 0, 0, ${(0.12 * pressFrac).toFixed(3)}), 0 ${(1.5 * pressFrac).toFixed(1)}px ${(4 * pressFrac).toFixed(1)}px rgba(0, 0, 0, ${(0.06 * pressFrac).toFixed(3)})`
-          : `0 ${(8 * pressFrac).toFixed(1)}px ${(24 * pressFrac).toFixed(1)}px rgba(0, 0, 0, ${(0.28 * pressFrac).toFixed(3)})`;
+      e.preventDefault();
+      measureTrack(false);
+      const rect = track.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      downLocalX = localX;
+      try { track.setPointerCapture(e.pointerId); } catch (_) {}
+      if (Math.abs(localX - x) <= curLensW * 0.5) {
+        dragging = true;
+        grab = localX - x;
+        dragGoal = x;
+        pressedIdx = -1;
       } else {
-        lens.style.boxShadow = 'none';
+        const idx = indexAt(localX);
+        pressedIdx = idx !== sel ? idx : -1;
       }
+      wake();
+    }, evOpts);
 
-      const loupe = lerp(1.0, 1.16, pressFrac);
-      const offX = pw * 0.5 - pcx * loupe;
-      const offY = ph * 0.5 - pcy * loupe;
-      lensRow.style.transform = `translate3d(${offX.toFixed(2)}px, ${offY.toFixed(2)}px, 0) scale(${loupe.toFixed(4)})`;
-
-      if (lgActive) {
-        const holePath = `M -40 -40 H ${(rowW + 40).toFixed(0)} V ${(rowH + 40).toFixed(0)} H -40 Z M ${(pl + pr).toFixed(1)} ${pt.toFixed(1)} H ${(pl + pw - pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(pl + pw).toFixed(1)} ${(pt + pr).toFixed(1)} V ${(pt + ph - pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(pl + pw - pr).toFixed(1)} ${(pt + ph).toFixed(1)} H ${(pl + pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${pl.toFixed(1)} ${(pt + ph - pr).toFixed(1)} V ${(pt + pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(pl + pr).toFixed(1)} ${pt.toFixed(1)} Z`;
-        baseRow.style.clipPath = `path(evenodd, '${holePath}')`;
-        syncLensFilterBox('lgPadAccentRefract', pw, ph, 0.56 * ph * pressFrac);
-        setFilterBlend('lgPadLensBg', pressFrac);
+    track.addEventListener('pointermove', (e) => {
+      if (!dragging && pressedIdx === -1) return;
+      const rect = track.getBoundingClientRect();
+      const localX = e.clientX - rect.left;
+      if (!dragging && pressedIdx !== -1 && Math.abs(localX - downLocalX) > 6) {
+        dragging = true;
+        grab = 0;
+        dragGoal = clamp(localX, centerOf(0) - REACH, centerOf(count - 1) + REACH);
+        pressedIdx = -1;
+        wake();
+        return;
       }
-
-      if (lgActive !== lastLg) {
-        lastLg = lgActive;
-        lens.classList.toggle('is-lifted', lgActive);
-        if (lgActive) {
-          ensureTextLensFilters();
-          syncLensFilterBox('lgPadAccentRefract', pw, ph, 0.56 * ph * pressFrac);
-          setFilterBlend('lgPadLensBg', pressFrac);
-          lensRefract.style.filter = 'url(#lgPadAccentRefract)';
-          if (supportsSvgBackdrop) {
-            lens.style.backdropFilter = 'url(#lgPadLensBg) saturate(1.22) brightness(1.08)';
-            lens.style.webkitBackdropFilter = 'url(#lgPadLensBg) saturate(1.22) brightness(1.08)';
-          }
-          syncSelected(false);
-        } else {
-          lensRefract.style.filter = 'none';
-          lens.style.backdropFilter = '';
-          lens.style.webkitBackdropFilter = '';
-          baseRow.style.clipPath = 'none';
-          syncLensFilterBox('lgPadAccentRefract', curW, rowH, 0);
-          setFilterBlend('lgPadLensBg', 0);
-          syncSelected(true);
+      if (dragging) {
+        const minX = centerOf(0) - REACH;
+        const maxX = centerOf(count - 1) + REACH;
+        dragGoal = clamp(localX - grab, minX, maxX);
+        wake();
+      } else if (pressedIdx !== -1) {
+        const inVert = e.clientY >= rect.top - 12 && e.clientY <= rect.bottom + 12;
+        if (!inVert || indexAt(localX) !== pressedIdx) {
+          pressedIdx = -1;
+          wake();
         }
       }
-    };
-    updaters.add(padTick);
+    }, evOpts);
 
-    topBar.appendChild(pill);
+    const onRelease = (e) => {
+      const cancelled = e && (e.type === 'pointercancel' || e.type === 'lostpointercapture' || e.type === 'blur');
+      if (dragging) {
+        dragging = false;
+        if (!cancelled) {
+          commitTab(indexAt(dragGoal));
+        } else {
+          wake();
+        }
+      } else if (pressedIdx !== -1) {
+        const target = pressedIdx;
+        pressedIdx = -1;
+        if (!cancelled) commitTab(target);
+        else wake();
+      }
+    };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => track.addEventListener(ev, onRelease, evOpts));
+    if (typeof window !== 'undefined') window.addEventListener('blur', onRelease, evOpts);
+
+    function advancePhysics(dt) {
+      const steps = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
+      const h = dt / steps;
+      const goal = dragging ? dragGoal : centerOf(sel);
+      const goalW = widthOf(dragging ? indexAt(dragGoal) : sel);
+      const posK = dragging ? FOLLOW_K : SLIDE_K;
+      const posC = dragging ? FOLLOW_C : SLIDE_C;
+
+      for (let s = 0; s < steps; s++) {
+        const liftGoal = (dragging || Math.abs(goal - x) > LIFT_DISTANCE) ? 1 : 0;
+        const alift = LIFT_K * (liftGoal - lift) - LIFT_C * vlift;
+        vlift += alift * h;
+        lift += vlift * h;
+
+        const ax = posK * (goal - x) - posC * vx;
+        vx += ax * h;
+        x += vx * h;
+
+        const aw = WIDTH_K * (goalW - wCur) - WIDTH_C * vw;
+        vw += aw * h;
+        wCur += vw * h;
+
+        const stretching = 1 + (STRETCH_GAIN * Math.abs(vx)) / RATIO;
+        const astretch = STRETCH_K * (stretching - stretch) - STRETCH_C * vstretch;
+        vstretch += astretch * h;
+        stretch += vstretch * h;
+
+        for (let i = 0; i < count; i++) {
+          const dGoal = (i === pressedIdx) ? 0.2 : 1.0;
+          const ad = DIM_K * (dGoal - dimVals[i]) - DIM_C * dimVels[i];
+          dimVels[i] += ad * h;
+          dimVals[i] += dimVels[i] * h;
+        }
+      }
+
+      const finalLiftGoal = (dragging || Math.abs(goal - x) > LIFT_DISTANCE) ? 1 : 0;
+      let dimSettled = true;
+      for (let i = 0; i < count; i++) {
+        const dGoal = (i === pressedIdx) ? 0.2 : 1.0;
+        if (Math.abs(dGoal - dimVals[i]) > 0.004 || Math.abs(dimVels[i]) > 0.02) {
+          dimSettled = false;
+        } else {
+          dimVals[i] = dGoal;
+          dimVels[i] = 0;
+        }
+      }
+
+      const settled = !dragging &&
+        Math.abs(goal - x) < 0.02 && Math.abs(vx) < 0.05 &&
+        Math.abs(goalW - wCur) < 0.05 && Math.abs(vw) < 0.1 &&
+        Math.abs(finalLiftGoal - lift) < 0.002 && Math.abs(vlift) < 0.01 &&
+        Math.abs(stretch - 1) < 0.003 && Math.abs(vstretch) < 0.03 &&
+        dimSettled;
+
+      if (settled) {
+        x = goal; vx = 0;
+        wCur = goalW; vw = 0;
+        lift = finalLiftGoal; vlift = 0;
+        stretch = 1; vstretch = 0;
+      }
+      return !settled;
+    }
+
+    const padTick = (rawDt) => {
+      if (!measureTrack(false)) return false;
+      const dt = clamp(rawDt || 0.016, 0.001, 0.05);
+      const active = advancePhysics(dt);
+
+      const trackH = track.clientHeight || TRACK_H;
+      const thumbH = Math.max(20, trackH - INSET * 2);
+      const heightRatio = thumbH / BASE_THUMB_H;
+      const liftX = LIFT_X * Math.min(1, heightRatio);
+      const liftY = LIFT_Y * heightRatio;
+
+      const glassLift = clamp(lift, 0, 1);
+      const st = clamp(stretch, 0.7, 1.6);
+      const pw = Math.max(thumbH, (wCur + 2 * liftX * lift) * st);
+      const ph = Math.max(thumbH * 0.78, (thumbH + 2 * liftY * lift) / Math.pow(st, STRETCH_AREA));
+      curLensW = pw;
+
+      const pl = x - pw * 0.5;
+      const pt = trackH * 0.5 - ph * 0.5;
+      const pr = Math.min(pw, ph) * 0.5;
+      const isLightNow = globalTheme === 'light' || document.body.classList.contains('light');
+      const glassActive = glassLift > 0.008;
+
+      let dimSig = '';
+      for (let i = 0; i < count; i++) dimSig += dimVals[i].toFixed(2);
+      const k = `${trackH}|${pl.toFixed(2)}|${pt.toFixed(2)}|${pw.toFixed(2)}|${ph.toFixed(2)}|${glassLift.toFixed(3)}|${isLightNow ? 1 : 0}|${dimSig}`;
+      if (k !== lastK) {
+        lastK = k;
+
+        for (let i = 0; i < count; i++) {
+          baseTabEls[i].style.opacity = clamp(dimVals[i], 0.15, 1).toFixed(3);
+        }
+
+        thumb.style.width = `${pw.toFixed(2)}px`;
+        thumb.style.height = `${ph.toFixed(2)}px`;
+        thumb.style.borderRadius = `${pr.toFixed(2)}px`;
+        thumb.style.transform = `translate3d(${pl.toFixed(2)}px, ${pt.toFixed(2)}px, 0)`;
+
+        thumbFill.style.opacity = (1 - glassLift).toFixed(3);
+        thumbRim.style.opacity = glassLift.toFixed(3);
+
+        if (glassLift > 0.008) {
+          thumb.style.boxShadow = isLightNow
+            ? `0 ${(9 * glassLift).toFixed(1)}px ${(14 * glassLift).toFixed(1)}px rgba(0, 0, 0, ${(0.08 * glassLift).toFixed(3)}), 0 ${(2 * glassLift).toFixed(1)}px ${(4 * glassLift).toFixed(1)}px rgba(0, 0, 0, ${(0.05 * glassLift).toFixed(3)})`
+            : `0 ${(9 * glassLift).toFixed(1)}px ${(18 * glassLift).toFixed(1)}px rgba(0, 0, 0, ${(0.24 * glassLift).toFixed(3)}), 0 ${(2 * glassLift).toFixed(1)}px ${(4 * glassLift).toFixed(1)}px rgba(0, 0, 0, ${(0.12 * glassLift).toFixed(3)})`;
+        } else {
+          thumb.style.boxShadow = 'none';
+        }
+
+        lensRow.style.width = `${trackW.toFixed(2)}px`;
+        lensRow.style.height = `${trackH}px`;
+        lensRow.style.transform = `translate3d(${(-pl).toFixed(2)}px, ${(-pt).toFixed(2)}px, 0)`;
+
+        const bpl = pl - INSET, bpt = pt - INSET;
+        const holePath = `M -40 -40 H ${(trackW + 40).toFixed(0)} V ${(trackH + 40).toFixed(0)} H -40 Z M ${(bpl + pr).toFixed(1)} ${bpt.toFixed(1)} H ${(bpl + pw - pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(bpl + pw).toFixed(1)} ${(bpt + pr).toFixed(1)} V ${(bpt + ph - pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(bpl + pw - pr).toFixed(1)} ${(bpt + ph).toFixed(1)} H ${(bpl + pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${bpl.toFixed(1)} ${(bpt + ph - pr).toFixed(1)} V ${(bpt + pr).toFixed(1)} A ${pr.toFixed(1)} ${pr.toFixed(1)} 0 0 1 ${(bpl + pr).toFixed(1)} ${bpt.toFixed(1)} Z`;
+        baseRow.style.clipPath = `path(evenodd, '${holePath}')`;
+
+        if (glassActive) {
+          if (lastGlassActive !== true || lastThemeLight !== isLightNow) {
+            ensureTextLensFilters();
+            lensRefract.style.filter = 'url(#lgFlSegContentRefract)';
+            if (supportsSvgBackdrop) {
+              const br = isLightNow ? '1.0' : '1.33';
+              thumb.style.backdropFilter = `url(#lgFlSegLensBg) brightness(${br})`;
+              thumb.style.webkitBackdropFilter = `url(#lgFlSegLensBg) brightness(${br})`;
+            }
+            thumb.classList.add('is-lifted');
+          }
+          setFilterBlend('lgFlSegLensBg', glassLift);
+          syncLensFilterBox('lgFlSegContentRefract', pw, ph, 16 * glassLift);
+        } else if (lastGlassActive !== false) {
+          lensRefract.style.filter = 'none';
+          thumb.style.backdropFilter = '';
+          thumb.style.webkitBackdropFilter = '';
+          thumb.classList.remove('is-lifted');
+          setFilterBlend('lgFlSegLensBg', 0);
+          syncLensFilterBox('lgFlSegContentRefract', pw, ph, 0);
+        }
+        lastGlassActive = glassActive;
+        lastThemeLight = isLightNow;
+      }
+      return active;
+    };
+
+    updaters.add(padTick);
+    topBar.appendChild(track);
     stage.append(topBar, body);
     syncBody();
-    requestAnimationFrame(() => { const m = targetMetrics(sel); lxS.snap(m.x); lwS.snap(m.w); wake(); });
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      measureTrack(true);
+      wake();
+    }) : null;
+    if (ro) ro.observe(track);
+
+    requestAnimationFrame(() => {
+      measureTrack(true);
+      wake();
+    });
 
     const view = new View(stage);
     view.setSelected = (idx) => commitTab(idx);
-    view.resetThemeCache = () => { lastLg = null; lastK = ''; wake(); };
+    view.resetThemeCache = () => { lastGlassActive = null; lastThemeLight = null; lastK = ''; wake(); };
     view.destroy = () => {
-      clearTimeout(tapTimer);
       ac?.abort();
       unsubBind?.();
+      ro?.disconnect();
       updaters.delete(padTick);
-      lxS.destroy(); lwS.destroy(); liftS.destroy(); jxS.destroy(); jyS.destroy();
-      unapplyGlass(pill);
+      unapplyGlass(track);
     };
     return view;
   }
@@ -4368,7 +4603,7 @@
     State: createState, View,
     VStack, HStack, ZStack, GlassCard, Text, Spacer, Divider,
     GlassSlider, GlassToggle, GlassButton, GlassSearchField, GlassMenu, GlassPicker,
-    GlassTabBar, GlassPadTabBar, GlassAlert, showAlert,
+    GlassTabBar, GlassPadTabBar, GlassSegmentedControl: GlassPadTabBar, GlassAlert, showAlert,
     GlassKaraokeButton, GlassTranslateButton, GlassVolumeSlider, GlassCapsuleSlider: GlassVolumeSlider,
     mount,
   };

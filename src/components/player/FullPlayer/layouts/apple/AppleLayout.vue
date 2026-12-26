@@ -149,12 +149,12 @@ const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover 
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(26px, 4.5vw, 64px)"
-    : "clamp(28px, 4.8vw, 72px)",
+    ? "clamp(34px, 4.8vw, 72px)"
+    : "clamp(36px, 5.0vw, 76px)",
   "--apple-col-w": landscapeImmersive.value
-    ? "min(38.5vw, 60vh)"
-    : "min(44vh, 35vw, max(140px, calc(100vh - var(--apple-controls-h) - 144px)))",
-  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 220}px`,
+    ? "min(41vw, 65vh)"
+    : "min(46vh, 36vw, max(160px, calc(100vh - var(--apple-controls-h) - 140px)))",
+  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 250}px`,
 }));
 
 onBeforeUnmount(() => {
@@ -218,7 +218,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         class="block rounded-full"
         :class="
           isPortrait
-            ? 'w-[38px] h-[4.5px] bg-white/38'
+            ? 'w-[clamp(38px,10.5vw,56px)] h-[clamp(4.5px,0.55vh,6px)] bg-white/38'
             : 'w-[clamp(64px,6.2vw,88px)] h-[4.5px] bg-cover/40'
         "
       />
@@ -245,7 +245,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(48px,12.5vw,54px)] shrink-0 rounded-[8px] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
+                class="size-[clamp(52px,min(15.2vw,7.2vh),84px)] shrink-0 rounded-[clamp(8px,2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
               />
             </button>
           </template>
@@ -277,7 +277,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(48px,12.5vw,54px)] shrink-0 rounded-[8px] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
+                class="size-[clamp(52px,min(15.2vw,7.2vh),84px)] shrink-0 rounded-[clamp(8px,2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.2)]"
               />
             </button>
           </template>
@@ -467,7 +467,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 右侧工具、歌词与队列 -->
       <div
-        class="pointer-events-none absolute top-14 inset-x-0 bottom-[clamp(54px,9.2vh,84px)] z-10"
+        class="pointer-events-none absolute top-14 inset-x-0 bottom-[clamp(62px,10.2vh,96px)] z-10"
       >
         <!-- 右上竖排工具（保持当前右上位置不变）：上为 K 歌，下为音译/翻译 -->
         <div class="pointer-events-auto absolute top-1 right-3.5 z-20">
@@ -511,7 +511,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 底栏：左下隔空投送对齐左栏基准线，右下歌词 / 列表贴近右侧留白对齐 iPadOS 26 比例 -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(14px,2.6vh,30px)] left-[calc(var(--apple-left-inset)-4px)] right-[clamp(24px,4.5vw,64px)] z-10 h-[clamp(36px,4.8vh,48px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(16px,3.0vh,36px)] left-[calc(var(--apple-left-inset)-6px)] right-[clamp(28px,5.0vw,72px)] z-10 h-[clamp(42px,6.0vh,60px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -842,7 +842,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(64px, 10.2vh, 106px) - var(--apple-controls-h));
+  top: calc(100vh - clamp(76px, 12vh, 124px) - var(--apple-controls-h));
   transform: translateX(0) translateZ(0);
 }
 

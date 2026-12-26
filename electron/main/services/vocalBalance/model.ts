@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { constants as osConstants, setPriority } from "node:os";
 import { join, resolve } from "node:path";
 import { playerLog } from "@main/utils/logger";
 import { isPackaged, resourcesRoot } from "@main/utils/runtime";
@@ -25,6 +26,14 @@ export const createVocalSeparator = (modelDirectory: string) => {
     cwd: modelDirectory,
     env,
   });
+  // 将后台推理子进程降为低于正常优先级，避免与 Electron 界面合成及音频线程争抢 CPU
+  if (child.pid) {
+    try {
+      setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL);
+    } catch {
+      // 部分受限环境不允许调整进程优先级，忽略即可
+    }
+  }
   let output = new Uint8Array();
   let received = 0;
   let closed: Error | undefined;

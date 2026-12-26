@@ -175,12 +175,12 @@ const alignItems = computed(() => {
       >
         <template v-if="isDolby">
           <IconSpDolbyAtmos
-            class="h-[1.1em] w-[7.54em] shrink-0 opacity-95"
+            class="h-[1.24em] w-[8.78em] translate-y-[0.08em] shrink-0 opacity-95"
             aria-label="Dolby Atmos"
           />
         </template>
         <template v-else>
-          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[0.98em] w-[1.52em]" />
+          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[1.02em] w-[1.76em]" />
           <span class="leading-none">{{ qualityLabel }}</span>
         </template>
       </span>

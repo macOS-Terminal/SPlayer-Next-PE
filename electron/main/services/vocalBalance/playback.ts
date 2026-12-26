@@ -30,6 +30,13 @@ interface Run {
   publishedUntil: number;
 }
 
+/** 当前片段已覆盖播放进度时，给 GPU/UI 合成预留的帧间隔（ms） */
+const LOOKAHEAD_YIELD_MS = 120;
+/** 下一首预载片段间的节流间隔（ms），避免后台连续占满 GPU 队列导致界面掉帧 */
+const INTRO_YIELD_MS = 220;
+/** 下一首预载片数（约 7.4 秒），足够平滑切歌同时减少后台推理峰值 */
+const INTRO_SEGMENTS = 2;
+
 let target = 0;
 let run: Run | undefined;
 let separator: VocalSeparator | undefined;
@@ -37,10 +44,30 @@ let inFlight: Promise<Float32Array> | undefined;
 // 首次使用按一秒估算，后续只计模型耗时，排除网络定位和磁盘读取
 let inferenceMs = 1000;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+let paceTimer: ReturnType<typeof setTimeout> | undefined;
 let status: Status = "idle";
 let notify: ((value: Status) => void) | undefined;
 let cueEnd: number | undefined;
 let failedGeneration: number | undefined;
+
+/**
+ * 异步让出短暂时间片，支持取消信号立即中断等待
+ * @param ms - 等待毫秒数
+ * @param signal - 可选取消信号
+ */
+const yieldSlice = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 /**
  * 读取播放端的偏向供主进程发布状态
@@ -159,7 +186,8 @@ export const prepareVocalIntro = async (
       )
         break;
       slot.vocals = { start, next: window.start + window.frames, tail: segment.tail };
-      if (++count >= 3) break;
+      if (++count >= INTRO_SEGMENTS) break;
+      await yieldSlice(INTRO_YIELD_MS, signal);
     }
   } finally {
     signal.removeEventListener("abort", cancel);
@@ -173,6 +201,8 @@ export const prepareVocalIntro = async (
  * @param generation - 发生错误的原生播放代次
  */
 const stopRun = (result: "idle" | "error", generation?: number): void => {
+  clearTimeout(paceTimer);
+  paceTimer = undefined;
   run?.reader.cancel();
   run = undefined;
   failedGeneration = generation;
@@ -334,7 +364,20 @@ export const updateVocalPlayback = (
       frame >= (run.publishedUntil < 0 ? run.start + SEGMENT_FRAMES : run.publishedUntil);
     announce(covered ? "ready" : missed ? "slow" : "preparing");
     if (!run.pending && !run.done && run.next <= frame + SEGMENT_FRAMES * 2) {
-      run.pending = prepare(player, run);
+      // 当前播放位置尚未覆盖时立即推理保障即时生效；已覆盖时短暂让出 GPU/UI 帧周期防掉帧
+      if (!covered || run.publishedUntil - frame < SEGMENT_FRAMES * 0.65) {
+        clearTimeout(paceTimer);
+        paceTimer = undefined;
+        run.pending = prepare(player, run);
+      } else if (!paceTimer) {
+        const scheduledRun = run;
+        paceTimer = setTimeout(() => {
+          paceTimer = undefined;
+          if (run === scheduledRun && !run.pending && !run.done && target !== 0) {
+            run.pending = prepare(player, run);
+          }
+        }, LOOKAHEAD_YIELD_MS);
+      }
     }
   } catch {
     playerLog.warn("人声预读初始化失败", { generation });

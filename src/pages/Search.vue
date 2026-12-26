@@ -909,25 +909,23 @@ const playbackContext = computed<PlaybackContext>(() => ({
   }
 }
 
-.portrait-search-tabs :deep(.lg-pad-pill) {
+.portrait-search-tabs :deep(.lg-flseg-track) {
   height: 38px;
   padding: 3px;
   border-radius: 19px;
 }
 
-.portrait-search-tabs :deep(.lg-pad-tabs-base),
-.portrait-search-tabs :deep(.lg-pad-lens-grid) {
+.portrait-search-tabs :deep(.lg-flseg-base),
+.portrait-search-tabs :deep(.lg-flseg-lens-labels) {
   height: 32px;
 }
 
-.portrait-search-tabs :deep(.lg-pad-lens) {
-  top: 3px;
-  left: 3px;
+.portrait-search-tabs :deep(.lg-flseg-thumb) {
   height: 32px;
   border-radius: 16px;
 }
 
-.portrait-search-tabs :deep(.lg-pad-tab) {
+.portrait-search-tabs :deep(.lg-flseg-seg) {
   height: 32px;
   min-width: 46px;
   padding: 0 11px;
