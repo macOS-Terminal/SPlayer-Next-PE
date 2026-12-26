@@ -515,7 +515,7 @@ export const useSettingsStore = defineStore(
   {
     persist: {
       storage: localStorage,
-      omit: ["system"],
+      omit: ["system", "isDesktopLyricOpen", "isDynamicIslandOpen", "isTaskbarLyricOpen"],
       serializer: {
         serialize: JSON.stringify,
         deserialize: (value) => {

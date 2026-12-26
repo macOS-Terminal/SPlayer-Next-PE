@@ -421,6 +421,22 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
     download: createNamespaceProxy("download", bridge, {
       list: () => callBridge(bridge, "download:list", [], () => []),
     }),
+    mv: createNamespaceProxy<Window["api"]["mv"]>("mv", bridge, {
+      getDetail: () => callBridge(bridge, "mv:getDetail", [], () => ({ ok: false })),
+      getUrl: () => callBridge(bridge, "mv:getUrl", [], () => ({ ok: false })),
+      getComments: () =>
+        callBridge(bridge, "mv:getComments", [], () => ({
+          ok: false,
+        })),
+      resolveTrackMvIds: () => callBridge(bridge, "mv:resolveTrackMvIds", [], () => ({})),
+      download: () =>
+        callBridge(bridge, "mv:download", [], () => ({
+          ok: false,
+          error: "Android 端暂不支持 MV 下载",
+        })),
+      cancelDownload: () => callBridge(bridge, "mv:cancelDownload", [], () => undefined),
+      onDownloadProgress: () => () => {},
+    }),
     motionCover: {
       resolve: (track, source, variant) =>
         callBridge(bridge, "motionCover:resolve", [track, source, variant], () => null),

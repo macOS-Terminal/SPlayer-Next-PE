@@ -198,8 +198,13 @@ export const resetVocalPlayback = (disable = false): void => {
 export const setVocalTarget = (player: AudioPlayer, value: number, endMs?: number): void => {
   player.setVocalBalance(value);
   target = value;
-  if (value === 0 || status === "error") resetVocalPlayback();
-  if (value !== 0 && !run) updateVocalPlayback(player, undefined, endMs);
+  if (value === 0 || status === "error") {
+    resetVocalPlayback();
+  }
+  if (value !== 0 && !run) {
+    failedGeneration = undefined;
+    updateVocalPlayback(player, undefined, endMs);
+  }
 };
 
 /**

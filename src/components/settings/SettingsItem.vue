@@ -135,6 +135,7 @@ const descriptionText = computed(() =>
       >
         <SSwitch
           v-if="item.type === 'switch'"
+          :key="'switch-' + inputVersion"
           :model-value="model"
           :disabled="isDisabled"
           @update:model-value="applyChange($event)"

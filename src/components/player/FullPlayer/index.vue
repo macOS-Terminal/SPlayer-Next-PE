@@ -6,6 +6,7 @@ import { useSettingsStore } from "@/stores/settings";
 import { useImmersiveMode } from "@/composables/useImmersiveMode";
 import { usePortraitMode } from "@/composables/usePortraitMode";
 import {
+  fullPlayerTransitioning,
   playerTransitionActive,
   setPlayerExpanded,
   switchPlayerLayout,
@@ -61,9 +62,9 @@ const contentActive = computed(
 const { isPortrait } = usePortraitMode();
 
 watch(
-  playerTransitionActive,
-  (active) => {
-    LiquidGlassUI.setAnimating(active);
+  [playerTransitionActive, fullPlayerTransitioning],
+  ([vtActive, cssActive]) => {
+    LiquidGlassUI.setAnimating(vtActive || cssActive);
   },
   { immediate: true },
 );
@@ -142,14 +143,21 @@ const preparePlayerContent = (): void => {
 
 /** 展开前仅显示静态背景与封面 */
 const onBeforeEnter = (): void => {
+  fullPlayerTransitioning.value = true;
   playerVisible.value = true;
   contentPrepared.value = false;
 };
 
 /** 普通过渡完成后准备内容，共享过渡由快照结束驱动 */
 const onAfterEnter = (): void => {
+  fullPlayerTransitioning.value = false;
   if (!isPlayerExpanded.value || playerTransitionActive.value) return;
   preparePlayerContent();
+};
+
+/** 展开过渡被中途打断时复位过渡标记 */
+const onEnterCancelled = (): void => {
+  fullPlayerTransitioning.value = false;
 };
 
 watch(
@@ -170,6 +178,7 @@ watch(
 
 /** 收起前取消可视化初始化，歌词随 contentActive 冻结 */
 const onBeforeLeave = (): void => {
+  fullPlayerTransitioning.value = true;
   if (visualizerFallbackTimer) {
     clearTimeout(visualizerFallbackTimer);
     visualizerFallbackTimer = null;
@@ -180,13 +189,20 @@ const onBeforeLeave = (): void => {
 
 /** 收起结束后卸载歌词与可视化 */
 const onAfterLeave = (): void => {
+  fullPlayerTransitioning.value = false;
   playerVisible.value = false;
   lyricMounted.value = false;
   lyricReady.value = false;
   visualizerMounted.value = false;
 };
 
+/** 收起过渡被中途打断时复位过渡标记 */
+const onLeaveCancelled = (): void => {
+  fullPlayerTransitioning.value = false;
+};
+
 onBeforeUnmount(() => {
+  fullPlayerTransitioning.value = false;
   LiquidGlassUI.setAnimating(false);
   if (visualizerFallbackTimer) clearTimeout(visualizerFallbackTimer);
   cancelIdleCallback(visualizerIdle);
@@ -217,13 +233,18 @@ provide(fullPlayerContextKey, {
       leave-to-class="translate-y-full"
       @after-enter="onAfterEnter"
       @before-enter="onBeforeEnter"
+      @enter-cancelled="onEnterCancelled"
       @before-leave="onBeforeLeave"
       @after-leave="onAfterLeave"
+      @leave-cancelled="onLeaveCancelled"
     >
       <div
         v-show="isPlayerExpanded"
-        class="player-panel fixed inset-0 z-200 overflow-hidden text-cover"
-        :class="immersive ? 'cursor-none [&_*]:!cursor-none' : ''"
+        class="player-panel fixed inset-0 z-200 overflow-hidden text-cover [contain:layout_style_paint]"
+        :class="[
+          immersive ? 'cursor-none [&_*]:!cursor-none' : '',
+          fullPlayerTransitioning ? 'will-change-transform [backface-visibility:hidden]' : '',
+        ]"
         style="--lp-color: rgb(var(--s-cover))"
         @mouseenter="onPlayerMouseEnter"
         @mousemove="onMainMove"

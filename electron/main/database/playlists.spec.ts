@@ -41,6 +41,7 @@ vi.mock("./index", () => ({
 }));
 
 vi.mock("electron", () => ({
+  app: { on: vi.fn() },
   BrowserWindow: { getFocusedWindow: () => null },
   dialog: {
     showOpenDialog: vi.fn(),
@@ -57,6 +58,7 @@ vi.mock("@main/utils/paths", () => ({
   get dataRoot() {
     return tempRoot;
   },
+  configDir: path.join(os.tmpdir(), "splayer-playlist-test", "config"),
 }));
 
 vi.mock("@main/utils/protocol", () => ({

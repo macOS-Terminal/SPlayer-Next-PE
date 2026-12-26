@@ -35,6 +35,7 @@ const state: VocalBalanceState = {
   status: "idle",
 };
 let download: AbortController | undefined;
+let resetInspectCache: (() => void) | undefined;
 
 /** 将当前偏向和模型状态同步到主窗口 */
 const publish = (): void => {
@@ -57,6 +58,7 @@ const applyBalance = (value: number): void => {
 /** 同步切歌策略，关闭总开关时停止下载并让当前曲和预载曲恢复原声 */
 export const syncVocalSettings = (): void => {
   if (store.get("system.vocalSeparationEnabled")) {
+    resetInspectCache?.();
     setPreparedVocalBalance();
     return;
   }
@@ -149,6 +151,12 @@ export const registerVocalBalanceIpc = (): void => {
   let verified = false;
   let installation: Promise<void> | undefined;
   let removing = false;
+  resetInspectCache = () => {
+    if (!installation && !removing) {
+      check = undefined;
+      verified = false;
+    }
+  };
   /**
    * 同步已核验的模型状态及下载进度
    * @param ready - 安装文件是否可用
@@ -168,7 +176,7 @@ export const registerVocalBalanceIpc = (): void => {
   const inspect = async (verify = false): Promise<boolean> => {
     if (!supported || !store.get("system.vocalSeparationEnabled")) return false;
     if (verify && check && !verified) await check;
-    if (!check || (verify && !verified && state.component === "ready")) {
+    if (!check || state.component !== "ready" || (verify && !verified)) {
       verified = verify;
       check = hasVocalModels(verify).then(setInstalled);
     }
@@ -207,16 +215,25 @@ export const registerVocalBalanceIpc = (): void => {
   });
   ipcMain.handle("vocalBalance:setBalance", async (_event, value: number) => {
     if (!Number.isFinite(value) || Math.abs(value) > 1) throw new Error("无效的人声偏向");
-    if (value !== 0) {
-      await inspect(true);
-      if (!store.get("system.vocalSeparationEnabled")) throw new Error("人声分离已关闭");
-      if (removing) throw new Error("模型正在移除");
-      if (state.component !== "ready") {
-        publish();
-        throw new Error("请先安装人声分离组件");
+    try {
+      if (value !== 0) {
+        await inspect(true);
+        if (!store.get("system.vocalSeparationEnabled")) throw new Error("人声分离已关闭");
+        if (removing) throw new Error("模型正在移除");
+        if (state.component !== "ready") {
+          publish();
+          throw new Error("请先安装人声分离组件");
+        }
+      } else if (!state.balance) return;
+      const inst = getPlayer();
+      if (typeof inst.setVocalBalance !== "function") {
+        throw new Error("当前原生音频引擎版本不包含人声分离接口，请重新构建原生模块");
       }
-    } else if (!state.balance) return;
-    applyBalance(value);
+      applyBalance(value);
+    } catch (error) {
+      playerLog.warn("人声平衡调节失败", error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   });
   ipcMain.handle("vocalBalance:install", () => {
     if (!store.get("system.vocalSeparationEnabled")) throw new Error("人声分离已关闭");

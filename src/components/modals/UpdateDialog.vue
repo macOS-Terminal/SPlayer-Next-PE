@@ -37,9 +37,9 @@ const releaseDateText = computed(() => {
       </p>
       <!-- 版本 + 元信息 -->
       <div v-if="update.meta" class="flex items-center gap-2 text-sm">
-        <STag type="default" size="small">v{{ APP_VERSION }}</STag>
+        <STag type="default" size="small">v{{ APP_VERSION.replace(/^v/i, "") }}</STag>
         <IconLucideArrowRight class="size-4 text-on-surface-variant/50" />
-        <STag type="primary" size="small">v{{ update.meta.version }}</STag>
+        <STag type="primary" size="small">v{{ update.meta.version.replace(/^v/i, "") }}</STag>
         <div
           v-if="releaseDateText || update.meta.size > 0"
           class="ml-auto flex items-center gap-3 text-xs text-on-surface-variant/60"

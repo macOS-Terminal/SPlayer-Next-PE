@@ -76,12 +76,26 @@ export const useHomeDiscover = () => {
     newAlbums.value = data.albums;
   };
 
+  let loadToken = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** 清理冷启动失败后的延迟重试定时器 */
+  const clearRetryTimer = (): void => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
   /** 拉取首页推荐内容 */
-  const load = async (): Promise<void> => {
+  const load = async (allowRetry = true): Promise<void> => {
+    clearRetryTimer();
+    const token = ++loadToken;
     const loggedIn = user.isLoggedIn;
     const cookieFree = useCookieFree.value;
     if (
       cache &&
+      cache.recommend.length > 0 &&
       cache.loggedIn === loggedIn &&
       cache.cookieFree === cookieFree &&
       Date.now() - cache.at < CACHE_TTL
@@ -95,6 +109,7 @@ export const useHomeDiscover = () => {
       safe("artists", fetchArtists()),
       safe("new albums", fetchNewAlbums()),
     ]);
+    if (token !== loadToken) return;
     const next: DiscoverCache = {
       at: Date.now(),
       loggedIn,
@@ -104,16 +119,28 @@ export const useHomeDiscover = () => {
       artists: artistList,
       albums,
     };
-    if (recommend.length || radar.length || artistList.length || albums.length) {
+    // 仅在推荐歌单有效时写入完整缓存，防止冷启动会话刷新中断导致空推荐被缓存 30 分钟
+    if (recommend.length > 0) {
       cache = next;
     }
     apply(next);
+    // 冷启动阶段可能因登录态续期/匿名会话初始化中止首次请求，若推荐歌单为空则自动补拉一次
+    if (allowRetry && recommend.length === 0) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (token === loadToken && recommendPlaylists.value.length === 0) {
+          void load(false);
+        }
+      }, 800);
+    }
   };
 
   // 登录态或无 Cookie 推荐开关变化时立即刷新推荐歌单
   watch([() => user.isLoggedIn, useCookieFree], () => {
-    void load();
+    void load(true);
   });
+
+  onScopeDispose(clearRetryTimer);
 
   return {
     recommendPlaylists,

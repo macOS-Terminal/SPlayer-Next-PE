@@ -533,8 +533,6 @@ export const watchLyricPreference = (): void => {
       () => settings.lyric.preferPluginLyric,
       () => settings.lyric.detectBackgroundLyrics,
       () => settings.system.lyric.enableOnlineTTMLLyric,
-      () => settings.system.localLyric.enableLocalLyricOverride,
-      () => JSON.stringify(settings.system.localLyric.repoDirs),
     ],
     () => {
       refreshPreference();
@@ -542,10 +540,10 @@ export const watchLyricPreference = (): void => {
   );
   // 本地库规则变化会使旧命中失效，必须重载，不能继续以旧歌词阻挡回退歌词
   watch(
-    () => [
-      settings.system.localLyric.enableLocalLyricOverride,
-      settings.system.localLyric.repoDirs.join(","),
-      settings.system.localLyric.matchLevel,
+    [
+      () => settings.system.localLyric.enableLocalLyricOverride,
+      () => settings.system.localLyric.repoDirs.join(","),
+      () => settings.system.localLyric.matchLevel,
     ],
     () => {
       loadForTrack(useMediaStore().detail);

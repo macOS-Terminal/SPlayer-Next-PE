@@ -11,6 +11,7 @@ import { useRouteScrollMemory } from "@/composables/useRouteScrollMemory";
 import { coverTransitionActive, installCoverTransitions } from "@/services/coverTransition";
 import {
   fullPlayerReady,
+  fullPlayerTransitioning,
   playerTransitionActive,
   cancelPlayerTransition,
 } from "@/services/playerTransition";
@@ -85,9 +86,13 @@ useExternalFileHandler();
 /** 有歌曲信息时显示播放栏 */
 const showPlayerBar = computed(() => !!useMediaStore().track);
 const { isPlayerExpanded } = storeToRefs(status);
-/** 全屏播放器完全覆盖且过渡动画结束后隐藏主壳层，避免底层主界面与底栏继续参与合成 */
+/** 全屏播放器完全覆盖且进出场过渡结束后隐藏主壳层，避免入场首帧闪黑或底栏提前消失 */
 const shellHidden = computed(
-  () => isPlayerExpanded.value && fullPlayerReady.value && !playerTransitionActive.value,
+  () =>
+    isPlayerExpanded.value &&
+    fullPlayerReady.value &&
+    !playerTransitionActive.value &&
+    !fullPlayerTransitioning.value,
 );
 
 /** 播放页展开状态同步与懒加载 */

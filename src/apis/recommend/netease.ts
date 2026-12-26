@@ -132,6 +132,30 @@ export const fetchRecommendPlaylists = async (loggedIn: boolean): Promise<CoverI
     .slice(0, HOME_GRID_LIMIT)
     .map(playlistToCover);
   if (forceCookieFree && covers.length === 0) {
+    const topBody = await neteaseApi
+      .top_playlist<{
+        playlists?: Array<{
+          id: number | string;
+          name: string;
+          coverImgUrl?: string;
+          description?: string;
+          trackCount?: number;
+        }>;
+      }>({ limit: PERSONALIZED_FETCH_LIMIT, order: "hot", cookie: "" })
+      .catch(() => null);
+    const topCovers = (topBody?.playlists ?? [])
+      .filter((raw) => !raw.name.includes("雷达"))
+      .slice(0, HOME_GRID_LIMIT)
+      .map((raw) =>
+        playlistToCover({
+          id: raw.id,
+          name: raw.name,
+          picUrl: raw.coverImgUrl,
+          copywriter: raw.description,
+          trackCount: raw.trackCount,
+        }),
+      );
+    if (topCovers.length > 0) return topCovers;
     return fetchQmPublicRecommendPlaylists(HOME_GRID_LIMIT);
   }
   return covers;

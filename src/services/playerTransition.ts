@@ -3,6 +3,7 @@ import { useStatusStore } from "@/stores/status";
 import { coverTransitionActive } from "@/services/coverTransition";
 
 export const fullPlayerReady = shallowRef(false);
+export const fullPlayerTransitioning = shallowRef(false);
 export const playerTransition = shallowRef<ViewTransition | null>(null);
 export const playerTransitionActive = computed(() => playerTransition.value !== null);
 let covers: HTMLElement[] = [];
@@ -112,6 +113,19 @@ export const setPlayerExpanded = (expanded: boolean): void => {
   if (!source || !hasReadyCover(source) || !source.checkVisibility()) {
     status.isPlayerExpanded = expanded;
     return;
+  }
+  // 沉浸式羽化全出血封面使用复杂蒙版，收起时改走平滑滑出过渡，避免 Windows 共享快照出现硬切矩形闪烁
+  if (!expanded && source.closest('[data-immersive="true"]')) {
+    status.isPlayerExpanded = expanded;
+    return;
+  }
+  // 收起前确认底栏封面存在且可衔接（如竖屏 Liquid Glass 悬浮底栏未渲染 PlayerBar 时直接走常规收起）
+  if (!expanded) {
+    const barCover = document.querySelector<HTMLElement>('[data-player-cover="bar"]');
+    if (!barCover) {
+      status.isPlayerExpanded = expanded;
+      return;
+    }
   }
 
   const root = document.documentElement;

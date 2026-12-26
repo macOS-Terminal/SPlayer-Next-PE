@@ -32,6 +32,7 @@ export default defineConfig({
   ],
   test: {
     environment: "happy-dom",
+    server: { deps: { inline: ["@material/material-color-utilities"] } },
     include: [
       "electron/**/*.spec.ts",
       "src/**/*.spec.ts",

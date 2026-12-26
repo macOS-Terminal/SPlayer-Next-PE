@@ -167,9 +167,11 @@ jobs:
         run: |
           set -euo pipefail
           TARBALL=$(ls -1 dist/*.tar.gz | head -n 1)
+          LIST="$RUNNER_TEMP/tarball-entries.txt"
+          tar tzf "$TARBALL" > "$LIST"
           echo "校验 $TARBALL"
           for entry in chrome-sandbox icudtl.dat resources.pak; do
-            if ! tar tzf "$TARBALL" | grep -q "/$entry"; then
+            if ! grep -q "/$entry" "$LIST"; then
               echo "::error::$TARBALL 缺少 Chromium 运行时 $entry，说明被 system-wide electron 转换污染"
               exit 1
             fi

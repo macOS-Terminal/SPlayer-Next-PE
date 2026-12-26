@@ -85,6 +85,12 @@ onMounted(() => {
   void loadDiscover();
 });
 
+onActivated(() => {
+  if (recommendPlaylists.value.length === 0) {
+    void loadDiscover();
+  }
+});
+
 /** 拼接歌手名 */
 const artistName = (track: Track): string => track.artists.map((artist) => artist.name).join(" / ");
 

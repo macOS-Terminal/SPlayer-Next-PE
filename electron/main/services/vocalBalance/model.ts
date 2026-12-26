@@ -1,7 +1,7 @@
-import { app } from "electron";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { playerLog } from "@main/utils/logger";
+import { isPackaged, resourcesRoot } from "@main/utils/runtime";
 
 export type VocalSeparator = ReturnType<typeof createVocalSeparator>;
 
@@ -12,12 +12,18 @@ export type VocalSeparator = ReturnType<typeof createVocalSeparator>;
  */
 export const createVocalSeparator = (modelDirectory: string) => {
   const binary = process.platform === "win32" ? "vocal-worker.exe" : "vocal-worker";
-  const root = app.isPackaged
-    ? join(process.resourcesPath, "native")
-    : resolve(process.env.CARGO_TARGET_DIR ?? "target", "release");
+  const root =
+    isPackaged() || process.env.SPLAYER_RESOURCES_PATH
+      ? join(resourcesRoot(), "native")
+      : resolve(process.env.CARGO_TARGET_DIR ?? "target", "release");
+  const env =
+    process.platform === "win32"
+      ? { ...process.env, PATH: `${modelDirectory};${process.env.PATH ?? ""}` }
+      : process.env;
   const child = spawn(join(root, binary), [modelDirectory], {
     windowsHide: true,
     cwd: modelDirectory,
+    env,
   });
   let output = new Uint8Array();
   let received = 0;

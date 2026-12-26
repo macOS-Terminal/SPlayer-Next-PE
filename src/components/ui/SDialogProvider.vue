@@ -77,6 +77,12 @@ const syncGlassAlerts = (): void => {
       dismissOnBackdrop: item.options.closable ?? true,
       actions,
     });
+    // 阻断指针按下事件向上冒泡，避免底层 Reka 模态弹窗（如设置页）误判外部点击而被提前关闭
+    const stopPortalPointer = (e: Event): void => {
+      e.stopPropagation();
+    };
+    handle.el.addEventListener("pointerdown", stopPortalPointer);
+    handle.el.addEventListener("mousedown", stopPortalPointer);
     // 监听遮罩点击与 Esc 关闭，确保 dialog.confirm Promise 始终安全结算为 false
     const onDismiss = (): void => {
       settle(item.id, false);
@@ -93,6 +99,8 @@ const syncGlassAlerts = (): void => {
     window.addEventListener("keydown", onKeyDown);
     const origDestroy = handle.destroy?.bind(handle);
     handle.destroy = () => {
+      handle.el.removeEventListener("pointerdown", stopPortalPointer);
+      handle.el.removeEventListener("mousedown", stopPortalPointer);
       window.removeEventListener("keydown", onKeyDown);
       origDestroy?.();
     };

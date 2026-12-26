@@ -357,4 +357,66 @@ describe.each(["win32", "linux"])("统一更新任务（%s）", (platform) => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("nightly 回退检查从发布标题解析真实版本号，已处于最新时不重复弹窗", async () => {
+    mocks.check.mockRejectedValueOnce(new Error("Cannot find nightly.yml"));
+    mocks.channel = "nightly";
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [
+          {
+            tag_name: "nightly",
+            name: "v1.2.0-nightly.900",
+            prerelease: true,
+            draft: false,
+            body: "nightly build",
+            published_at: "2026-12-20T00:00:00Z",
+            html_url: "https://github.com/macOS-Terminal/SPlayer-Next-PE/releases/tag/nightly",
+            assets: [{ name: "SPlayer-Next-1.2.0-nightly.900-x64-setup.exe", size: 123 }],
+          },
+        ],
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [
+          {
+            tag_name: "nightly",
+            name: "v1.2.0-nightly.1294",
+            prerelease: true,
+            draft: false,
+            body: "newer nightly",
+            published_at: "2026-12-21T00:00:00Z",
+            html_url: "https://github.com/macOS-Terminal/SPlayer-Next-PE/releases/tag/nightly",
+            assets: [{ name: "SPlayer-Next-1.2.0-nightly.1294-x64-setup.exe", size: 456 }],
+          },
+        ],
+      } as Response);
+    try {
+      const service = await import("./updater");
+      service.initUpdater();
+      service.checkForUpdates(true);
+      await flushPromises();
+      expect(service.getUpdateState()).toMatchObject({
+        channel: "nightly",
+        phase: "upToDate",
+        meta: null,
+      });
+
+      mocks.check.mockRejectedValueOnce(new Error("Cannot find nightly.yml"));
+      service.checkForUpdates(true);
+      await flushPromises();
+      expect(service.getUpdateState()).toMatchObject({
+        channel: "nightly",
+        phase: "available",
+        meta: {
+          version: "1.2.0-nightly.1294",
+          size: 456,
+        },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

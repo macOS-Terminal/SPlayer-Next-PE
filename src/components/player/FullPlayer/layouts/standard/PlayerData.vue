@@ -180,7 +180,7 @@ const alignItems = computed(() => {
           />
         </template>
         <template v-else>
-          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[0.95em] w-[1.9em]" />
+          <IconSpLossless v-if="showLosslessIcon" class="shrink-0 h-[0.98em] w-[1.52em]" />
           <span class="leading-none">{{ qualityLabel }}</span>
         </template>
       </span>

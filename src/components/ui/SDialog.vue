@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CSSProperties } from "vue";
 import { usePopupZIndex } from "@/composables/useZIndex";
+import { useDialog } from "@/composables/useDialog";
 import { useSettingsStore } from "@/stores/settings";
 import { applyExactGlass, clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
@@ -64,7 +65,23 @@ const mounted = ref((!props.lazy && !props.destroyOnClose) || isOpen.value);
 let destroyTimer: ReturnType<typeof setTimeout> | undefined;
 
 const { zIndex: activeZIndex, onOpenChange } = usePopupZIndex(toRef(props, "zIndex"));
+const { dialogs: imperativeDialogs } = useDialog();
 const settings = useSettingsStore();
+
+/**
+ * 阻止 Reka 模态弹窗拦截顶层 Liquid Glass 弹层或命令式确认框的外部点击与焦点切换
+ * @param event - Reka DismissableLayer 外部交互事件
+ */
+const preventIfLiquidGlassOverlay = (event: Event): void => {
+  const originalTarget =
+    (event as CustomEvent<{ originalEvent?: Event }>).detail?.originalEvent?.target ?? event.target;
+  const inGlassOverlay =
+    originalTarget instanceof Element &&
+    Boolean(originalTarget.closest(".lg-alert-portal, .lg-menu-portal, .lg-dock-ctx"));
+  if (inGlassOverlay || imperativeDialogs.some((item) => item.open.value)) {
+    event.preventDefault();
+  }
+};
 
 /** 为 Liquid Glass 模式下的紧凑弹窗容器按需挂载光学折射滤镜（大尺寸实底弹窗跳过高开销 SVG 置换滤镜） */
 const onDialogMounted = (vnode: { el?: unknown }): void => {
@@ -157,6 +174,9 @@ const setOpen = (val: boolean): void => {
             ? 'bg-black/55 backdrop-blur-xl backdrop-saturate-160 border border-solid border-white/10 text-cover'
             : 'bg-surface-alt border border-solid border-outline-variant/30 text-on-surface',
         ]"
+        @pointer-down-outside="preventIfLiquidGlassOverlay"
+        @interact-outside="preventIfLiquidGlassOverlay"
+        @focus-outside="preventIfLiquidGlassOverlay"
         @vue:mounted="onDialogMounted"
         @vue:before-unmount="onDialogBeforeUnmount"
       >

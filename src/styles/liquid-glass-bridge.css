@@ -11,6 +11,10 @@
   -webkit-app-region: no-drag;
 }
 
+.lg-alert-portal.open {
+  pointer-events: auto !important;
+}
+
 .lg-menu-portal *,
 .lg-alert-portal *,
 .lg-dock-ctx,
@@ -457,16 +461,6 @@
 
 .lg-dock-host .lg-mini-art {
   overflow: hidden;
-}
-
-@media (max-width: 386px) {
-  .lg-dock-host .lg-dock-left {
-    width: calc(100% - 59px);
-  }
-
-  .lg-dock-host .lg-dock-bar.search-mode .lg-dock-right {
-    width: calc(100% - 59px);
-  }
 }
 
 /* 播放器进出场动画期间临时关闭大面积滤镜，静止后恢复 */

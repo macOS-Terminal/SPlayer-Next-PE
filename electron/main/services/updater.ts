@@ -25,16 +25,25 @@ interface GitHubReleaseItem {
   prerelease?: boolean;
   published_at?: string;
   html_url?: string;
-  assets?: Array<{ size?: number }>;
+  assets?: Array<{ name?: string; size?: number }>;
 }
 
-/** 规范化版本号段，比较 a 与 b 的大小 */
+const SEMVER_EXTRACT_RE = /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/;
+
+/**
+ * 严格按 SemVer 2.0 规则比较两个版本号，支持 nightly / beta 数值预发布段
+ * @param a - 左侧版本号
+ * @param b - 右侧版本号
+ * @returns 大于 0 表示 a 更新，0 表示相同，小于 0 表示 b 更新
+ */
 const compareSemver = (a: string, b: string): number => {
   const parse = (raw: string) => {
-    const clean = raw.trim().replace(/^v/i, "");
-    const [core, pre = ""] = clean.split("-", 2);
+    const clean = raw.trim().replace(/^v/i, "").split("+", 1)[0];
+    const dash = clean.indexOf("-");
+    const core = dash === -1 ? clean : clean.slice(0, dash);
+    const pre = dash === -1 ? "" : clean.slice(dash + 1);
     const nums = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
-    return { nums, pre };
+    return { nums, pre: pre ? pre.split(".") : [] };
   };
   const pa = parse(a);
   const pb = parse(b);
@@ -42,47 +51,108 @@ const compareSemver = (a: string, b: string): number => {
     const diff = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
     if (diff !== 0) return diff;
   }
-  if (!pa.pre && !pb.pre) return 0;
-  if (!pa.pre) return 1;
-  if (!pb.pre) return -1;
-  return pa.pre.localeCompare(pb.pre, undefined, { numeric: true });
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.max(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const la = pa.pre[i];
+    const lb = pb.pre[i];
+    if (la === undefined) return -1;
+    if (lb === undefined) return 1;
+    if (la === lb) continue;
+    const na = /^\d+$/.test(la);
+    const nb = /^\d+$/.test(lb);
+    if (na && nb) {
+      const diff = Number.parseInt(la, 10) - Number.parseInt(lb, 10);
+      if (diff !== 0) return diff;
+    } else if (na) {
+      return -1;
+    } else if (nb) {
+      return 1;
+    } else {
+      const cmp = la.localeCompare(lb);
+      if (cmp !== 0) return cmp;
+    }
+  }
+  return 0;
 };
 
-/** 从 GitHub Releases 接口按当前更新通道筛选最新发行版作为回退检查 */
-const checkReleaseByGitHubApi = async (channel: UpdateChannel): Promise<UpdateMeta | null> => {
+/**
+ * 从 GitHub Release 条目提取真实 SemVer 版本号，避免固定滚动 tag（如 nightly）被误当成版本字符串
+ * @param item - GitHub Release 响应条目
+ * @returns 规范化后的真实版本号；无法解析时返回空字符串
+ */
+const extractReleaseVersion = (item: GitHubReleaseItem): string => {
+  const candidates: Array<string | undefined> = [
+    item.tag_name,
+    item.name,
+    ...(item.assets ?? []).map((asset) => asset.name),
+    item.body,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const match = SEMVER_EXTRACT_RE.exec(raw.replace(/(?:^|[\s/])v(?=\d+\.\d+\.\d+)/gi, " "));
+    if (match?.[1]) return match[1];
+  }
+  return "";
+};
+
+type FallbackCheckResult =
+  | { status: "available"; meta: UpdateMeta }
+  | { status: "upToDate" }
+  | { status: "error" };
+
+/**
+ * 从 GitHub Releases 接口按当前更新通道筛选最新发行版作为回退检查
+ * @param channel - 当前订阅的更新通道
+ * @returns 检查结果（发现新版本、已是最新或接口异常）
+ */
+const checkReleaseByGitHubApi = async (channel: UpdateChannel): Promise<FallbackCheckResult> => {
   const res = await fetch(RELEASES_API_URL, {
     headers: { Accept: "application/vnd.github+json" },
     signal: AbortSignal.timeout(10000),
   });
-  if (!res.ok) return null;
+  if (!res.ok) return { status: "error" };
   const list = (await res.json()) as GitHubReleaseItem[];
-  if (!Array.isArray(list)) return null;
+  if (!Array.isArray(list)) return { status: "error" };
 
-  const isNightlyTag = (tag: string) => /nightly/i.test(tag);
-  const isBetaTag = (tag: string) => /-(beta|rc|alpha)/i.test(tag) || /beta/i.test(tag);
-  const picked = list.find((item) => {
-    if (item.draft) return false;
-    const tag = item.tag_name ?? "";
-    if (channel === "nightly") return isNightlyTag(tag);
-    if (channel === "beta") return Boolean(item.prerelease && !isNightlyTag(tag) && isBetaTag(tag));
-    return !item.prerelease && !isNightlyTag(tag);
-  });
-  if (!picked?.tag_name) return null;
+  const isNightlyTag = (tag: string, ver: string) =>
+    /nightly/i.test(tag) || /-nightly(?:\.|$)/i.test(ver);
+  const isBetaVersion = (tag: string, ver: string) =>
+    /-(beta|rc|alpha)(?:\.|$)/i.test(ver) || /beta/i.test(tag);
+
+  const candidates = list
+    .filter((item) => !item.draft)
+    .map((item) => ({ item, tag: item.tag_name ?? "", version: extractReleaseVersion(item) }))
+    .filter(({ item, tag, version }) => {
+      if (!version) return false;
+      if (channel === "nightly") return isNightlyTag(tag, version);
+      if (channel === "beta") {
+        if (isNightlyTag(tag, version)) return false;
+        return !item.prerelease || isBetaVersion(tag, version);
+      }
+      return !item.prerelease && !isNightlyTag(tag, version) && !isBetaVersion(tag, version);
+    })
+    .sort((left, right) => compareSemver(right.version, left.version));
+
+  const picked = candidates[0];
+  if (!picked) return { status: "upToDate" };
 
   const currentVersion = app.getVersion();
-  const remoteVersion = picked.tag_name.replace(/^v/i, "");
-  if (channel !== "nightly" && compareSemver(remoteVersion, currentVersion) <= 0) {
-    return null;
-  }
-  if (channel === "nightly" && remoteVersion === currentVersion) {
-    return null;
+  if (compareSemver(picked.version, currentVersion) <= 0) {
+    return { status: "upToDate" };
   }
   return {
-    version: remoteVersion,
-    releaseNotes: picked.body ?? "",
-    releaseDate: picked.published_at ?? "",
-    size: Math.max(0, ...(picked.assets ?? []).map((asset) => asset.size ?? 0)),
-    releaseUrl: picked.html_url || `${RELEASES_URL}/tag/${encodeURIComponent(picked.tag_name)}`,
+    status: "available",
+    meta: {
+      version: picked.version,
+      releaseNotes: picked.item.body ?? "",
+      releaseDate: picked.item.published_at ?? "",
+      size: Math.max(0, ...(picked.item.assets ?? []).map((asset) => asset.size ?? 0)),
+      releaseUrl:
+        picked.item.html_url || `${RELEASES_URL}/tag/${encodeURIComponent(picked.tag)}`,
+    },
   };
 };
 
@@ -205,7 +275,12 @@ const runCheck = (manual: boolean): void => {
       const result = await autoUpdater.checkForUpdates();
       if (disposed || current.generation !== generation) return;
       if (!result) throw new Error("当前安装形式无法检查更新");
-      if (result.isUpdateAvailable) {
+      const remoteVersion = result.updateInfo?.version?.trim() ?? "";
+      const hasNewerVersion =
+        result.isUpdateAvailable &&
+        Boolean(SEMVER_EXTRACT_RE.test(remoteVersion)) &&
+        compareSemver(remoteVersion, app.getVersion()) > 0;
+      if (hasNewerVersion) {
         publish(
           { phase: "available", meta: toMeta(result.updateInfo) },
           "available",
@@ -217,10 +292,14 @@ const runCheck = (manual: boolean): void => {
     } catch (error) {
       if (disposed || current.generation !== generation) return;
       try {
-        const fallbackMeta = await checkReleaseByGitHubApi(state.channel);
+        const fallback = await checkReleaseByGitHubApi(state.channel);
         if (disposed || current.generation !== generation) return;
-        if (fallbackMeta) {
-          publish({ phase: "available", meta: fallbackMeta }, "available", current.manual);
+        if (fallback.status === "available") {
+          publish({ phase: "available", meta: fallback.meta }, "available", current.manual);
+          return;
+        }
+        if (fallback.status === "upToDate") {
+          publish({ phase: "upToDate", meta: null }, "upToDate", current.manual);
           return;
         }
       } catch {}

@@ -546,8 +546,8 @@
   // Exact Glasmio NavigationNativeUnion.kt + BottomNavigationContact.kt:
   // Pure CASDF normal-alignment weighted union (radius = k * clamp(0.5 - 0.5 * dot(nA, nB), 0, 1))
   // Parallel top/bottom edges stay razor flat; facing curved ends pull a crisp concave hourglass meniscus!
-  function buildDockFusionPath(pillLeft, pillW, orbCx, orbR, k, pillR = 26) {
-    const cy = 38, r = pillR, pillHw = pillW * 0.5, pillCx = pillLeft + pillHw;
+  function buildDockFusionPath(pillLeft, pillW, orbCx, orbR, k, pillR = 31, cy = 43) {
+    const r = pillR, pillHw = pillW * 0.5, pillCx = pillLeft + pillHw;
     const leftArcX = pillLeft + r;
     const rightArcX = pillLeft + pillW - r;
     const capA = { cx: pillCx, cy, hw: pillHw, hh: r, r };
@@ -1293,13 +1293,13 @@
       lgMiniPill: { w: 86, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.28, refr: 1.02, rimBoost: 1.10, tier: 'regular' },
       lgRow: { w: 274, h: 54, r: 27, bezel: 16, thick: 78, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.28, refr: 0.95, rimBoost: 1.08, tier: 'regular' },
       lgSearch: { w: 420, h: 56, r: 28, bezel: 22, thick: 90, ior: 1.52, blur: 0, sat: 3.4, specOp: 0.36, refr: 1.1, tier: 'regular' },
-      lgDock: { w: 303, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockMerged: { w: 362, h: 52, r: 26, bezel: 22, thick: 126, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockOrb: { w: 52, h: 52, r: 26, bezel: 20, thick: 122, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgDockSearch: { w: 302, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgDockLens: { w: 82, h: 46, r: 23, bezel: 10, thick: 84, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.50, refr: 1.05, rimBoost: 1.22, chromatic: true, tier: 'fixed' },
-      lgMiniFull: { w: 362, h: 50, r: 25, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgMiniCompact: { w: 280, h: 58, r: 29, bezel: 24, thick: 134, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.50, rimBoost: 1.20, tier: 'dock' },
+      lgDock: { w: 336, h: 62, r: 31, bezel: 24, thick: 132, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
+      lgDockMerged: { w: 408, h: 62, r: 31, bezel: 24, thick: 134, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
+      lgDockOrb: { w: 62, h: 62, r: 31, bezel: 22, thick: 130, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgDockSearch: { w: 336, h: 62, r: 31, bezel: 24, thick: 132, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgDockLens: { w: 92, h: 54, r: 27, bezel: 11, thick: 92, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.50, refr: 1.05, rimBoost: 1.22, chromatic: true, tier: 'fixed' },
+      lgMiniFull: { w: 408, h: 54, r: 27, bezel: 24, thick: 130, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgMiniCompact: { w: 268, h: 62, r: 31, bezel: 24, thick: 136, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.50, rimBoost: 1.20, tier: 'dock' },
       lgIos27Circle: { w: 44, h: 44, r: 22, bezel: 14, thick: 92, ior: 1.52, blur: 0, sat: 3.8, specOp: 0.40, refr: 1.22, tier: 'regular' },
       lgIos27Search: { w: 294, h: 44, r: 22, bezel: 17, thick: 88, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.38, refr: 1.15, tier: 'regular' },
       lgLyricOrb: { w: 46, h: 46, r: 23, bezel: 11, thick: 138, ior: 1.56, blur: 0, sat: 2.2, specOp: 1.25, refr: 1.95, rimMode: 'vertical', rimBrightness: 1.0, tier: 'fixed' },
@@ -1931,20 +1931,14 @@
     const inner = document.createElement('div'); inner.className = 'lg-menu-inner';
     inner.style.width = `${fullW}px`;
 
-    const beadSheen = document.createElement('div');
-    beadSheen.className = 'lg-menu-bead-sheen';
     const rimSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     rimSvg.setAttribute('class', 'lg-menu-glass-rim');
-    const rimMeniscus = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    rimMeniscus.setAttribute('fill', 'none');
-    rimMeniscus.setAttribute('stroke', 'rgba(0, 0, 0, 0.22)');
-    rimMeniscus.setAttribute('stroke-width', '3.0');
     const rimSpec = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     rimSpec.setAttribute('fill', 'none');
-    rimSpec.setAttribute('stroke', 'url(#lgPearSpecTop)');
-    rimSpec.setAttribute('stroke-width', '1.6');
-    rimSvg.append(rimMeniscus, rimSpec);
-    mainCard.append(ghost, beadSheen, inner, rimSvg);
+    rimSpec.setAttribute('stroke', 'rgba(255, 255, 255, 0.16)');
+    rimSpec.setAttribute('stroke-width', '1');
+    rimSvg.append(rimSpec);
+    mainCard.append(ghost, inner, rimSvg);
     const subCard = document.createElement('div'); subCard.className = 'lg-sub-card';
     platter.append(mainCard, subCard);
     document.body.appendChild(platter);
@@ -2130,6 +2124,7 @@
         mainCard.style.boxShadow = cachedIsLight
           ? '0 14px 34px rgba(0, 0, 0, 0.14), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.68), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.22)'
           : '0 14px 34px rgba(0, 0, 0, 0.34), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.24), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08)';
+        platter.style.visibility = 'visible';
         trigger.style.pointerEvents = 'none';
 
         const isCustomTrigger = trigger.dataset.lgCustomTrigger === '1';
@@ -2219,7 +2214,6 @@
         platter.classList.remove('ready');
         mainCard.style.opacity = '0';
         mainCard.style.clipPath = 'none';
-        beadSheen.style.opacity = '0';
         rimSvg.style.opacity = '0';
         ghost.style.visibility = 'hidden';
         inner.style.transform = 'none';
@@ -2282,7 +2276,6 @@
         const dPath = buildLiquidMenuContourPath(mainLobe, srcLobe, f.smoothing);
         mainCard.style.clipPath = `path('${dPath}')`;
         rimSvg.setAttribute('viewBox', `0 0 ${fullW} ${fullH}`);
-        rimMeniscus.setAttribute('d', dPath);
         rimSpec.setAttribute('d', dPath);
         // Continuous refraction blend: ramp #mfId displacement & specular smoothly 0 -> 1 ONLY after the
         // contour reaches 68% -> 98% of fullW x fullH (so r=34 bezel never cuts across the r=23 trigger
@@ -2295,7 +2288,8 @@
         mainCard.style.borderRadius = '0px';
         mainCard.style.borderColor = 'transparent';
         mainCard.style.boxShadow = 'none';
-        rimSvg.style.opacity = (1 - refractBlend * 0.85).toFixed(3);
+        rimSpec.setAttribute('stroke', cachedIsLight ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.16)');
+        rimSvg.style.opacity = (1 - refractBlend * 0.65).toFixed(3);
       } else {
         setGlassActive(mainCard, true);
         setFilterBlend(curMfId, 1);
@@ -2323,7 +2317,6 @@
 
       const baseCardOpacity = spc > 0.008 ? lerp(1.0, 0.84, spc) : (isDrop ? clamp(f.contentProgress * 2.6 + f.sourceOpacity * 0.85, 0, 1) : 1);
       mainCard.style.opacity = (baseCardOpacity * (1 - customCloseFade)).toFixed(3);
-      beadSheen.style.opacity = clamp(f.lensProgress * 0.52, 0, 0.52).toFixed(3);
 
       // Glasmio portal zoom + continuous content/portal blur + edge lens bending
       if (isMorphing) {
@@ -2606,15 +2599,15 @@
           <div class="lg-mini-sub">${mp.subtitle || 'Tank Lu'}</div>
         </div>
         <button class="lg-mini-btn lg-mini-play" type="button" aria-label="播放/暂停">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         </button>
         <button class="lg-mini-btn lg-mini-next" type="button" aria-label="下一首">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="4 5 14 12 4 19 4 5"/><polygon points="13 5 22 12 13 19 13 5"/></svg>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><polygon points="4 5 14 12 4 19 4 5"/><polygon points="13 5 22 12 13 19 13 5"/></svg>
         </button>
       </div>` : '';
     bar.innerHTML = miniHtml + `
       <div class="lg-dock-fusion"></div>
-      <svg class="lg-dock-fusion-svg" viewBox="0 0 362 76" preserveAspectRatio="none">
+      <svg class="lg-dock-fusion-svg" viewBox="0 0 408 86" preserveAspectRatio="none">
         <path class="lg-dock-fusion-path" fill="none" stroke="url(#lgMorphRimGrad)" stroke-width="1.25"/>
       </svg>
       <div class="lg-dock-left">
@@ -2709,11 +2702,14 @@
         else if (dy < -12) setMinimized(false);
       }, ac ? { passive: true, signal: ac.signal } : { passive: true });
     }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', () => { lastKey = ''; wake(); }, evOpts);
+    }
 
     let sel = binding ? clamp(binding.value, 0, tabs.length - 1) : 0;
     let hoverIdx = sel;
     let down = false, lastX = 0, prevSign = 0, tapTimer = 0, orbOpenTimer = 0, impactFired = true;
-    let lastKey = '', lastLg = null, lockedInnerW = 297, lockedInnerH = 46;
+    let lastKey = '', lastLg = null, lockedInnerW = 328, lockedInnerH = 54;
 
     const getMetrics = (w = lockedInnerW) => {
       const pw0 = w * pillFrac;
@@ -2761,13 +2757,14 @@
       const inSearch = bar.classList.contains('search-mode');
       const barShift = (inSearch || isMinimized) ? 0 : clamp(shiftS.v, -4.0, 4.0);
 
+      const liveBarW = bar.clientWidth || 408;
       const orbPress = clamp(orbPressS.v, 0, 1.15);
-      const k = `${dxS.v.toFixed(1)}|${sx.toFixed(3)}|${sy.toFixed(3)}|${pressFrac.toFixed(3)}|${barShift.toFixed(2)}|${orbPress.toFixed(3)}|${lgActive ? 1 : 0}|${inSearch ? 1 : 0}|${isMinimized ? 1 : 0}`;
+      const k = `${liveBarW}|${dxS.v.toFixed(1)}|${sx.toFixed(3)}|${sy.toFixed(3)}|${pressFrac.toFixed(3)}|${barShift.toFixed(2)}|${orbPress.toFixed(3)}|${lgActive ? 1 : 0}|${inSearch ? 1 : 0}|${isMinimized ? 1 : 0}`;
       if (k === lastKey) return; lastKey = k;
 
-      if (!inSearch && !isMinimized && grid.clientWidth >= 200) {
+      if (!inSearch && !isMinimized && grid.clientWidth >= 180) {
         lockedInnerW = grid.clientWidth;
-        lockedInnerH = grid.clientHeight || 46;
+        lockedInnerH = grid.clientHeight || 54;
       }
       const innerW = lockedInnerW;
       const innerH = lockedInnerH;
@@ -2824,23 +2821,31 @@
       if (useUnified) {
         // Exact Glasmio GlassBottomBar.kt navigationPlatterPressScale:
         // Whole dock platter + ALL icons & labels lift/scale smoothly together (1.0 -> 1.036x)!
+        const totalW = liveBarW;
+        const orbBaseR = 31;
+        const dockGap = 10;
+        const baseLeftW = Math.max(180, totalW - orbBaseR * 2 - dockGap);
         const barScale = 1 + 0.036 * pressFrac;
-        const barPuff = 303 * (barScale - 1) * 0.5;
-        const barR = 26 * barScale;
+        const barPuff = baseLeftW * (barScale - 1) * 0.5;
+        const barR = orbBaseR * barScale;
         const barLeft = barShift - barPuff;
-        const barW = 303 * barScale;
-        const orbR = 26 + orbPress * 7.5;
-        const orbScale = orbR / 26;
-        const orbShiftX = -5.2 * orbPress;
-        const orbCx = 336 + orbShiftX;
-        const fusionK = 7.6;
+        const barW = baseLeftW * barScale;
+        const orbR = orbBaseR + orbPress * 8;
+        const orbScale = orbR / orbBaseR;
+        const orbShiftX = -5.5 * orbPress;
+        const orbCx = totalW - orbBaseR + orbShiftX;
+        const fusionK = 8.4;
+        const fusionVb = `0 0 ${totalW} ${orbBaseR * 2 + 24}`;
+        if (fusionSvg.getAttribute('viewBox') !== fusionVb) {
+          fusionSvg.setAttribute('viewBox', fusionVb);
+        }
         leftShell.style.transform = barScale > 1.0005
           ? `translate3d(${barShift.toFixed(2)}px, 0, 0) scale(${barScale.toFixed(4)})`
           : `translate3d(${barShift.toFixed(2)}px, 0, 0)`;
         rightShell.style.transform = orbPress > 0.005
           ? `translate3d(${orbShiftX.toFixed(2)}px, 0, 0) scale(${orbScale.toFixed(4)})`
           : 'translate3d(0, 0, 0)';
-        const dPath = buildDockFusionPath(barLeft, barW, orbCx, orbR, fusionK, barR);
+        const dPath = buildDockFusionPath(barLeft, barW, orbCx, orbR, fusionK, barR, orbBaseR + 12);
         fusionShell.style.visibility = 'visible';
         fusionShell.style.opacity = '1';
         fusionShell.style.clipPath = `path('${dPath}')`;
