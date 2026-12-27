@@ -56,7 +56,11 @@ vi.mock("@main/services/engine", () => {
     getPosition: () => 5,
     getSpeed: () => 1,
     getVolume: () => 1,
-    getVocalBalancePosition: () => ({ source: "current.wav", generation: mocks.generation || 1, position: 0 }),
+    getVocalBalancePosition: () => ({
+      source: "current.wav",
+      generation: mocks.generation || 1,
+      position: 0,
+    }),
     setVocalBalance: vi.fn(),
     pushVocalSegment: mocks.pushVocalSegment,
     getCoverRaw: () => null,

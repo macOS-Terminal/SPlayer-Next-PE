@@ -325,10 +325,7 @@ export const mountGlassPortalWidget = (
  * @param sourceEl - 托管在触发器内的 Vue 按钮容器
  * @param ghostEl - GlassMenu Portal 内的 .lg-bulb-ghost 节点
  */
-export const syncGlassTriggerGhost = (
-  sourceEl: HTMLElement,
-  ghostEl: HTMLElement | null,
-): void => {
+export const syncGlassTriggerGhost = (sourceEl: HTMLElement, ghostEl: HTMLElement | null): void => {
   if (!ghostEl) return;
   ghostEl.style.display = "inline-flex";
   ghostEl.style.alignItems = "center";

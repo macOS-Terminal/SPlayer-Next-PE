@@ -456,7 +456,9 @@ defineExpose({
               <div
                 v-for="(item, visibleIdx) in visibleItems"
                 :key="getItemKey(item, actualStartIndex + visibleIdx)"
-                v-measure-item="itemFixed || exactItemHeights ? null : actualStartIndex + visibleIdx"
+                v-measure-item="
+                  itemFixed || exactItemHeights ? null : actualStartIndex + visibleIdx
+                "
                 :data-index="actualStartIndex + visibleIdx"
                 class="absolute inset-x-0 top-0 contain-[layout_paint]"
                 :style="{ transform: `translateY(${getItemTop(actualStartIndex + visibleIdx)}px)` }"
@@ -469,7 +471,11 @@ defineExpose({
             <slot name="footer" />
           </div>
           <!-- 底部 spacer -->
-          <div v-if="paddingBottom > 0" class="shrink-0" :style="{ height: `${paddingBottom}px` }" />
+          <div
+            v-if="paddingBottom > 0"
+            class="shrink-0"
+            :style="{ height: `${paddingBottom}px` }"
+          />
         </div>
       </div>
     </template>

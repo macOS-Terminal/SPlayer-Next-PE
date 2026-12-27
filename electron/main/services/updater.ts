@@ -99,9 +99,7 @@ const extractReleaseVersion = (item: GitHubReleaseItem): string => {
 };
 
 type FallbackCheckResult =
-  | { status: "available"; meta: UpdateMeta }
-  | { status: "upToDate" }
-  | { status: "error" };
+  { status: "available"; meta: UpdateMeta } | { status: "upToDate" } | { status: "error" };
 
 /**
  * 从 GitHub Releases 接口按当前更新通道筛选最新发行版作为回退检查
@@ -150,8 +148,7 @@ const checkReleaseByGitHubApi = async (channel: UpdateChannel): Promise<Fallback
       releaseNotes: picked.item.body ?? "",
       releaseDate: picked.item.published_at ?? "",
       size: Math.max(0, ...(picked.item.assets ?? []).map((asset) => asset.size ?? 0)),
-      releaseUrl:
-        picked.item.html_url || `${RELEASES_URL}/tag/${encodeURIComponent(picked.tag)}`,
+      releaseUrl: picked.item.html_url || `${RELEASES_URL}/tag/${encodeURIComponent(picked.tag)}`,
     },
   };
 };

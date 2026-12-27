@@ -1,8 +1,5 @@
 import type { PaletteAlgorithm } from "@applemusic-like-lyrics/core";
-import type {
-  AppleMusicNextDetailLevel,
-  AppleMusicNextStyle,
-} from "@/modules/apple-music-next";
+import type { AppleMusicNextDetailLevel, AppleMusicNextStyle } from "@/modules/apple-music-next";
 import type { LyricFormat } from "lyric-kit";
 
 import { DEFAULT_LYRIC_FORMAT_ORDER as DEFAULT_LYRIC_FORMAT_ORDER_SHARED } from "@shared/types/lyrics";
