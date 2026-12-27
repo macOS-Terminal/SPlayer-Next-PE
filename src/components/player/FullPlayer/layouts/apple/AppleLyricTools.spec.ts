@@ -322,8 +322,10 @@ describe("AppleLyricTools GlassMenu Portal 与音译/翻译/Ruby 交互", () => 
       ".am-translate-menu-host .lg-yzrt-mini-circle svg",
     );
     expect(enabledCircle.exists()).toBe(true);
-    expect(enabledCircle.find("mask").exists()).toBe(true);
-    expect(enabledCircle.html()).not.toContain("</svg></mask>");
+    expect(enabledCircle.find("path").exists()).toBe(true);
+    expect(
+      romanOnly.wrapper.find(".am-translate-menu-host .lg-translate-active-disc").exists(),
+    ).toBe(true);
 
     const romanPortal = openTranslateMenu(romanOnly.wrapper);
     const romanParts = getPortalParts();
@@ -345,9 +347,9 @@ describe("AppleLyricTools GlassMenu Portal 与音译/翻译/Ruby 交互", () => 
         .get(`[aria-label="${zhCN.player.lyricTranslationToggle}"]`)
         .attributes("aria-pressed"),
     ).toBe("false");
-    expect(
-      romanOnly.wrapper.find(".am-translate-menu-host .am-translate-trigger-icon").exists(),
-    ).toBe(true);
+    expect(romanOnly.wrapper.find(".am-translate-menu-host .lg-translate-icon").exists()).toBe(
+      true,
+    );
 
     romanOnly.wrapper.unmount();
     expect(getPortalParts().portals).toHaveLength(0);

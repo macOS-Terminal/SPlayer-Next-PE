@@ -160,14 +160,6 @@ const onDialogSettingChange = (key: string, value: unknown): void => {
   if (settingsDialogId.value) void onSettingChange(settingsDialogId.value, key, value);
 };
 
-/** 当前待卸载的插件名（对话框提示） */
-const pendingName = computed(() => {
-  if (!pendingUninstallId.value) return "";
-  return (
-    list.value.find((info) => info.manifest.id === pendingUninstallId.value)?.manifest.name ?? ""
-  );
-});
-
 const isEmpty = computed(() => list.value.length === 0);
 
 /** 插件开发文档 */

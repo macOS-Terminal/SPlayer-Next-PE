@@ -191,7 +191,13 @@ const fetchNeteaseMvDetail = async (mvId: string): Promise<MvDetail> => {
     .map((item) => ({ br: Number(item.br ?? 0), size: item.size }))
     .filter((item) => item.br > 0)
     .sort((a, b) => b.br - a.br);
-  const candidateBrs = brs.length > 0 ? brs : [{ br: 1080, size: undefined }, { br: 720, size: undefined }];
+  const candidateBrs =
+    brs.length > 0
+      ? brs
+      : [
+          { br: 1080, size: undefined },
+          { br: 720, size: undefined },
+        ];
 
   const resolvedUrls = await Promise.all(
     candidateBrs.map(async (item) => {
@@ -324,7 +330,10 @@ const fetchQQMusicMvDetail = async (vid: string): Promise<MvDetail> => {
       id: item.vid!,
       source: "qqmusic" as const,
       title: item.name ?? "",
-      artist: (item.singers ?? []).map((s) => s.name).filter(Boolean).join(" / "),
+      artist: (item.singers ?? [])
+        .map((s) => s.name)
+        .filter(Boolean)
+        .join(" / "),
       cover: toHttps(item.cover_pic),
       duration: Number(item.duration ?? 0) * 1000,
       playCount: item.playcnt,
@@ -478,7 +487,9 @@ export const getMvUrl = async (
   }
   const detail = await getMvDetail(source, mvId);
   if (qualityKey) {
-    const matched = detail.sources.find((s) => s.qualityKey === qualityKey || s.label === qualityKey);
+    const matched = detail.sources.find(
+      (s) => s.qualityKey === qualityKey || s.label === qualityKey,
+    );
     if (matched) return matched;
   }
   return detail.sources[0] ?? null;
@@ -624,7 +635,10 @@ export const resolveTrackMvIds = async (
 
   if (missingNcm.length > 0) {
     try {
-      const ids = missingNcm.slice(0, 20).map((item) => item.id).join(",");
+      const ids = missingNcm
+        .slice(0, 20)
+        .map((item) => item.id)
+        .join(",");
       const res = await callNetease("song_detail", { ids });
       const songs = (res.body as { songs?: Array<{ id?: number; mv?: number }> })?.songs ?? [];
       const found = new Map<string, string>();
@@ -696,6 +710,7 @@ export const resolveTrackMvIds = async (
  */
 const sanitizeFilename = (raw: string): string =>
   raw
+    // eslint-disable-next-line no-control-regex -- 文件名需剔除控制字符
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, " ")
     .replace(/\s+/g, " ")
     .trim()

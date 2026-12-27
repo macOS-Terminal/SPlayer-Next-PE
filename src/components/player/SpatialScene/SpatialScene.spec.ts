@@ -57,9 +57,20 @@ const mounted: Array<{ wrapper: VueWrapper; host: HTMLElement }> = [];
 beforeEach(() => {
   // 隔离浏览器绘图和原生 IPC；真实组件及其打开、关闭和模式选择流程照常运行。
   vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    {} as CanvasRenderingContext2D,
-  );
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    createImageData: (width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+      width,
+      height,
+    }),
+    putImageData: vi.fn(),
+    drawImage: vi.fn(),
+    getImageData: (_x: number, _y: number, width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+      width,
+      height,
+    }),
+  } as unknown as CanvasRenderingContext2D);
   vi.stubGlobal(
     "ResizeObserver",
     class {

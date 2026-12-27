@@ -92,7 +92,8 @@ export const useCoverArtwork = (active: Readonly<Ref<boolean>>) => {
       }
       const request = { key, src: null };
       resolvedVideo.value = request;
-      const src = await window.api.motionCover.resolve(toRaw(current), source).catch(() => null);
+      const result = await window.api.motionCover.resolve(toRaw(current), source).catch(() => null);
+      const src = result?.url ?? null;
       if (resolvedVideo.value === request) resolvedVideo.value = { key, src };
     },
     { immediate: true },

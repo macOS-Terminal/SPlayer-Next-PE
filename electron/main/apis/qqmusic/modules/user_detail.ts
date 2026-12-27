@@ -33,8 +33,7 @@ const fetchCgiProfile = async (uin: string): Promise<ProfileCreator | null> => {
         }
       >;
     }>("userInfo.BaseUserInfoServer", "get_user_baseinfo_v2", { vec_uin: [uin] });
-    const entry =
-      baseData?.map_userinfo?.[uin] ?? Object.values(baseData?.map_userinfo ?? {})[0];
+    const entry = baseData?.map_userinfo?.[uin] ?? Object.values(baseData?.map_userinfo ?? {})[0];
     if (entry && (entry.nick || entry.nickname || entry.headurl || entry.logo)) {
       return {
         nick: entry.nick || entry.nickname,

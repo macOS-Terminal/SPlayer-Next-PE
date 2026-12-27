@@ -83,8 +83,7 @@ export const usePlaylistManage = (
   const openDelete = async (): Promise<void> => {
     const current = collection.value;
     if (!current || deleting.value) return;
-    const typeLabel =
-      current.type === "album" ? t("collection.album") : t("collection.playlist");
+    const typeLabel = current.type === "album" ? t("collection.album") : t("collection.playlist");
     const confirmed = await dialog.confirm({
       title: t("collection.delete", { type: typeLabel }),
       content: t("collection.deleteConfirm", { type: typeLabel, title: current.title ?? "" }),

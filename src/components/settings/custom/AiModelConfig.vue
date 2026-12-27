@@ -31,9 +31,6 @@ const form = ref<AiModelSaveInput>({ ...EMPTY_FORM });
 
 const confirmOpen = ref(false);
 const pendingRemoveId = ref<string | null>(null);
-const pendingRemoveName = computed(
-  () => models.value.find((model) => model.id === pendingRemoveId.value)?.name ?? "",
-);
 
 const protocolOptions: { value: AiModelProtocol; label: string }[] = [
   { value: "openai-compatible", label: "OpenAI Compatible" },

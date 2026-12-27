@@ -135,4 +135,3 @@ export interface MvApi {
   cancelDownload: (taskId: string) => Promise<void>;
   onDownloadProgress: (callback: (progress: MvDownloadProgress) => void) => () => void;
 }
-

@@ -47,9 +47,6 @@ const formError = ref<string | null>(null);
 /** 删除确认 */
 const confirmOpen = ref(false);
 const pendingRemoveId = ref<string | null>(null);
-const pendingRemoveName = computed(
-  () => servers.value.find((s) => s.id === pendingRemoveId.value)?.name ?? "",
-);
 
 /** 切换激活服务器的 loading */
 const switchingId = ref<string | null>(null);
