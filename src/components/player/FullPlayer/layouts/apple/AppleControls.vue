@@ -328,7 +328,7 @@ const {
           type="cover"
           variant="text"
           size="auto"
-          class="rounded-full !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white disabled:!opacity-35 disabled:!text-white/45 disabled:hover:!text-white/45 transition-[transform,opacity,color] duration-150 active:scale-90"
+          class="rounded-full !bg-transparent !shadow-none !border-0 !text-white/95 hover:!text-white disabled:!opacity-100 disabled:!text-white/36 disabled:hover:!text-white/36 transition-[transform,opacity,color] duration-150 active:scale-90"
           :class="props.portrait ? 'p-1' : 'p-1'"
           :disabled="!hasTrack || !fav.isSupported(displayTrack)"
           @click="fav.toggle(displayTrack)"

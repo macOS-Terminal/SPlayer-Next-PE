@@ -389,22 +389,32 @@
   color: rgba(255, 255, 255, 0.84) !important;
 }
 
-.lg-dock-host .lg-dock-tabs-base .lg-dock-tab {
+.lg-dock-host .lg-dock-tabs-base .lg-dock-tab,
+.lg-dock-host .lg-dock-tabs-base .lg-dock-tab svg {
   font-weight: 700;
-  color: rgba(14, 16, 21, 0.9);
+  color: rgba(14, 16, 21, 0.9) !important;
 }
 
-:root.dark .lg-dock-host .lg-dock-tabs-base .lg-dock-tab {
-  color: rgba(255, 255, 255, 0.96);
+:root.dark .lg-dock-host .lg-dock-tabs-base .lg-dock-tab,
+:root.dark .lg-dock-host .lg-dock-tabs-base .lg-dock-tab svg {
+  color: rgba(255, 255, 255, 0.96) !important;
+}
+
+/* 液态玻璃块移走后，暴露在基层的原选中图标恢复未选中线框，仅玻璃透镜内图标呈实心主题色 */
+.lg-dock-host .lg-dock-tabs-base .lg-dock-tab.is-selected.has-filled .lg-tab-ic-outline {
+  display: block;
+}
+
+.lg-dock-host .lg-dock-tabs-base .lg-dock-tab.is-selected.has-filled .lg-tab-ic-filled {
+  display: none;
 }
 
 .lg-dock-host .lg-dock-lens-grid .lg-dock-tab {
   font-weight: 700;
 }
 
+/* 仅对处于液态玻璃透镜内部（.lg-dock-lens-grid）与收起态单球（.lg-dock-collapsed）的图标施加主题色，杜绝透镜移开后基层图标残留主题色 */
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab,
-:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.is-selected,
-:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed,
 :root[data-lg-follow-theme="true"]
   .lg-dock-host
@@ -412,15 +422,11 @@
   .lg-dock-collapsed,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab svg,
-:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.is-selected svg,
-:root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-tab.active svg,
 :root[data-lg-follow-theme="true"] .lg-dock-host .lg-dock-collapsed svg {
   color: rgb(var(--lg-dock-accent, var(--s-primary))) !important;
 }
 
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab,
-:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.is-selected,
-:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed,
 :root[data-lg-follow-theme="false"]
   .lg-dock-host
@@ -428,8 +434,6 @@
   .lg-dock-collapsed,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-bar.search-mode .lg-dock-collapsed,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-lens-grid .lg-dock-tab svg,
-:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.is-selected svg,
-:root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-tab.active svg,
 :root[data-lg-follow-theme="false"] .lg-dock-host .lg-dock-collapsed svg {
   color: var(--lg-accent, rgb(var(--s-primary))) !important;
 }

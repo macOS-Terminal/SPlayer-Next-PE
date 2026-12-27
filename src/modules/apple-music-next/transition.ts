@@ -129,6 +129,15 @@ export class BackdropStateModel {
   }
 
   /**
+   * 仅推进封面交叉淡化进度 rawTexMix（不推进运动时间、模糊半径或 Pinch 场景过渡）
+   * 用于暂停/冻结态下仍能完成切歌封面交叉淡化并正常收敛到稳态停止 RAF
+   */
+  stepCoverTransition(dt: number): void {
+    const cd = this.crossfadeDuration > 0 ? this.crossfadeDuration : Math.fround(0.8);
+    this.rawTexMix = Math.min(1, this.rawTexMix + Math.fround(Math.fround(2 * dt) / cd));
+  }
+
+  /**
    * 按原生固定步长推进一个仿真帧并计算 uniform 快照
    * 原生 draw 回调每帧传入固定 dt = 1/60（减弱动态为 1/600），flowSpeed=2.5 时流速系数恰为 1.0
    * flowSpeed 只缩放 time 累计（同时驱动旋转角度与 warpMix 呼吸），不改变切歌过渡、模糊步进与音频衰减速度
@@ -160,9 +169,9 @@ export class BackdropStateModel {
     this.spectrum.setSmoothing(params.beatSmoothing);
     this.spectrum.stepFrame();
 
+    this.stepCoverTransition(dt);
     const cd = this.crossfadeDuration > 0 ? this.crossfadeDuration : Math.fround(0.8);
     const step = Math.fround(Math.fround(2 * dt) / cd);
-    this.rawTexMix = Math.min(1, this.rawTexMix + step);
     if (this.spectrum.intensity !== 1.0) {
       this.fieldAc = Math.max(0, this.fieldAc - step);
     } else {

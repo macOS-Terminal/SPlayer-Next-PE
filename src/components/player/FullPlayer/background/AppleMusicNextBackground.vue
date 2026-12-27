@@ -86,7 +86,7 @@ const currentScene = computed<AppleMusicNextScene>(() =>
  * Apple Music App 的 UI 可读性暗化属于宿主层，按场景用纯 CSS 渐变叠加（零额外 GL pass）：
  * - 竖屏歌词（Cruel World）：0.24→0.38；竖屏沉浸封面：0.34→0.50；
  * - 普通横屏歌词（Ready Yet）：原生纯管线已接近实机，不额外叠黑；
- * - 横屏沉浸封面+歌词（Cruel Summer / Duo）：左轻右重 0.06→0.24(55%)→0.66，右侧贴近原生深暗且浅色封面不发灰；
+ * - 横屏沉浸封面+歌词（Cruel Summer / Duo）：左轻右重单层中性暗 0.04→0.18(55%)→0.56，深暗但不叠棕黑发闷；
  * - 横屏无歌词真沉浸纯封面：0.04→0.28；非沉浸横屏封面：0.04→0.20。
  */
 const artworkScrimStyle = computed(() => {
@@ -95,13 +95,9 @@ const artworkScrimStyle = computed(() => {
   let background = "";
   if (scene === "landscapeLyrics") {
     if (!props.immersive) return null;
-    // 横屏沉浸封面+歌词：右半屏自 x=42% 起平滑压暗消除 x=44%–75% 独立亮斑与右下半浊雾，
-    // 底部与左右底角叠压为醇厚深邃底色（暖色封面呈深咖啡/暗琥珀棕、冷色封面保原色深调），
-    // 双层叠加在底角收敛至 ~0.78–0.82，衬托中轴暖金反射光柱且不发死黑
-    background = [
-      "linear-gradient(180deg, rgba(12, 8, 6, 0.02) 0%, rgba(12, 8, 6, 0.06) 48%, rgba(12, 8, 6, 0.34) 68%, rgba(12, 8, 6, 0.58) 84%, rgba(12, 8, 6, 0.68) 100%)",
-      "linear-gradient(90deg, rgba(12, 8, 6, 0.04) 0%, rgba(12, 8, 6, 0.10) 38%, rgba(12, 8, 6, 0.36) 50%, rgba(12, 8, 6, 0.54) 72%, rgba(12, 8, 6, 0.64) 100%)",
-    ].join(", ");
+    // 横屏沉浸封面+歌词：使用单层中性暗渐变，保留右侧原生深暗饱和度，避免双层叠暗导致浅色封面发褐发黑
+    background =
+      "linear-gradient(90deg, rgba(10, 10, 14, 0.04) 0%, rgba(10, 10, 14, 0.18) 55%, rgba(10, 10, 14, 0.56) 100%)";
   } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {

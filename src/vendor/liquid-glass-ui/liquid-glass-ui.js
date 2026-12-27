@@ -3157,8 +3157,12 @@
       if (k === lastKey) return; lastKey = k;
 
       if (!inSearch && !isMinimized && grid.clientWidth >= 200) {
+        const widthChanged = Math.abs(grid.clientWidth - lockedInnerW) > 0.5;
         lockedInnerW = grid.clientWidth;
         lockedInnerH = grid.clientHeight || 46;
+        if (widthChanged && !down) {
+          dxS.set(sel * getMetrics(lockedInnerW).step);
+        }
       }
       const innerW = lockedInnerW;
       const innerH = lockedInnerH;

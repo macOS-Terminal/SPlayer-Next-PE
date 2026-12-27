@@ -308,23 +308,33 @@ export class AppleMusicNextGpuPipeline {
     this.uploadCoverCanvas(this.placeholderCanvas);
   }
 
-  /** 按 drawable 尺寸与细节档位重建 1/4（或档位对应）离屏纹理 */
+  /** 按 drawable 尺寸与细节档位重建 1/4（短边保底 >=128px）离屏纹理，确保高帧率下依然零网格锯齿 */
   resizeOffscreen(
     drawableWidth: number,
     drawableHeight: number,
     detail: AppleMusicNextDetailLevel,
   ): void {
     const gl = this.gl;
-    void detail; // 仅原生 1/4 离屏规格
+    void detail;
     const divisor = 4;
-    const w =
+    let w =
       drawableWidth >= 4 && drawableHeight >= 4
         ? Math.max(1, Math.trunc(drawableWidth / divisor))
         : 0;
-    const h =
+    let h =
       drawableWidth >= 4 && drawableHeight >= 4
         ? Math.max(1, Math.trunc(drawableHeight / divisor))
         : 0;
+    if (w > 0 && h > 0) {
+      const minSide = Math.min(w, h);
+      const minDrawable = Math.min(drawableWidth, drawableHeight);
+      const targetFloor = Math.min(128, minDrawable);
+      if (minSide < targetFloor) {
+        const boost = targetFloor / minSide;
+        w = Math.min(drawableWidth, Math.round(w * boost));
+        h = Math.min(drawableHeight, Math.round(h * boost));
+      }
+    }
 
     if ((this.rotSource?.w ?? 0) !== w || (this.rotSource?.h ?? 0) !== h) {
       this.deleteFbo(this.rotSource);
@@ -617,27 +627,25 @@ export class AppleMusicNextGpuPipeline {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
 
-    // 稳态（无切歌交叉淡化）直接把源纹理送入 Pass 2，省去每帧 128×128 混合通道
-    const steadySource = !shouldBlit && u.textureTransitionMix >= 0.9999;
-    if (!steadySource) {
-      // 原生 TextureBlender.draw：blitToDest 时先快照 outputTexture 到 destTexture，再渲染 mix(dest, source, mix)
-      if (shouldBlit) {
-        this.useProgram("copy");
-        this.bindFboDraw(this.blendDest, BLEND_SIZE, BLEND_SIZE);
-        this.bindTex2d(0, this.blendOutput.tex);
-        gl.uniform1i(this.loc("copy", "uTexture"), 0);
-        this.drawQuad();
-      }
-      // Pass 1: 128x128 交叉淡化混合
-      this.useProgram("blend");
-      this.bindFboDraw(this.blendOutput, BLEND_SIZE, BLEND_SIZE);
-      this.bindTex2d(0, this.sourceTex);
-      this.bindTex2d(1, this.blendDest.tex);
-      gl.uniform1i(this.loc("blend", "uSource"), 0);
-      gl.uniform1i(this.loc("blend", "uDest"), 1);
-      gl.uniform1f(this.loc("blend", "uTextureTransitionMix"), u.textureTransitionMix);
+    // 原生 TextureBlender.draw：blitToDest 时先快照 outputTexture 到 destTexture，再渲染 mix(dest, source, mix)。
+    // 必须每帧维护 blendOutput（128×128 开销极小）：若稳态跳过 Pass 1，blendOutput 会停留在初始清屏黑色，
+    // 下次切歌 consumeBlitToDest 会把陈旧黑缓冲快照为 destTexture，导致封面交叉淡化变成“从纯黑淡入”
+    if (shouldBlit) {
+      this.useProgram("copy");
+      this.bindFboDraw(this.blendDest, BLEND_SIZE, BLEND_SIZE);
+      this.bindTex2d(0, this.blendOutput.tex);
+      gl.uniform1i(this.loc("copy", "uTexture"), 0);
       this.drawQuad();
     }
+    // Pass 1: 128x128 交叉淡化混合
+    this.useProgram("blend");
+    this.bindFboDraw(this.blendOutput, BLEND_SIZE, BLEND_SIZE);
+    this.bindTex2d(0, this.sourceTex);
+    this.bindTex2d(1, this.blendDest.tex);
+    gl.uniform1i(this.loc("blend", "uSource"), 0);
+    gl.uniform1i(this.loc("blend", "uDest"), 1);
+    gl.uniform1f(this.loc("blend", "uTextureTransitionMix"), u.textureTransitionMix);
+    this.drawQuad();
 
     if (!this.rotSource || !this.blurred) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -663,7 +671,7 @@ export class AppleMusicNextGpuPipeline {
     gl.uniform4fv(this.loc("rotation", "uSpectrumPower"), u.spectrumPower);
     gl.uniform1f(this.loc("rotation", "uSaturation"), u.saturation);
     gl.uniform1f(this.loc("rotation", "uBlackScrimAlpha"), u.blackScrimAlpha);
-    this.bindTex2d(0, steadySource ? this.sourceTex : this.blendOutput.tex);
+    this.bindTex2d(0, this.blendOutput.tex);
     gl.uniform1i(this.loc("rotation", "uSource"), 0);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, 3);
     gl.disable(gl.BLEND);

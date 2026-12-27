@@ -453,11 +453,19 @@ export class AppleMusicNext implements AppleMusicNextInstance {
     const cssW = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const cssH = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    // 大半径模糊流体背景无高频细节，将输出 DPR 上限收敛在 1.25 避免高分屏 Pass 3 像素填充率翻倍掉帧
-    const dpr = Math.min(1.25, rawDpr);
+    // 大半径模糊流体背景（blur 85–200pt）无高频纹理，将输出画布长边收敛在 960px 内，
+    // 在核显上降低 4×–6× Pass 3（3D LUT 三线性查找）像素填充与合成器拷帧带宽，视觉观感与全分辨率完全一致
+    const dpr = Math.min(1.0, rawDpr);
     const scaleFactor = this.params.renderScale;
-    const drawableW = Math.max(1, Math.round(cssW * dpr * scaleFactor));
-    const drawableH = Math.max(1, Math.round(cssH * dpr * scaleFactor));
+    let drawableW = Math.max(1, Math.round(cssW * dpr * scaleFactor));
+    let drawableH = Math.max(1, Math.round(cssH * dpr * scaleFactor));
+    const maxEdge = Math.round(960 * Math.max(0.5, scaleFactor));
+    const curMax = Math.max(drawableW, drawableH);
+    if (curMax > maxEdge) {
+      const k = maxEdge / curMax;
+      drawableW = Math.max(1, Math.round(drawableW * k));
+      drawableH = Math.max(1, Math.round(drawableH * k));
+    }
     this.cachedSize = { cssW, cssH, drawableW, drawableH };
     return this.cachedSize;
   }
@@ -560,9 +568,9 @@ export class AppleMusicNext implements AppleMusicNextInstance {
     this.lastTickMs = nowMs;
 
     const cpuStart = performance.now();
+    const stepDt = this.params.reducedMotion ? REDUCED_STEP_SECONDS : NATIVE_STEP_SECONDS;
     if (!frozen) {
       this.consumeAudio(nowMs / 1000);
-      const stepDt = this.params.reducedMotion ? REDUCED_STEP_SECONDS : NATIVE_STEP_SECONDS;
       this.simAccumulator = Math.min(
         this.simAccumulator + rawDelta,
         stepDt * MAX_SIM_STEPS_PER_FRAME,
@@ -583,6 +591,10 @@ export class AppleMusicNext implements AppleMusicNextInstance {
     } else {
       this.simAccumulator = 0;
       this.state.spectrum.stepFrame();
+      // 冻结画面时仍推进封面交叉淡化并按真实帧间隔收敛，避免 rawTexMix 永远 < 1 卡死在半过渡态并空转 RAF
+      if (this.state.rawTexMix < 1) {
+        this.state.stepCoverTransition(Math.min(Math.max(rawDelta, 0), 0.1));
+      }
     }
 
     const shouldDraw = !frozen || this.dirty || this.state.rawTexMix < 1;
@@ -722,11 +734,8 @@ export class AppleMusicNext implements AppleMusicNextInstance {
       this.pipeline = null;
     }
     if (this.gl) {
-      try {
-        this.gl.getExtension("WEBGL_lose_context")?.loseContext();
-      } catch {
-        // 忽略驱动不支持主动丢失扩展的情况
-      }
+      // 不主动调用 WEBGL_lose_context.loseContext()：组件切换/重挂载时强制丢失上下文会触发浏览器 GPU 通道重置，
+      // 可能波及其他仍在运行的 WebGL 画布并引发偶发全黑；GL 对象已在上方逐一删除，上下文随 canvas 回收
       this.gl = null;
     }
     if (this.canvas) {
