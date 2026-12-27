@@ -284,12 +284,13 @@ const lyricAreaStyle = computed(() => {
   );
 }
 
+/* 竖屏歌词内置 16px 水平防裁缓冲（与外层 calc(8.5vw - 16px) 抵消，保持严格 8.5vw 对齐且间奏三点 1.25× 呼吸缩放不被截断） */
 .lyric-area[data-portrait="true"] :deep(.amll-lyric-player) {
-  --lyric-line-padding-x: 4px !important;
+  --lyric-line-padding-x: 16px !important;
 }
 
 .lyric-area[data-portrait="true"] :deep(.lp-root) {
-  --lp-line-padding: 0.56em 4px !important;
+  --lp-line-padding: 0.56em 16px !important;
 }
 
 .lyric-area[data-lyric-blend="apple-music"] {

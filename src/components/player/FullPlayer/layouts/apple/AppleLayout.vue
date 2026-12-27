@@ -236,8 +236,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </AppleControls>
       </div>
 
-      <!-- 歌词主体与底缘工具（向下延展贴近进度条，扣除 4px 字形防裁缓冲以与 8.5vw 全局左右基准线严格齐平） -->
-      <div class="group relative flex-1 min-h-0 flex flex-col px-[calc(8.5vw-4px)] pt-0.5 pb-0">
+      <!-- 歌词主体与底缘工具（向下延展贴近进度条，扣除 16px 水平溢出缓冲以与 8.5vw 全局左右基准线严格齐平，防止间奏三点缩放与激活行字形在边界被裁切） -->
+      <div
+        class="group relative flex-1 min-h-0 flex flex-col px-[max(0px,calc(8.5vw-16px))] pt-0.5 pb-0"
+      >
         <PlayerLyric :visible="lyricVisible" :enable-blur="true" portrait />
         <LyricActions placement="portrait" />
         <div
