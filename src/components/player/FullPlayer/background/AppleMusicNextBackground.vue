@@ -82,22 +82,19 @@ const currentScene = computed<AppleMusicNextScene>(() =>
 );
 
 /**
- * 渲染器内部保持固件原生链路（0.5/0.35 黑遮罩、0.1 白遮罩、32³ LUT、原生饱和矩阵）不做二次改色；
- * Apple Music App 的 UI 可读性暗化属于宿主层，按场景用纯 CSS 渐变叠加（零额外 GL pass）：
- * - 竖屏歌词（Cruel World）：0.24→0.38；竖屏沉浸封面：0.34→0.50；
- * - 普通横屏歌词（Ready Yet）：原生纯管线已接近实机，不额外叠黑；
- * - 横屏沉浸封面+歌词（Cruel Summer / Duo）：左轻右重单层中性暗 0.04→0.18(55%)→0.56，深暗但不叠棕黑发闷；
- * - 横屏无歌词真沉浸纯封面：0.04→0.28；非沉浸横屏封面：0.04→0.20。
+ * 渲染器内部保持固件原生链路（0.5/0.35 黑遮罩、0.1 白遮罩、32³ LUT、原生饱和矩阵）不做二次改色
+ * Apple Music App 的 UI 可读性暗化属于宿主层，按场景用纯 CSS 渐变叠加（零额外 GL pass）
+ * - 竖屏歌词：0.24→0.38；竖屏沉浸封面：0.34→0.50
+ * - 横屏沉浸封面+歌词：暗化完全交给宿主 AppleLayout 的全屏暖棕景深遮罩，避免双层相乘压成死黑
+ * - 横屏无歌词沉浸纯封面：0.04→0.28；非沉浸横屏封面：0.04→0.20
  */
 const artworkScrimStyle = computed(() => {
   const scene = currentScene.value;
   const opacity = Math.min(1, Math.max(0, props.scrimStrength));
   let background = "";
   if (scene === "landscapeLyrics") {
-    if (!props.immersive) return null;
-    // 横屏沉浸封面+歌词：使用单层中性暗渐变，保留右侧原生深暗饱和度，避免双层叠暗导致浅色封面发褐发黑
-    background =
-      "linear-gradient(90deg, rgba(10, 10, 14, 0.04) 0%, rgba(10, 10, 14, 0.18) 55%, rgba(10, 10, 14, 0.56) 100%)";
+    // 横屏沉浸封面+歌词的暗化完全交由宿主 AppleLayout 单层景深遮罩处理，避免双层叠加压黑浅色封面
+    return null;
   } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {

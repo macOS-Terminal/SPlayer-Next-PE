@@ -5,6 +5,7 @@ import { useMediaStore } from "@/stores/media";
 import { useFavorite } from "@/composables/useFavorite";
 import { useTimeFormat } from "@/composables/useTimeFormat";
 import { useProgressLyric } from "@/composables/useProgressLyric";
+import { useCoverBottomLuminance } from "@/composables/useCoverBottomLuminance";
 import * as player from "@/core/player";
 import { volumeGainToPosition, volumePositionToGain } from "@/utils/volume";
 import { getValidArtists } from "@shared/utils/track";
@@ -77,6 +78,18 @@ const trailingTime = computed(() => splitTimeText(timeDisplay[1].value));
 /** 加载中的歌曲使用队列当前项兜底 */
 const displayTrack = computed(() => media.track ?? status.currentTrack);
 const hasTrack = computed(() => Boolean(displayTrack.value));
+
+/** 按封面底区感知亮度平滑调节滑条与辅助图标的 plus-lighter 叠加量，浅亮封面自动降额防过曝消失 */
+const { brightCoverFactor } = useCoverBottomLuminance(() => displayTrack.value?.cover ?? "");
+const sliderVibrancyVars = computed(() => {
+  const b = brightCoverFactor.value;
+  return {
+    "--apple-slider-track-alpha": (0.18 - 0.04 * b).toFixed(3),
+    "--apple-slider-fill-alpha": (0.36 - 0.11 * b).toFixed(3),
+    "--apple-slider-fill-active-alpha": (0.45 - 0.12 * b).toFixed(3),
+    "--apple-slider-aux-alpha": (0.44 - 0.06 * b).toFixed(3),
+  };
+});
 
 /** 曲名与歌手跑马灯的统一启动时间戳，切歌后等字体与布局稳定再同时开始 */
 const marqueeStartAt = ref(0);
@@ -236,6 +249,7 @@ const {
 <template>
   <div
     class="w-full flex flex-col"
+    :style="sliderVibrancyVars"
     :class="
       props.headerOnly
         ? 'gap-0 text-[15px]'
@@ -437,16 +451,16 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 12 : 10"
-        :hover-track-height="props.portrait ? 15 : 13"
-        class="apple-cover-slider apple-cover-slider--progress -my-[5px]"
+        :track-height="props.portrait ? 7 : 6"
+        :hover-track-height="props.portrait ? 10 : 9"
+        class="apple-cover-slider apple-cover-slider--progress -my-[4px]"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
       <div
         class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[18px]"
-        :class="props.portrait ? 'mt-[clamp(5px,0.9vh,10px)]' : 'mt-[clamp(2px,0.35vh,4px)]'"
+        :class="props.portrait ? 'mt-[clamp(6px,1.0vh,11px)]' : 'mt-[clamp(3px,0.5vh,6px)]'"
       >
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
@@ -692,46 +706,38 @@ const {
       </SButton>
     </div>
 
-    <!-- 音量 -->
+    <!-- 音量（外框与上方进度条 100% 等宽齐平，增大喇叭与轨道间距并将左右喇叭锁定原生纵横比） -->
     <div
       v-if="!props.headerOnly"
-      class="flex items-center"
+      class="w-full flex items-center"
       :class="
         props.portrait
           ? [
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
-              'gap-[clamp(11px,3.4vw,18px)]',
+              'gap-[clamp(13px,3.6vw,18px)]',
             ]
-          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(9px,1.2vw,16px)]'
+          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(12px,1.65vw,24px)]'
       "
     >
       <IconSpAmSpeaker
-        class="apple-vibrant-icon shrink-0 text-white/[0.42]"
-        :class="
-          props.portrait
-            ? 'w-[clamp(10px,min(2.9vw,1.35vh),15px)] h-[clamp(14px,min(4.2vw,1.95vh),21px)]'
-            : 'w-[clamp(9.5px,1.3vh,14px)] h-[clamp(12.5px,1.72vh,18.5px)]'
-        "
+        class="apple-vibrant-icon apple-speaker-low shrink-0"
+        :class="props.portrait ? 'apple-speaker--portrait' : 'apple-speaker--landscape'"
       />
       <SSlider
         :model-value="volumePosition"
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="props.portrait ? 8 : 6"
-        :hover-track-height="props.portrait ? 14 : 12"
-        class="apple-cover-slider apple-cover-slider--volume flex-1"
+        :track-height="props.portrait ? 7 : 6"
+        :hover-track-height="props.portrait ? 10 : 9"
+        class="apple-cover-slider apple-cover-slider--volume flex-1 min-w-0"
         hide-thumb
         cover
         @change="player.setVolume(volumePositionToGain($event))"
       />
       <IconSpAmSpeakerMax
-        class="apple-vibrant-icon shrink-0 text-white/[0.42]"
-        :class="
-          props.portrait
-            ? 'w-[clamp(18px,min(5.1vw,2.4vh),27px)] h-[clamp(14px,min(4.2vw,1.95vh),21px)]'
-            : 'w-[clamp(16px,2.25vh,24px)] h-[clamp(12.5px,1.72vh,18.5px)]'
-        "
+        class="apple-vibrant-icon apple-speaker-high shrink-0"
+        :class="props.portrait ? 'apple-speaker--portrait' : 'apple-speaker--landscape'"
       />
     </div>
   </div>
@@ -768,26 +774,26 @@ const {
     local("Microsoft YaHei UI Bold"), local("Microsoft YaHei Bold");
 }
 
-/* 复刻原生 Apple Music UIVibrancyEffect（plus-lighter 线性叠加）：任意色调背景自动透色自适应，绝不偏向单一取色 */
+/* 复刻原生 Apple Music UIVibrancyEffect（plus-lighter 线性叠加）：进度条与音量条完全共享同色同透明同粗细，并随封面亮度动态调节 */
 .apple-cover-slider.s-slider .s-slider-track {
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-track-alpha, 0.18)) !important;
   mix-blend-mode: plus-lighter;
+  transition:
+    height 280ms ease-out,
+    background-color 380ms ease;
 }
 
-/* 全屏播放进度条独立样式：提高已播放段亮度与对比度呈扎实白灰质感，不波及音量条及其他滑块 */
-.apple-cover-slider--progress.s-slider .s-slider-track {
-  background-color: rgba(255, 255, 255, 0.18) !important;
+.apple-cover-slider.s-slider .s-slider-fill {
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-alpha, 0.36)) !important;
   mix-blend-mode: plus-lighter;
+  transition:
+    height 280ms ease-out,
+    background-color 220ms ease;
 }
 
-.apple-cover-slider--progress.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, 0.62) !important;
-  mix-blend-mode: normal;
-}
-
-.apple-cover-slider--volume.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, 0.3) !important;
-  mix-blend-mode: plus-lighter;
+.apple-cover-slider.s-slider:hover .s-slider-fill,
+.apple-cover-slider.s-slider:active .s-slider-fill {
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.45)) !important;
 }
 
 .apple-vibrant-badge,
@@ -866,7 +872,30 @@ const {
   }
 }
 
-/* 进度条两侧时间数字：等宽 Medium 字重 + plus-lighter 自适应透色，与音质徽章严格垂直居中 */
+/* 左右喇叭严格锁定 SVG 原生宽高比（0.75:1 / 1.3125:1），消除竖屏小喇叭横向压扁并共享辅助透色 */
+.apple-speaker--landscape {
+  --spk-h: clamp(12px, 1.55vh, 14px);
+}
+
+.apple-speaker--portrait {
+  --spk-h: clamp(14px, min(3.7vw, 1.7vh), 16px);
+}
+
+.apple-speaker-low {
+  height: var(--spk-h);
+  width: calc(var(--spk-h) * 0.75);
+  color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
+  transition: color 380ms ease;
+}
+
+.apple-speaker-high {
+  height: var(--spk-h);
+  width: calc(var(--spk-h) * 1.3125);
+  color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
+  transition: color 380ms ease;
+}
+
+/* 进度条两侧时间数字：等宽 Medium 字重 + plus-lighter 自适应透色，与喇叭及音质徽章统一视觉层级 */
 .apple-time-label {
   display: inline-flex;
   align-items: center;
@@ -883,14 +912,15 @@ const {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
   letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.34);
+  color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
   mix-blend-mode: plus-lighter;
+  transition: color 380ms ease;
   -webkit-font-smoothing: antialiased;
 }
 
-/* 竖屏时间数字同样通过 plus-lighter 透色自适应背景 */
+/* 竖屏时间数字沿用同一套亮度自适应透色变量 */
 .apple-time-label--portrait {
-  color: rgba(255, 255, 255, 0.36);
+  color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
 }
 
 /* 剩余时间前导数学负号：与数字视觉中线齐平并留出清晰微距 */
