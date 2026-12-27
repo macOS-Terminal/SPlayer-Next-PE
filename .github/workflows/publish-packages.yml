@@ -1,4 +1,4 @@
-# 将构建产物发布到 GitHub Packages（generic registry）
+# 将构建产物作为通用 OCI 工件发布到 GitHub Packages（GHCR Container registry）
 name: Publish to GitHub Packages
 
 on:
@@ -33,6 +33,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -72,6 +73,10 @@ jobs:
             "${GITHUB_REPOSITORY}" "v${VERSION}" artifacts
           ls -1 artifacts
 
+      # GitHub 未提供 generic package 上传接口；通过官方 Container registry 承载 OCI 通用文件工件
+      - name: Setup ORAS
+        uses: oras-project/setup-oras@v1
+
       - name: Upload artifacts to GitHub Packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -79,25 +84,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          count=0
+          files=()
           while IFS= read -r file; do
             case "$file" in
-              *.exe|*.dmg|*.zip|*.AppImage|*.deb|*.rpm|*.tar.gz|*.pkg.tar.zst|*.apk) ;;
-              *) continue ;;
+              *.exe|*.dmg|*.zip|*.AppImage|*.deb|*.rpm|*.tar.gz|*.pkg.tar.zst|*.apk)
+                files+=("${file}:application/octet-stream")
+                echo "待上传 $(basename "$file")"
+                ;;
             esac
-            name="$(basename "$file")"
-            echo "上传 $name"
-            curl --fail --silent --show-error --location \
-              --request PUT \
-              --header "Authorization: Bearer ${GH_TOKEN}" \
-              --header "Content-Type: application/octet-stream" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              --data-binary "@${file}" \
-              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/packages/generic/${PACKAGE_NAME}/${VERSION}/${name}"
-            count=$((count + 1))
-          done < <(find artifacts -type f)
+          done < <(find artifacts -type f | sort)
+          count="${#files[@]}"
           if [ "$count" -eq 0 ]; then
             echo "没有可发布的产物" >&2
             exit 1
           fi
-          echo "共上传 $count 个产物"
+
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          oras push --no-tty \
+            --image-spec v1.0 \
+            --artifact-type application/vnd.splayer.installers.v1 \
+            --annotation "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --annotation "org.opencontainers.image.version=${VERSION}" \
+            "$IMAGE" "${files[@]}"
+          echo "已将 $count 个产物推送至 ${IMAGE}（使用 oras pull ${IMAGE} --output ./packages 拉取）"
