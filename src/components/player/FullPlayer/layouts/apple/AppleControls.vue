@@ -437,16 +437,16 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 8 : 6"
-        :hover-track-height="props.portrait ? 14 : 12"
-        class="apple-cover-slider apple-cover-slider--progress -my-[4px]"
+        :track-height="props.portrait ? 12 : 10"
+        :hover-track-height="props.portrait ? 15 : 13"
+        class="apple-cover-slider apple-cover-slider--progress -my-[5px]"
         hide-thumb
         cover
         @drag-end="onSeekDragEnd"
       />
       <div
         class="grid grid-cols-[1fr_auto_1fr] items-center min-h-[18px]"
-        :class="props.portrait ? 'mt-[clamp(7px,1.35vh,14px)]' : 'mt-[clamp(4px,0.75vh,8px)]'"
+        :class="props.portrait ? 'mt-[clamp(5px,0.9vh,10px)]' : 'mt-[clamp(2px,0.35vh,4px)]'"
       >
         <span
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
@@ -487,7 +487,7 @@ const {
                   :class="atmosGlowActive ? 'is-glowing' : ''"
                 >
                   <IconSpDolbyAtmos
-                    class="apple-vibrant-badge apple-atmos-svg block shrink-0 text-white/[0.46]"
+                    class="apple-vibrant-badge apple-atmos-svg block shrink-0 text-white/[0.50]"
                     :class="
                       props.portrait ? 'apple-atmos-svg--portrait' : 'apple-atmos-svg--landscape'
                     "
@@ -774,9 +774,15 @@ const {
   mix-blend-mode: plus-lighter;
 }
 
-.apple-cover-slider--progress.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, 0.28) !important;
+/* 全屏播放进度条独立样式：提高已播放段亮度与对比度呈扎实白灰质感，不波及音量条及其他滑块 */
+.apple-cover-slider--progress.s-slider .s-slider-track {
+  background-color: rgba(255, 255, 255, 0.18) !important;
   mix-blend-mode: plus-lighter;
+}
+
+.apple-cover-slider--progress.s-slider .s-slider-fill {
+  background-color: rgba(255, 255, 255, 0.62) !important;
+  mix-blend-mode: normal;
 }
 
 .apple-cover-slider--volume.s-slider .s-slider-fill {
@@ -817,17 +823,19 @@ const {
   color: rgba(255, 255, 255, 0.42);
 }
 
-/* 杜比全景声 SVG 显式锁定 110.76:15.643（7.0805:1）原生比例，彻底修复 unplugin-icons 1em 坍缩过小问题 */
+/* 杜比全景声 SVG 锁定 191.2:26.2（7.2977:1）原生比例并补偿 y 降部垂直偏移，对齐正版 Apple Music 清晰字重 */
 .apple-atmos-svg--landscape {
-  --atmos-h: clamp(11px, 1.48vh, 15.5px);
+  --atmos-h: clamp(11.5px, 1.54vh, 16px);
   height: var(--atmos-h);
-  width: calc(var(--atmos-h) * 7.0805);
+  width: calc(var(--atmos-h) * 7.2977);
+  transform: translateY(calc(var(--atmos-h) * 0.1));
 }
 
 .apple-atmos-svg--portrait {
-  --atmos-h: clamp(11px, min(3.2vw, 1.5vh), 16px);
+  --atmos-h: clamp(11.5px, min(3.35vw, 1.56vh), 16.5px);
   height: var(--atmos-h);
-  width: calc(var(--atmos-h) * 7.0805);
+  width: calc(var(--atmos-h) * 7.2977);
+  transform: translateY(calc(var(--atmos-h) * 0.1));
 }
 
 /* 过渡完成后直接承接过渡/智能混音的高亮发光态，带柔和扫光保持后优雅回落为常规透色 */
@@ -847,7 +855,7 @@ const {
       drop-shadow(0 0 14px rgba(255, 255, 255, 0.24));
   }
   100% {
-    color: rgba(255, 255, 255, 0.46);
+    color: rgba(255, 255, 255, 0.5);
     filter: drop-shadow(0 0 0 rgba(255, 255, 255, 0));
   }
 }

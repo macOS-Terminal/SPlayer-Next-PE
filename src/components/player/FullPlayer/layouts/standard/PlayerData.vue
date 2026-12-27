@@ -173,7 +173,7 @@ const alignItems = computed(() => {
       >
         <template v-if="isDolby">
           <IconSpDolbyAtmos
-            class="h-[0.94em] w-[6.66em] translate-y-[0.04em] shrink-0 text-white/[0.58]"
+            class="h-[0.94em] w-[6.86em] translate-y-[0.08em] shrink-0 text-white/[0.58]"
             aria-label="Dolby Atmos"
           />
         </template>

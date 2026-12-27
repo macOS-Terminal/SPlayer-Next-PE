@@ -16,8 +16,10 @@ const props = withDefaults(
     motionReady: boolean;
     /** 获取当前激活的动态封面视频元素 */
     getVideo?: () => HTMLVideoElement | undefined;
-    /** 获取当前清晰封面舞台 DOM，用于按真实像素边界对齐横屏中/深两层渐进模糊画布 */
+    /** 获取当前清晰封面舞台 DOM，用于按真实像素边界对齐横屏渐进模糊覆盖画布 */
     getCoverElement?: () => HTMLElement | null;
+    /** 获取横屏左侧播控栏 DOM，用于将左边缘模糊宽度精确锚定至歌名/进度条左基准线前约 1% 处 */
+    getControlsElement?: () => HTMLElement | null;
     /** 是否处于激活可见态 */
     active: boolean;
     /** 当前音频是否正在播放（动态封面仅播放时轮询） */
@@ -40,6 +42,7 @@ const props = withDefaults(
   {
     getVideo: undefined,
     getCoverElement: undefined,
+    getControlsElement: undefined,
     objectPosX: 0.5,
     objectPosY: 0.5,
     blurPx: 3.6,
@@ -54,8 +57,8 @@ const props = withDefaults(
 const MAX_CANVAS_SIDE = 80;
 /** 竖屏延展迷雾画布最长边像素 */
 const MAX_MIST_SIDE = 96;
-/** 横屏边缘柔焦画布最长边像素（80px 在 53vw×69vh 区域内与 96px 视觉一致，像素量再降 31%） */
-const MAX_LANDSCAPE_EDGE_SIDE = 80;
+/** 横屏渐进柔焦覆盖画布最长边像素（88px 兼顾歌名区丝绒柔焦质感与 48–60 FPS 低开销） */
+const MAX_LANDSCAPE_EDGE_SIDE = 88;
 /** 动态封面边缘模糊层刷新间隔（~6fps 柔焦过渡与肉眼 60fps 无差，进一步降低视频帧回读开销） */
 const VIDEO_REDRAW_INTERVAL_MS = 160;
 
@@ -67,6 +70,8 @@ let scratchCanvas: HTMLCanvasElement | null = null;
 let scratchCtx: CanvasRenderingContext2D | null = null;
 let deepCanvas: HTMLCanvasElement | null = null;
 let deepCtx: CanvasRenderingContext2D | null = null;
+let maskCanvas: HTMLCanvasElement | null = null;
+let maskCtx: CanvasRenderingContext2D | null = null;
 let loadedImage: HTMLImageElement | null = null;
 let loadedSrc = "";
 let loadToken = 0;
@@ -81,6 +86,10 @@ let coverRelLeft = 0;
 let coverRelTop = 0;
 let coverRelW = 0;
 let coverRelH = 0;
+/** 播控栏左缘相对本画布宽度的归一化位置（用于将左缘模糊精确对齐至歌名「那」字左侧微距处） */
+let controlsLeftRel = 0.072;
+/** 播控栏顶缘相对本画布高度的归一化位置（用于将歌名/歌手柔焦区精确锚定到文字行背后） */
+let controlsTopRel = 0.82;
 
 /** 绑定或更新清晰封面舞台元素的尺寸与过渡监听，确保横屏模糊层始终与清晰封面像素对齐 */
 const bindCoverElementObserver = (): void => {
@@ -130,16 +139,32 @@ const syncCanvasSize = (): void => {
     canvas.height = targetH;
   }
   if (props.landscapeExtend) {
+    const cRect = canvas.getBoundingClientRect();
     const coverEl = props.getCoverElement?.();
-    if (coverEl) {
-      const cRect = canvas.getBoundingClientRect();
-      const sRect = coverEl.getBoundingClientRect();
-      if (cRect.width > 0 && cRect.height > 0 && sRect.width > 0 && sRect.height > 0) {
-        coverRelLeft = (sRect.left - cRect.left) / cRect.width;
-        coverRelTop = (sRect.top - cRect.top) / cRect.height;
-        coverRelW = sRect.width / cRect.width;
-        coverRelH = sRect.height / cRect.height;
-        return;
+    const controlsEl = props.getControlsElement?.();
+    if (cRect.width > 0 && cRect.height > 0) {
+      if (controlsEl) {
+        const ctrlRect = controlsEl.getBoundingClientRect();
+        if (ctrlRect.width > 0 && ctrlRect.height > 0) {
+          controlsLeftRel = Math.min(
+            0.22,
+            Math.max(0.03, (ctrlRect.left - cRect.left) / cRect.width),
+          );
+          controlsTopRel = Math.min(
+            0.95,
+            Math.max(0.65, (ctrlRect.top - cRect.top) / cRect.height),
+          );
+        }
+      }
+      if (coverEl) {
+        const sRect = coverEl.getBoundingClientRect();
+        if (sRect.width > 0 && sRect.height > 0) {
+          coverRelLeft = (sRect.left - cRect.left) / cRect.width;
+          coverRelTop = (sRect.top - cRect.top) / cRect.height;
+          coverRelW = sRect.width / cRect.width;
+          coverRelH = sRect.height / cRect.height;
+          return;
+        }
       }
     }
     coverRelLeft = 0;
@@ -185,10 +210,16 @@ const computeCoverCrop = (
  * 确保离屏复用画布存在且尺寸与主画布同步（零每帧分配）
  * @param width - 目标宽度
  * @param height - 目标高度
- * @param needDeep - 是否需要第二离屏缓冲（仅竖屏双段迷雾需要）
+ * @param needDeep - 是否需要第二离屏缓冲（竖屏双段迷雾需要）
+ * @param needMask - 是否需要三区融合蒙版缓冲（横屏前景渐进模糊覆盖需要）
  * @returns 离屏上下文是否就绪
  */
-const ensureOffscreen = (width: number, height: number, needDeep: boolean): boolean => {
+const ensureOffscreen = (
+  width: number,
+  height: number,
+  needDeep: boolean,
+  needMask = false,
+): boolean => {
   if (!scratchCanvas) {
     scratchCanvas = document.createElement("canvas");
     scratchCtx = scratchCanvas.getContext("2d", { alpha: false });
@@ -207,6 +238,17 @@ const ensureOffscreen = (width: number, height: number, needDeep: boolean): bool
     if (deepCanvas.width !== width || deepCanvas.height !== height) {
       deepCanvas.width = width;
       deepCanvas.height = height;
+    }
+  }
+  if (needMask) {
+    if (!maskCanvas) {
+      maskCanvas = document.createElement("canvas");
+      maskCtx = maskCanvas.getContext("2d");
+    }
+    if (!maskCtx) return false;
+    if (maskCanvas.width !== width || maskCanvas.height !== height) {
+      maskCanvas.width = width;
+      maskCanvas.height = height;
     }
   }
   return true;
@@ -310,10 +352,8 @@ const drawExtendedMistFrame = (source: CanvasImageSource, srcW: number, srcH: nu
 };
 
 /**
- * 横屏沉浸单 pass 紧凑边缘柔焦绘制（不镜像底部、不向右侧大范围扩雾）：
- * 仅覆盖清晰封面区域及紧邻其右/下的窄羽化带（约 53vw × 69vh），
- * 通过单次自然高斯柔焦（保留原画局部明暗与暖金层次）与平滑透明衰减，
- * 实现左缘连续柔化、歌名区无横切线的渐进虚化，以及右缘 x≈43%→51% 紧凑融入深暗流体背景
+ * 横屏沉浸前景渐进模糊覆盖绘制（叠于清晰封面之上、播控文字之下，单 88px 画布零 backdrop-filter 开销）
+ * 中央主体区域保持完全透明让清晰封面透出，在左边缘、歌名/歌手重叠行与右侧彩窗羽化区平滑升起柔焦覆盖
  * @param source - 图片或视频元素
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
@@ -331,7 +371,15 @@ const drawLandscapeExtendedFrame = (
 
   const cw = canvas.width;
   const ch = canvas.height;
-  if (!ensureOffscreen(cw, ch, false) || !scratchCanvas || !scratchCtx) return;
+  if (
+    !ensureOffscreen(cw, ch, false, true) ||
+    !scratchCanvas ||
+    !scratchCtx ||
+    !maskCanvas ||
+    !maskCtx
+  ) {
+    return;
+  }
 
   const coverX = Math.max(0, Math.round(cw * coverRelLeft));
   const coverY = Math.max(0, Math.round(ch * coverRelTop));
@@ -342,28 +390,23 @@ const drawLandscapeExtendedFrame = (
   const extRight = Math.max(0, cw - rightX);
   const extBottom = Math.max(0, ch - bottomY);
 
-  // 竖版 tall 动态封面与方形封面各自匹配清晰层的垂直取景锚点，保证像素级对齐
-  const effectivePosY =
-    source instanceof HTMLVideoElement && source.dataset.motionVariant === "tall"
-      ? 0.09
-      : props.objectPosY;
-  const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, coverW, coverH, effectivePosY);
+  const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, coverW, coverH, props.objectPosY);
 
   scratchCtx.save();
   scratchCtx.imageSmoothingEnabled = true;
   scratchCtx.imageSmoothingQuality = "medium";
 
-  // 1) 主体区域与清晰封面逐像素对齐
+  // 主体区域与清晰封面逐像素对齐
   scratchCtx.drawImage(source, sx, sy, sw, sh, coverX, coverY, coverW, coverH);
 
-  // 2) 仅向外缘做 2px 边缘像素延展供模糊核防黑边采样，严禁大面积镜像彩窗或拉长走廊反射
+  // 向右与向下取近缘像素做柔和延展供模糊核平滑采样，避免边界黑边或整幅镜像光柱
   if (extRight > 0) {
-    const edgeW = Math.min(2, coverW);
+    const sampleW = Math.max(3, Math.round(coverW * 0.16));
     scratchCtx.drawImage(
       scratchCanvas,
-      Math.max(0, rightX - edgeW),
+      Math.max(0, rightX - sampleW),
       coverY,
-      edgeW,
+      sampleW,
       coverH,
       rightX,
       coverY,
@@ -372,13 +415,13 @@ const drawLandscapeExtendedFrame = (
     );
   }
   if (extBottom > 0) {
-    const edgeH = Math.min(2, coverH);
+    const sampleH = Math.max(3, Math.round(coverH * 0.22));
     scratchCtx.drawImage(
       scratchCanvas,
       0,
-      Math.max(0, bottomY - edgeH),
+      Math.max(0, bottomY - sampleH),
       cw,
-      edgeH,
+      sampleH,
       0,
       bottomY,
       cw,
@@ -386,57 +429,114 @@ const drawLandscapeExtendedFrame = (
     );
   }
   if (coverX > 0) {
-    const edgeW = Math.min(2, coverW);
+    const edgeW = Math.min(3, coverW);
     scratchCtx.drawImage(scratchCanvas, coverX, 0, edgeW, ch, 0, 0, coverX, ch);
   }
   scratchCtx.restore();
 
-  const rightRatio = Math.min(0.95, Math.max(0.55, rightX / cw));
-  const bottomRatio = Math.min(0.96, Math.max(0.65, bottomY / ch));
-
-  // 单 pass 柔和模糊输出（保留原画局部明暗与色彩饱和，不灰不闷）
-  const blur = Math.max(1.4, props.blurPx);
-  const bleed = Math.ceil(blur * 2.1) + 2;
+  // 单 pass 丝绒柔焦（88px 画布上 2.6px ≈ 22–26px CSS 高斯模糊），保留暖金饱和度与深浅对比
+  const blur = Math.max(2.2, props.blurPx);
+  const bleed = Math.ceil(blur * 2.2) + 2;
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "medium";
-  ctx.filter = `blur(${blur.toFixed(2)}px) saturate(1.03) brightness(0.96)`;
+  ctx.filter = `blur(${blur.toFixed(2)}px) saturate(1.06) brightness(0.95)`;
   ctx.drawImage(scratchCanvas, 0, 0, cw, ch, -bleed, -bleed, cw + bleed * 2, ch + bleed * 2);
 
-  // 画布内完成平滑双轴 alpha 羽化（左缘连续微收、右缘紧束在 x≈43%→51% 归零、底缘在进度条上方归零）
+  // 在歌名/歌手行叠入柔顺暖暗阅读衬底，护住白字对比度同时透出走廊暖金光
   ctx.filter = "none";
+  const titleTop = Math.min(0.86, Math.max(0.7, controlsTopRel - 0.04));
+  const titleScrim = ctx.createLinearGradient(0, ch * (titleTop - 0.08), 0, ch);
+  titleScrim.addColorStop(0, "rgba(12, 8, 5, 0)");
+  titleScrim.addColorStop(0.45, "rgba(12, 8, 5, 0.22)");
+  titleScrim.addColorStop(0.82, "rgba(12, 8, 5, 0.34)");
+  titleScrim.addColorStop(1, "rgba(10, 6, 4, 0.12)");
+  ctx.fillStyle = titleScrim;
+  ctx.fillRect(0, ch * (titleTop - 0.08), cw, ch * (1 - (titleTop - 0.08)));
+
+  // 构造三区并集蒙版（中心为 0 保持封面锐利，左缘/歌名行/右缘平滑叠入柔焦）
+  const leftEnd = Math.min(0.14, Math.max(0.05, controlsLeftRel - 0.012));
+  const rightRatio = Math.min(0.86, Math.max(0.62, rightX / cw));
+  const titleBlurStart = Math.min(0.76, Math.max(0.64, controlsTopRel - 0.11));
+  const titleBlurPeak = Math.min(0.9, Math.max(titleBlurStart + 0.09, controlsTopRel + 0.02));
+
+  maskCtx.save();
+  maskCtx.globalCompositeOperation = "source-over";
+  maskCtx.clearRect(0, 0, cw, ch);
+
+  // 左边缘连续柔焦带（紧挨歌名左缘前约 1% 处归零）
+  const leftZone = maskCtx.createLinearGradient(0, 0, cw * leftEnd, 0);
+  leftZone.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+  leftZone.addColorStop(0.48, "rgba(255, 255, 255, 0.72)");
+  leftZone.addColorStop(0.82, "rgba(255, 255, 255, 0.26)");
+  leftZone.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = leftZone;
+  maskCtx.fillRect(0, 0, cw * leftEnd, ch);
+
+  // 歌名/歌手/操作行渐进毛玻璃柔焦带（穿过文字后平滑淡出至进度条上方）
+  const bottomZone = maskCtx.createLinearGradient(0, ch * titleBlurStart, 0, ch);
+  bottomZone.addColorStop(0, "rgba(255, 255, 255, 0)");
+  bottomZone.addColorStop(0.28, "rgba(255, 255, 255, 0.56)");
+  bottomZone.addColorStop(
+    Math.min(0.68, Math.max(0.42, (titleBlurPeak - titleBlurStart) / (1 - titleBlurStart))),
+    "rgba(255, 255, 255, 0.96)",
+  );
+  bottomZone.addColorStop(0.78, "rgba(255, 255, 255, 0.78)");
+  bottomZone.addColorStop(0.91, "rgba(255, 255, 255, 0.28)");
+  bottomZone.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = bottomZone;
+  maskCtx.fillRect(0, ch * titleBlurStart, cw, ch * (1 - titleBlurStart));
+
+  // 右侧彩窗羽化融入带（直接按 rightRatio 锚定，与清晰层右缘互补形成严格单调衰减，无竖向硬缝与亮带回弹）
+  const rightZone = maskCtx.createLinearGradient(0, 0, cw, 0);
+  rightZone.addColorStop(0, "rgba(255, 255, 255, 0)");
+  rightZone.addColorStop(rightRatio * 0.8, "rgba(255, 255, 255, 0)");
+  rightZone.addColorStop(rightRatio * 0.86, "rgba(255, 255, 255, 0.42)");
+  rightZone.addColorStop(rightRatio * 0.91, "rgba(255, 255, 255, 0.72)");
+  rightZone.addColorStop(rightRatio * 0.96, "rgba(255, 255, 255, 0.78)");
+  rightZone.addColorStop(rightRatio, "rgba(255, 255, 255, 0.72)");
+  rightZone.addColorStop(
+    Math.min(0.98, rightRatio + (1 - rightRatio) * 0.35),
+    "rgba(255, 255, 255, 0.58)",
+  );
+  rightZone.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = rightZone;
+  maskCtx.fillRect(cw * rightRatio * 0.79, 0, cw * (1 - rightRatio * 0.79), ch);
+
+  // 统一外边界柔化裁切：最左缘平滑融入暗边、右缘跨 x≈45%→57% 单调归零、底缘在进度条上方归零
+  maskCtx.globalCompositeOperation = "destination-in";
+  const outerH = maskCtx.createLinearGradient(0, 0, cw, 0);
+  outerH.addColorStop(0, "rgba(255, 255, 255, 0.24)");
+  outerH.addColorStop(0.025, "rgba(255, 255, 255, 0.9)");
+  outerH.addColorStop(0.055, "rgba(255, 255, 255, 1)");
+  outerH.addColorStop(rightRatio * 0.95, "rgba(255, 255, 255, 1)");
+  outerH.addColorStop(rightRatio, "rgba(255, 255, 255, 0.78)");
+  outerH.addColorStop(
+    Math.min(0.96, rightRatio + (1 - rightRatio) * 0.3),
+    "rgba(255, 255, 255, 0.38)",
+  );
+  outerH.addColorStop(
+    Math.min(0.99, rightRatio + (1 - rightRatio) * 0.65),
+    "rgba(255, 255, 255, 0.12)",
+  );
+  outerH.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = outerH;
+  maskCtx.fillRect(0, 0, cw, ch);
+
+  const outerV = maskCtx.createLinearGradient(0, 0, 0, ch);
+  outerV.addColorStop(0, "rgba(255, 255, 255, 0.88)");
+  outerV.addColorStop(0.04, "rgba(255, 255, 255, 1)");
+  outerV.addColorStop(0.9, "rgba(255, 255, 255, 1)");
+  outerV.addColorStop(0.96, "rgba(255, 255, 255, 0.36)");
+  outerV.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = outerV;
+  maskCtx.fillRect(0, 0, cw, ch);
+  maskCtx.restore();
+
   ctx.globalCompositeOperation = "destination-in";
-
-  const maskH = ctx.createLinearGradient(0, 0, cw, 0);
-  maskH.addColorStop(0, "rgba(255, 255, 255, 0.16)");
-  maskH.addColorStop(0.032, "rgba(255, 255, 255, 0.76)");
-  maskH.addColorStop(0.068, "rgba(255, 255, 255, 1)");
-  maskH.addColorStop(rightRatio * 0.84, "rgba(255, 255, 255, 1)");
-  maskH.addColorStop(rightRatio * 0.93, "rgba(255, 255, 255, 0.74)");
-  maskH.addColorStop(rightRatio, "rgba(255, 255, 255, 0.36)");
-  maskH.addColorStop(
-    Math.min(1, rightRatio + (1 - rightRatio) * 0.55),
-    "rgba(255, 255, 255, 0.10)",
-  );
-  maskH.addColorStop(1, "rgba(255, 255, 255, 0)");
-  ctx.fillStyle = maskH;
-  ctx.fillRect(0, 0, cw, ch);
-
-  const maskV = ctx.createLinearGradient(0, 0, 0, ch);
-  maskV.addColorStop(0, "rgba(255, 255, 255, 0.92)");
-  maskV.addColorStop(0.04, "rgba(255, 255, 255, 1)");
-  maskV.addColorStop(bottomRatio * 0.78, "rgba(255, 255, 255, 1)");
-  maskV.addColorStop(bottomRatio * 0.88, "rgba(255, 255, 255, 0.74)");
-  maskV.addColorStop(bottomRatio * 0.95, "rgba(255, 255, 255, 0.36)");
-  maskV.addColorStop(
-    Math.min(1, bottomRatio + (1 - bottomRatio) * 0.55),
-    "rgba(255, 255, 255, 0.10)",
-  );
-  maskV.addColorStop(1, "rgba(255, 255, 255, 0)");
-  ctx.fillStyle = maskV;
-  ctx.fillRect(0, 0, cw, ch);
+  ctx.drawImage(maskCanvas, 0, 0);
   ctx.restore();
 };
 
@@ -634,6 +734,12 @@ onBeforeUnmount(() => {
     deepCanvas.height = 0;
     deepCanvas = null;
     deepCtx = null;
+  }
+  if (maskCanvas) {
+    maskCanvas.width = 0;
+    maskCanvas.height = 0;
+    maskCanvas = null;
+    maskCtx = null;
   }
   ctx = null;
 });

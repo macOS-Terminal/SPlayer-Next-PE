@@ -95,6 +95,7 @@ const landscapeCoverStageRef = ref<HTMLElement | null>(null);
 const getLandscapeVideo = (): HTMLVideoElement | undefined =>
   landscapePlayerCoverRef.value?.getActiveVideo();
 const getLandscapeCoverStage = (): HTMLElement | null => landscapeCoverStageRef.value;
+const getLandscapeControls = (): HTMLElement | null => landscapeControlsRef.value;
 
 /** 沉浸封面渐进模糊层所用的 300px 缩略图 */
 const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
@@ -315,31 +316,32 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   <!-- ================= 横屏（控件布局对齐 iPadOS 26，居中沉浸封面 + 歌名重叠渐进模糊 + 透底动态流体反射） ================= -->
   <template v-else>
     <div class="landscape-root absolute inset-0" :style="landscapeVars">
-      <!-- 单 pass 紧凑边缘柔焦画布（仅覆及 x: 0%→53%、y: 0%→69%）：
-           撤销进度条下方反射与右半屏大面积亮雾，仅负责左缘连续微收、歌名区无横切线渐进虚化与右缘 x≈43%→51% 紧凑融入深暗流体背景 -->
+      <!-- 横屏沉浸专属全屏光影景深层：压深右半屏歌词底色与下半区至深邃暗咖啡/暗琥珀棕，同时在中缝左缘保留柔和暖光过渡 -->
       <div
-        v-if="landscapeMaskActive"
-        class="pointer-events-none absolute top-0 left-0 h-[69%] w-[53%] transition-opacity duration-600"
-        :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+        v-if="landscapeImmersive"
+        class="pointer-events-none absolute inset-0"
+        style="
+          background:
+            linear-gradient(
+              to right,
+              transparent 0%,
+              transparent 38%,
+              rgba(10, 6, 4, 0.24) 52%,
+              rgba(10, 6, 4, 0.44) 72%,
+              rgba(8, 5, 3, 0.54) 100%
+            ),
+            linear-gradient(
+              to bottom,
+              transparent 0%,
+              transparent 56%,
+              rgba(10, 6, 4, 0.26) 76%,
+              rgba(8, 5, 3, 0.42) 100%
+            );
+        "
         aria-hidden="true"
-      >
-        <CoverEdgeBlurCanvas
-          :cover-src="blurCoverSrc"
-          :motion-ready="landscapeMotionReady"
-          :get-video="getLandscapeVideo"
-          :get-cover-element="getLandscapeCoverStage"
-          :active="landscapeImmersive && status.isPlayerExpanded"
-          :playing="status.isPlaying"
-          :object-pos-x="0.5"
-          :object-pos-y="0.04"
-          :blur-px="2.0"
-          :cover-width-ratio="0.9"
-          :cover-height-ratio="0.96"
-          landscape-extend
-        />
-      </div>
+      />
 
-      <!-- 顶层清晰封面舞台（优先拉取 3:4 tall 动态封面匹配 iPadOS 完整取景，贴齐 left: 0 居中锚定左栏中轴，保住拱顶留白与右侧彩绘竖窗） -->
+      <!-- 清晰封面主体层（高度受宽比约束避免竖向过度放大，完整保留顶部拱顶、左侧蜡烛与右侧彩窗，平滑淡入下方三区渐进模糊覆盖层） -->
       <div
         ref="landscapeCoverStageRef"
         class="landscape-cover-stage pointer-events-none"
@@ -363,27 +365,54 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 左侧边缘自顶到底连续暗暖收边（0%→3.4vw，在歌名最左侧「那」字前留出约 1%–1.5% 清晰过渡间距，消除左上角竖向断层） -->
+      <!-- 前景三区渐进模糊覆盖画布（叠于清晰封面之上、播控文字之下，w-[60%] h-[71%] 无左栏裁剪）：
+           中央完全透明保留封面锐利；在左缘（对齐「那」字左侧微距）、歌名/歌手/☆/... 整行（真实丝绒柔焦无横切线）与右缘 x≈42%→55%（无缝溶入暗棕歌词底）平滑覆入柔焦 -->
+      <div
+        v-if="landscapeMaskActive"
+        class="pointer-events-none absolute top-0 left-0 h-[71%] w-[60%] transition-opacity duration-600"
+        :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+        aria-hidden="true"
+      >
+        <CoverEdgeBlurCanvas
+          :cover-src="blurCoverSrc"
+          :motion-ready="landscapeMotionReady"
+          :get-video="getLandscapeVideo"
+          :get-cover-element="getLandscapeCoverStage"
+          :get-controls-element="getLandscapeControls"
+          :active="landscapeImmersive && status.isPlayerExpanded"
+          :playing="status.isPlaying"
+          :object-pos-x="0.5"
+          :object-pos-y="0"
+          :blur-px="2.6"
+          :cover-width-ratio="0.78"
+          :cover-height-ratio="0.92"
+          landscape-extend
+        />
+      </div>
+
+      <!-- 左侧边缘暗暖棕渐隐遮罩：宽度直接锚定至歌名/进度条左基准线（--apple-left-inset）前约 0.6vw，从顶到底连续均匀收边 -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute top-0 left-0 h-[69%] w-[3.4%]"
+        class="pointer-events-none absolute top-0 left-0 h-[71%]"
         style="
+          width: max(22px, calc(var(--apple-left-inset) - 0.5vw));
           background: linear-gradient(
             to right,
-            rgba(12, 8, 6, 0.34) 0%,
-            rgba(12, 8, 6, 0.14) 55%,
+            rgba(12, 8, 5, 0.58) 0%,
+            rgba(12, 8, 5, 0.36) 44%,
+            rgba(12, 8, 5, 0.14) 76%,
             transparent 100%
           );
           -webkit-mask-image: linear-gradient(
             to bottom,
             rgba(0, 0, 0, 1) 0%,
-            rgba(0, 0, 0, 1) 76%,
+            rgba(0, 0, 0, 1) 78%,
             rgba(0, 0, 0, 0) 100%
           );
           mask-image: linear-gradient(
             to bottom,
             rgba(0, 0, 0, 1) 0%,
-            rgba(0, 0, 0, 1) 76%,
+            rgba(0, 0, 0, 1) 78%,
             rgba(0, 0, 0, 0) 100%
           );
         "
@@ -534,7 +563,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   );
   --apple-solo-shift: calc(50vw - var(--apple-col-w) / 2 - var(--apple-left-inset));
   --apple-col-cx: calc(var(--apple-left-inset) + var(--apple-col-w) / 2);
-  --apple-imm-w: min(50vw, max(45.5vw, calc(var(--apple-col-cx) * 2)));
+  --apple-imm-w: min(47.8vw, calc(var(--apple-col-cx) * 2));
 }
 
 .landscape-cover-stage {
@@ -570,30 +599,25 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面贴齐 left: 0 居中锚定在左栏中轴（宽度约为中轴 2 倍），高度止于 66.5% 恰好在进度条上方完全归零 */
+/* 横屏沉浸封面贴齐 left: 0 居中锚定左栏中轴，高度受宽比约束避免高窗下过度放大裁切左蜡烛与右彩窗 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: 0;
   width: var(--apple-imm-w);
-  height: 66.5%;
+  height: min(67.5vh, calc(var(--apple-imm-w) * 1.16));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
   transform: translateX(0) scale(1);
 }
 
-/* 静态/方形封面保留顶部 4% 呼吸空间；3:4 竖版动态封面下调取景至 9% 完整呈现拱顶留白、人物比例与右侧彩绘竖窗 */
+/* 顶部零裁切（50% 0%）完整保留拱顶与花体字上方呼吸空间，人物身高与左侧前景蜡烛自然对齐正版比例 */
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-still img),
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion) {
-  object-position: 50% 4%;
+  object-position: 50% 0%;
   transform: scale(1);
   transform-origin: 50% 50%;
   transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.landscape-cover-stage[data-immersive="true"]
-  :deep(.player-cover-motion[data-motion-variant="tall"]) {
-  object-position: 50% 9%;
 }
 
 .landscape-cover-mask {
@@ -602,56 +626,54 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 /* 纯标准 rgba 双前缀复合遮罩：
-   - 左 0%→7.2%（约 x: 0%→3.4vw，在歌名最左侧「那」字前约 1% 处收束），从 0 柔和淡入消除左上角竖向断层；
-   - 右 84%→100%（紧贴右侧彩窗外缘平滑淡出至 0），与底层紧凑柔焦画布无缝衔接消除 x≈45% 竖向硬缝；
-   - 底 74%→100%（y≈49%→66.5%）采用长跨度缓和曲线，让歌名与歌手背后自然虚化融暗而找不到上下水平切线 */
+   - 左 0%→10.5% 平滑融入前景左缘柔焦与暗暖遮罩，右端紧挨歌名「那」字左侧；
+   - 右 83%→100% 紧贴右侧彩窗平滑归零，交由前景柔焦画布跨 x≈42%→55% 无缝融进深棕歌词背景；
+   - 底 76%→100% 温和渐隐，交由前景歌名区丝绒柔焦层无缝承接并消除进度条上方水平硬边 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.34) 2.6%,
-      rgba(0, 0, 0, 0.78) 5.2%,
-      rgba(0, 0, 0, 1) 7.2%,
-      rgba(0, 0, 0, 1) 84%,
-      rgba(0, 0, 0, 0.82) 89.5%,
-      rgba(0, 0, 0, 0.48) 94%,
-      rgba(0, 0, 0, 0.16) 97.5%,
+      rgba(0, 0, 0, 0.4) 4.2%,
+      rgba(0, 0, 0, 0.88) 8.4%,
+      rgba(0, 0, 0, 1) 10.5%,
+      rgba(0, 0, 0, 1) 83%,
+      rgba(0, 0, 0, 0.78) 89%,
+      rgba(0, 0, 0, 0.42) 94%,
+      rgba(0, 0, 0, 0.14) 97.5%,
       rgba(0, 0, 0, 0) 100%
     ),
     linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0.86) 0%,
+      rgba(0, 0, 0, 0.9) 0%,
       rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.92) 80%,
-      rgba(0, 0, 0, 0.72) 85.5%,
-      rgba(0, 0, 0, 0.42) 90.5%,
-      rgba(0, 0, 0, 0.16) 95%,
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.68) 84%,
+      rgba(0, 0, 0, 0.3) 91%,
+      rgba(0, 0, 0, 0.08) 96%,
       rgba(0, 0, 0, 0) 100%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.34) 2.6%,
-      rgba(0, 0, 0, 0.78) 5.2%,
-      rgba(0, 0, 0, 1) 7.2%,
-      rgba(0, 0, 0, 1) 84%,
-      rgba(0, 0, 0, 0.82) 89.5%,
-      rgba(0, 0, 0, 0.48) 94%,
-      rgba(0, 0, 0, 0.16) 97.5%,
+      rgba(0, 0, 0, 0.4) 4.2%,
+      rgba(0, 0, 0, 0.88) 8.4%,
+      rgba(0, 0, 0, 1) 10.5%,
+      rgba(0, 0, 0, 1) 83%,
+      rgba(0, 0, 0, 0.78) 89%,
+      rgba(0, 0, 0, 0.42) 94%,
+      rgba(0, 0, 0, 0.14) 97.5%,
       rgba(0, 0, 0, 0) 100%
     ),
     linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0.86) 0%,
+      rgba(0, 0, 0, 0.9) 0%,
       rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.92) 80%,
-      rgba(0, 0, 0, 0.72) 85.5%,
-      rgba(0, 0, 0, 0.42) 90.5%,
-      rgba(0, 0, 0, 0.16) 95%,
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.68) 84%,
+      rgba(0, 0, 0, 0.3) 91%,
+      rgba(0, 0, 0, 0.08) 96%,
       rgba(0, 0, 0, 0) 100%
     );
   -webkit-mask-composite: source-in;

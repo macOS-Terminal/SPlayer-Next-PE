@@ -196,8 +196,9 @@ export const usePlaylistStore = defineStore("playlist", () => {
   };
 
   /**
-   * 一键将当前待播列表按完全一致的顺序导入本地歌单
-   * @param targetPlaylistId - 传入则按原顺序追加到指定歌单；缺省则新建本地歌单
+   * 一键将当前待播列表按完全一致的顺序导入本地歌单；
+   * 同步到已有歌单时移除歌单中已被待播列表删除的曲目，并按当前待播队列精确对齐顺序
+   * @param targetPlaylistId - 传入则同步到指定歌单；缺省则新建本地歌单
    * @param customTitle - 新建歌单标题（缺省按时间自动命名）
    * @returns 创建/目标歌单及实际导入曲目数
    */
@@ -208,6 +209,11 @@ export const usePlaylistStore = defineStore("playlist", () => {
     const entries = [...queueRef.value].map((track) => toRaw(track));
     if (entries.length === 0) return null;
 
+    const toTrackKey = (track: Track): string =>
+      track.source === "local" ? track.id : `${track.source}:${track.id}`;
+    const orderedKeys = entries.map(toTrackKey);
+    const queueKeySet = new Set(orderedKeys);
+
     let targetId = targetPlaylistId;
     if (!targetId) {
       const now = new Date();
@@ -215,19 +221,24 @@ export const usePlaylistStore = defineStore("playlist", () => {
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
       const created = await create(customTitle?.trim() || stamp);
       targetId = created.id;
+    } else {
+      // 重新导入至已有歌单时，移除待播列表中已删除的旧曲目，避免 reorderTracks 将其留在歌单末尾
+      const existing = await get(targetId);
+      if (existing?.tracks.length) {
+        const staleKeys = existing.tracks.map(toTrackKey).filter((key) => !queueKeySet.has(key));
+        if (staleKeys.length > 0) {
+          await removeTracks(targetId, staleKeys);
+        }
+      }
     }
 
     const added = await addTracks(targetId, entries, { append: true });
-    // 向已有本地歌单重新同步待播列表时，按当前待播队列顺序对齐曲目排列（歌单原有额外曲目保留在末尾）
-    if (targetPlaylistId && entries.length > 1) {
-      const orderedKeys = entries.map((track) =>
-        track.source === "local" ? track.id : `${track.source}:${track.id}`,
-      );
+    if (targetPlaylistId && orderedKeys.length > 1) {
       await reorderTracks(targetId, orderedKeys);
     }
     const summary = playlists.value.find((p) => p.id === targetId);
     if (!summary) return null;
-    return { playlist: summary, added };
+    return { playlist: summary, added: targetPlaylistId ? queueKeySet.size : added };
   };
 
   /** 清空全部歌单 */
