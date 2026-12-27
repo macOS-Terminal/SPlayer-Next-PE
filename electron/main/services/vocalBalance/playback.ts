@@ -403,7 +403,7 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     const cache = await active.cachePromise;
     if (run !== active) return;
     if (!active.windows) {
-      let splitFirstSegment = false;
+      const splitFirstSegment = false;
       if (active.mode === "precompute") {
         // 后台预计算启动前先跳过所有已缓存分片；若整曲已缓存则零解码直接结束
         const missingStart = cache.firstMissingStart(active.next, active.endFrame);

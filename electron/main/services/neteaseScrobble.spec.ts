@@ -46,7 +46,7 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 describe("播放日志轮次", () => {
-  it("NCBL 保留来源元数据，仅在结算时上报且轮次内切换设置不改变协议", async () => {
+  it("NCBL 保留来源元数据，发送开始与结束日志且轮次内切换设置不改变协议", async () => {
     mocks.mode = "ncbl";
     service.onTrackLoaded(
       track,
@@ -54,7 +54,8 @@ describe("播放日志轮次", () => {
       256000,
       true,
     );
-    expect(mocks.call).not.toHaveBeenCalled();
+    expect(reports("startPlay")).toHaveLength(1);
+    expect(reports("play")).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(128000);
     service.onState(false);
     await vi.advanceTimersByTimeAsync(600000);
@@ -64,8 +65,10 @@ describe("播放日志轮次", () => {
     service.onEnded();
     service.onEnded();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.call).toHaveBeenCalledTimes(1);
-    expect(mocks.call).toHaveBeenCalledWith("scrobble_v1", {
+    expect(mocks.call).toHaveBeenCalledTimes(2);
+    expect(mocks.call).toHaveBeenLastCalledWith("scrobble_v1", {
+      action: "play",
+      end: "playend",
       id: "123",
       resourceType: "song",
       sourceid: "456",
@@ -80,7 +83,7 @@ describe("播放日志轮次", () => {
       cookie: { MUSIC_U: "account-a" },
     });
     service.onTrackLoaded(track, undefined, 256000, true);
-    expect(reports("startPlay")).toHaveLength(1);
+    expect(reports("startPlay")).toHaveLength(2);
   });
   it("NCBL 单曲循环每轮仅结算一次，保留修正后的循环计时", async () => {
     mocks.mode = "ncbl";
@@ -92,10 +95,7 @@ describe("播放日志轮次", () => {
     await vi.advanceTimersByTimeAsync(256000);
     service.onEnded();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.call.mock.calls.map(([name, params]) => [name, params.time])).toEqual([
-      ["scrobble_v1", 256],
-      ["scrobble_v1", 256],
-    ]);
+    expect(reports("play").map((params) => params.time)).toEqual([256, 256]);
   });
   it("开始立即上报，播放过半不提交结束日志，完整收听只结算一次完整时长", async () => {
     service.onTrackLoaded(track, undefined, 256000, true);
