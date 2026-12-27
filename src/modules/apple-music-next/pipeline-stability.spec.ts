@@ -103,10 +103,11 @@ const documentStub = (original: typeof document) => {
     height: 1,
     getContext: () => ({ fillStyle: "", fillRect: vi.fn() }),
   };
-  vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+  const createElementStub = ((tag: string) => {
     if (tag === "canvas") return canvasStub as unknown as HTMLCanvasElement;
     return original.createElement(tag);
-  });
+  }) as typeof document.createElement;
+  vi.spyOn(document, "createElement").mockImplementation(createElementStub);
 };
 
 describe("Apple Music Next 切歌黑屏回归防护", () => {

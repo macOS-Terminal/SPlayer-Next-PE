@@ -185,7 +185,8 @@ const lyricAreaStyle = computed(() => {
     "--lyric-font-ja": settings.lyric.fontFamilyJapanese || undefined,
     "--lyric-font-ko": settings.lyric.fontFamilyKorean || undefined,
     "--lyric-font-latin": settings.lyric.fontFamilyLatin || undefined,
-    mixBlendMode: isAppleBlend ? "normal" : settings.lyric.lyricBlendMode,
+    mixBlendMode: (isAppleBlend ? "normal" : settings.lyric.lyricBlendMode) as
+      "normal" | "screen" | "plus-lighter",
   };
 });
 </script>

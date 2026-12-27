@@ -1,4 +1,5 @@
 import type { PlayerEvent, PlayerState, PlayerStatus } from "@shared/types/player";
+import type { VocalBalanceState } from "@shared/types/vocalBalance";
 import { detectAndroidFormFactor, detectAndroidOrientation, isAndroidEnvironment } from "./detect";
 import type { AndroidBridge, AndroidDeviceInfo, AndroidSafeAreaInsets } from "./types";
 
@@ -322,6 +323,18 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
     }),
     player: createAndroidPlayerBridge(bridge),
     automix: createNamespaceProxy("automix", bridge),
+    // Android 无人声分离模型服务，桥接未提供时回落到 unsupported 状态，避免 UI 读空对象崩溃
+    vocalBalance: createNamespaceProxy<Window["api"]["vocalBalance"]>("vocalBalance", bridge, {
+      getState: () =>
+        callBridge<VocalBalanceState>(bridge, "vocalBalance:getState", [], () => ({
+          balance: 0,
+          component: "unsupported",
+          status: "idle",
+          received: 0,
+          total: 0,
+        })),
+      setBalance: () => callBridge(bridge, "vocalBalance:setBalance", [0], () => undefined),
+    }),
     system: {
       installType: "portable",
       platform: "android" as unknown as NodeJS.Platform,
