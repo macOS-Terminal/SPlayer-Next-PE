@@ -79,14 +79,14 @@ const trailingTime = computed(() => splitTimeText(timeDisplay[1].value));
 const displayTrack = computed(() => media.track ?? status.currentTrack);
 const hasTrack = computed(() => Boolean(displayTrack.value));
 
-/** 按封面底区感知亮度平滑调节滑条与辅助图标的 plus-lighter 叠加量，浅亮封面自动降额防过曝消失 */
+/** 按封面底区感知亮度平滑调节滑条与辅助图标的 plus-lighter 叠加量，进度条与音量条共用完全一致的柔和亮度 */
 const { brightCoverFactor } = useCoverBottomLuminance(() => displayTrack.value?.cover ?? "");
 const sliderVibrancyVars = computed(() => {
   const b = brightCoverFactor.value;
   return {
-    "--apple-slider-track-alpha": (0.18 - 0.04 * b).toFixed(3),
-    "--apple-slider-fill-alpha": (0.36 - 0.11 * b).toFixed(3),
-    "--apple-slider-fill-active-alpha": (0.45 - 0.12 * b).toFixed(3),
+    "--apple-slider-track-alpha": (0.16 - 0.03 * b).toFixed(3),
+    "--apple-slider-fill-alpha": (0.31 - 0.08 * b).toFixed(3),
+    "--apple-slider-fill-active-alpha": (0.4 - 0.09 * b).toFixed(3),
     "--apple-slider-aux-alpha": (0.44 - 0.06 * b).toFixed(3),
   };
 });
@@ -706,7 +706,7 @@ const {
       </SButton>
     </div>
 
-    <!-- 音量（外框与上方进度条 100% 等宽齐平，增大喇叭与轨道间距并将左右喇叭锁定原生纵横比） -->
+    <!-- 音量（外框与上方进度条 100% 等宽齐平，增大喇叭与轨道间距使横屏轨道约占进度条宽 85%，左右喇叭锁定原生纵横比） -->
     <div
       v-if="!props.headerOnly"
       class="w-full flex items-center"
@@ -716,7 +716,7 @@ const {
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
               'gap-[clamp(13px,3.6vw,18px)]',
             ]
-          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(12px,1.65vw,24px)]'
+          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(14px,1.9vw,26px)]'
       "
     >
       <IconSpAmSpeaker
@@ -776,7 +776,7 @@ const {
 
 /* 复刻原生 Apple Music UIVibrancyEffect（plus-lighter 线性叠加）：进度条与音量条完全共享同色同透明同粗细，并随封面亮度动态调节 */
 .apple-cover-slider.s-slider .s-slider-track {
-  background-color: rgba(255, 255, 255, var(--apple-slider-track-alpha, 0.18)) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-track-alpha, 0.16)) !important;
   mix-blend-mode: plus-lighter;
   transition:
     height 280ms ease-out,
@@ -784,7 +784,7 @@ const {
 }
 
 .apple-cover-slider.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, var(--apple-slider-fill-alpha, 0.36)) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-alpha, 0.31)) !important;
   mix-blend-mode: plus-lighter;
   transition:
     height 280ms ease-out,
@@ -793,7 +793,7 @@ const {
 
 .apple-cover-slider.s-slider:hover .s-slider-fill,
 .apple-cover-slider.s-slider:active .s-slider-fill {
-  background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.45)) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.4)) !important;
 }
 
 .apple-vibrant-badge,

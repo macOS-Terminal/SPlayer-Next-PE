@@ -100,7 +100,30 @@ const getLandscapeControls = (): HTMLElement | null => landscapeControlsRef.valu
 
 /** 沉浸封面渐进模糊层所用的 300px 缩略图 */
 const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
-const { brightCoverFactor } = useCoverBottomLuminance(blurCoverSrc);
+const { brightCoverFactor, darkTintRgb } = useCoverBottomLuminance(blurCoverSrc);
+
+/** 横屏全屏无裁切景深压暗层样式（使用当前封面派生的主暗色相，浅亮封面温润压暗且不发死灰） */
+const landscapeDepthScrimStyle = computed(() => {
+  const rgb = darkTintRgb.value;
+  const bright = brightCoverFactor.value;
+  // 右半屏保留封面色相：浅亮封面减轻压暗避免左亮粉右死灰，深色封面维持深邃暗棕
+  const rightMid = (0.14 - 0.04 * bright).toFixed(3);
+  const rightFar = (0.34 - 0.09 * bright).toFixed(3);
+  const rightEdge = (0.44 - 0.1 * bright).toFixed(3);
+  // 下半区（y: 44%→100% 全宽贯通无硬边）：保持平稳暗场，浅亮封面文字对比度由上层同源色托底单独负责防重复叠暗
+  return {
+    background: `linear-gradient(to right, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 40%, rgba(${rgb}, ${rightMid}) 56%, rgba(${rgb}, ${rightFar}) 76%, rgba(${rgb}, ${rightEdge}) 100%), linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 44%, rgba(${rgb}, 0.05) 54%, rgba(${rgb}, 0.14) 65%, rgba(${rgb}, 0.25) 78%, rgba(${rgb}, 0.35) 100%)`,
+  };
+});
+
+/** 竖屏浅亮封面底区同源色调托底样式（全宽贯通无硬边，位于控件层下方不阻断 plus-lighter） */
+const portraitBrightScrimStyle = computed(() => {
+  const rgb = darkTintRgb.value;
+  return {
+    opacity: brightCoverFactor.value,
+    background: `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 46%, rgba(${rgb}, 0.16) 64%, rgba(${rgb}, 0.34) 84%, rgba(${rgb}, 0.44) 100%)`,
+  };
+});
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
@@ -182,14 +205,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
   <!-- ================= 竖屏（iPhone iOS 26 Apple Music） ================= -->
   <div v-if="isPortrait" class="portrait-root absolute inset-0">
-    <!-- 竖屏浅亮封面自适应底区微暗托底（位于所有竖屏控件层下方且不包裹控件，确保 plus-lighter 混色零阻断） -->
+    <!-- 竖屏浅亮封面自适应底区同源色调托底（全屏 inset: 0 位于控件下方，零硬边且不阻断 plus-lighter） -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 h-[44%] transition-opacity duration-500"
-      :style="{
-        opacity: brightCoverFactor,
-        background:
-          'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.2) 38%, rgba(0, 0, 0, 0.34) 100%)',
-      }"
+      class="pointer-events-none absolute inset-0 transition-opacity duration-500"
+      :style="portraitBrightScrimStyle"
       aria-hidden="true"
     />
 
@@ -329,36 +348,19 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   <!-- ================= 横屏（控件布局对齐 iPadOS 26，居中沉浸封面 + 歌名重叠渐进模糊 + 透底动态流体反射） ================= -->
   <template v-else>
     <div class="landscape-root absolute inset-0" :style="landscapeVars">
-      <!-- 横屏沉浸专属全屏光影景深层（与 v10 背景单层配合）：压深右半屏中远端与底部左右底角至深邃暗咖啡棕，保留右彩窗旁柔和暖琥珀余光 -->
+      <!-- 横屏沉浸全屏（inset: 0）背景融合与封面合成层：移除一切 54%/56%/58% 中间裁切容器，彻底消除四条直边竖横杠 -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute inset-0"
-        style="
-          background:
-            linear-gradient(
-              to right,
-              transparent 0%,
-              transparent 42%,
-              rgba(12, 7, 4, 0.2) 54%,
-              rgba(10, 6, 3, 0.42) 72%,
-              rgba(8, 5, 3, 0.56) 100%
-            ),
-            linear-gradient(
-              to bottom,
-              transparent 0%,
-              transparent 58%,
-              rgba(12, 7, 4, 0.24) 74%,
-              rgba(8, 5, 3, 0.42) 100%
-            );
-        "
+        class="pointer-events-none absolute inset-0 transition-[background] duration-500"
+        :style="landscapeDepthScrimStyle"
         aria-hidden="true"
       />
 
-      <!-- 底层同源渐进柔焦画布（位于清晰封面之下，w-[58%] h-[71%] 无左栏裁剪）：
-           左缘严守封面内侧不左溢（x≈0%→4.5% 纯露出全局流体底），歌名行随清晰封面渐隐自然透出暖金柔焦，右缘跨 x≈42%→55% 无缝融入暗棕歌词底 -->
+      <!-- 全屏（inset: 0）双级渐进柔焦画布（位于清晰封面之下，所有渐隐在抵达屏幕边缘前提前 15%–35% 归零）：
+           中度毛玻璃散景层聚焦歌名/歌手行柔化木椅与衣褶，重度溶底层跨过进度条丝滑融入全局流体背景 -->
       <div
         v-if="landscapeMaskActive"
-        class="pointer-events-none absolute top-0 left-0 h-[71%] w-[58%] transition-opacity duration-600"
+        class="pointer-events-none absolute inset-0 transition-opacity duration-600"
         :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
         aria-hidden="true"
       >
@@ -372,14 +374,14 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :playing="status.isPlaying"
           :object-pos-x="0.5"
           :object-pos-y="0"
-          :blur-px="2.3"
-          :cover-width-ratio="0.78"
-          :cover-height-ratio="0.95"
+          :blur-px="2"
+          :cover-width-ratio="0.47"
+          :cover-height-ratio="0.68"
           landscape-extend
         />
       </div>
 
-      <!-- 清晰封面主体层（等比缩小并居中锚定左栏中轴，左缘以纯 alpha 羽化衔接全局流体背景，底缘与右缘无缝过渡至底层同源柔焦） -->
+      <!-- 清晰封面主体层（保持当前缩放比例与顶部拱顶构图，四边采用 8 段以上三次缓动 alpha 遮罩无缝融入底层渐进柔焦） -->
       <div
         ref="landscapeCoverStageRef"
         class="landscape-cover-stage pointer-events-none"
@@ -403,41 +405,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 歌名区下半段轻薄暖棕可读性托底（无上下硬切线，护住白字对比度同时保留走廊暖金光影） -->
+      <!-- 浅亮封面全屏（inset: 0）柔化同源色底区文字可读性补暗层（仅浅亮封面平滑介入，绝无 54%/56% 盒边界或发灰横条） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute top-[55%] left-0 h-[18%] w-[54%]"
-        style="
-          background: linear-gradient(
-            to bottom,
-            rgba(18, 10, 5, 0) 0%,
-            rgba(18, 10, 5, 0.24) 44%,
-            rgba(18, 10, 5, 0.36) 72%,
-            rgba(18, 10, 5, 0) 100%
-          );
-          -webkit-mask-image: linear-gradient(
-            to right,
-            rgba(0, 0, 0, 0.85) 0%,
-            rgba(0, 0, 0, 1) 72%,
-            rgba(0, 0, 0, 0) 100%
-          );
-          mask-image: linear-gradient(
-            to right,
-            rgba(0, 0, 0, 0.85) 0%,
-            rgba(0, 0, 0, 1) 72%,
-            rgba(0, 0, 0, 0) 100%
-          );
-        "
-        aria-hidden="true"
-      />
-
-      <!-- 横屏浅亮封面自适应底区微暗托底（位于播控栏下方，不隔断 plus-lighter 混合） -->
-      <div
-        class="pointer-events-none absolute bottom-0 left-0 h-[44%] w-[56%] transition-opacity duration-500"
+        class="pointer-events-none absolute inset-0 transition-opacity duration-500"
         :style="{
           opacity: brightCoverFactor,
-          background:
-            'radial-gradient(ellipse 90% 85% at 44% 72%, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0.16) 62%, rgba(0, 0, 0, 0) 100%)',
+          background: `linear-gradient(to bottom, rgba(${darkTintRgb}, 0) 0%, rgba(${darkTintRgb}, 0) 44%, rgba(${darkTintRgb}, 0.12) 58%, rgba(${darkTintRgb}, 0.24) 74%, rgba(${darkTintRgb}, 0.28) 100%)`,
         }"
         aria-hidden="true"
       />
@@ -587,10 +561,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   --apple-solo-shift: calc(50vw - var(--apple-col-w) / 2 - var(--apple-left-inset));
   --apple-col-cx: calc(var(--apple-left-inset) + var(--apple-col-w) / 2);
   --apple-imm-w: min(
-    46vw,
-    calc(var(--apple-col-w) + 4.8vw),
-    calc((var(--apple-col-cx) - 1.2vw) * 2),
-    72vh
+    47.2vw,
+    calc(var(--apple-col-w) + 6vw),
+    calc((var(--apple-col-cx) - 0.6vw) * 2),
+    73vh
   );
 }
 
@@ -627,12 +601,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定左栏中轴（左侧留白直接透出全局流体底），高度受宽比约束兼顾拱顶留白与人物比例 */
+/* 横屏沉浸封面保持居中比例与顶部拱顶构图，容器底边留出归零余量彻底杜绝底缘硬切 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
   width: var(--apple-imm-w);
-  height: min(67.5vh, calc(var(--apple-imm-w) * 1.18));
+  height: min(69vh, calc(var(--apple-imm-w) * 1.18));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -653,58 +627,74 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateZ(0);
 }
 
-/* 纯标准 rgba 双前缀复合遮罩：
-   - 左 0%→4.0% 纯 alpha 羽化衔接全局流体背景，收束边界紧贴歌名「那」字左侧约 0.5% 处且不遮糊首字；
-   - 右 84%→100% 保留右侧彩绘竖窗鲜亮至 x≈43%–45%，平滑交由底层同源柔焦跨 x≈42%→55% 融入暗棕背景；
-   - 底 75%→100%（y≈51%→67.5%）长跨度柔和衰减，让底层同源柔焦自然承接歌名/歌手行且无上下硬切线 */
+/* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩：
+   - 左 0%→11%（~5vw）从 0 平滑升起，彻底消除亮色封面 x≈3.8% 左缘硬竖杠；
+   - 右 75%→99.5%（~11.5vw）提前宽缓衰减并早于容器右缘归零，无缝衔接底层双级柔焦消除 x≈46.5% 卡片硬边；
+   - 底 68%→97%（y≈47%→64%）早于歌手名与容器底缘完全归零，彻底化开木椅竖条与衬衫褶皱 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.45) 1.6%,
-      rgba(0, 0, 0, 0.88) 3%,
-      rgba(0, 0, 0, 1) 4%,
-      rgba(0, 0, 0, 1) 84%,
-      rgba(0, 0, 0, 0.86) 89.5%,
-      rgba(0, 0, 0, 0.58) 94%,
-      rgba(0, 0, 0, 0.28) 97.5%,
-      rgba(0, 0, 0, 0) 100%
+      rgba(0, 0, 0, 0.04) 1.6%,
+      rgba(0, 0, 0, 0.16) 3.4%,
+      rgba(0, 0, 0, 0.38) 5.2%,
+      rgba(0, 0, 0, 0.66) 7%,
+      rgba(0, 0, 0, 0.88) 8.6%,
+      rgba(0, 0, 0, 0.97) 9.8%,
+      rgba(0, 0, 0, 1) 11%,
+      rgba(0, 0, 0, 1) 75%,
+      rgba(0, 0, 0, 0.94) 79.5%,
+      rgba(0, 0, 0, 0.8) 84%,
+      rgba(0, 0, 0, 0.58) 88.2%,
+      rgba(0, 0, 0, 0.34) 92%,
+      rgba(0, 0, 0, 0.15) 95.2%,
+      rgba(0, 0, 0, 0.04) 97.8%,
+      rgba(0, 0, 0, 0) 99.5%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 0.94) 0%,
       rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.78) 81.5%,
-      rgba(0, 0, 0, 0.46) 88%,
-      rgba(0, 0, 0, 0.16) 94%,
-      rgba(0, 0, 0, 0.04) 97.5%,
-      rgba(0, 0, 0, 0) 100%
+      rgba(0, 0, 0, 1) 68%,
+      rgba(0, 0, 0, 0.88) 73.5%,
+      rgba(0, 0, 0, 0.66) 79%,
+      rgba(0, 0, 0, 0.4) 84.5%,
+      rgba(0, 0, 0, 0.18) 89.5%,
+      rgba(0, 0, 0, 0.05) 93.5%,
+      rgba(0, 0, 0, 0) 97%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.45) 1.6%,
-      rgba(0, 0, 0, 0.88) 3%,
-      rgba(0, 0, 0, 1) 4%,
-      rgba(0, 0, 0, 1) 84%,
-      rgba(0, 0, 0, 0.86) 89.5%,
-      rgba(0, 0, 0, 0.58) 94%,
-      rgba(0, 0, 0, 0.28) 97.5%,
-      rgba(0, 0, 0, 0) 100%
+      rgba(0, 0, 0, 0.04) 1.6%,
+      rgba(0, 0, 0, 0.16) 3.4%,
+      rgba(0, 0, 0, 0.38) 5.2%,
+      rgba(0, 0, 0, 0.66) 7%,
+      rgba(0, 0, 0, 0.88) 8.6%,
+      rgba(0, 0, 0, 0.97) 9.8%,
+      rgba(0, 0, 0, 1) 11%,
+      rgba(0, 0, 0, 1) 75%,
+      rgba(0, 0, 0, 0.94) 79.5%,
+      rgba(0, 0, 0, 0.8) 84%,
+      rgba(0, 0, 0, 0.58) 88.2%,
+      rgba(0, 0, 0, 0.34) 92%,
+      rgba(0, 0, 0, 0.15) 95.2%,
+      rgba(0, 0, 0, 0.04) 97.8%,
+      rgba(0, 0, 0, 0) 99.5%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 0.94) 0%,
       rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.78) 81.5%,
-      rgba(0, 0, 0, 0.46) 88%,
-      rgba(0, 0, 0, 0.16) 94%,
-      rgba(0, 0, 0, 0.04) 97.5%,
-      rgba(0, 0, 0, 0) 100%
+      rgba(0, 0, 0, 1) 68%,
+      rgba(0, 0, 0, 0.88) 73.5%,
+      rgba(0, 0, 0, 0.66) 79%,
+      rgba(0, 0, 0, 0.4) 84.5%,
+      rgba(0, 0, 0, 0.18) 89.5%,
+      rgba(0, 0, 0, 0.05) 93.5%,
+      rgba(0, 0, 0, 0) 97%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
