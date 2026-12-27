@@ -1926,11 +1926,11 @@
     },
     "playerBgBeatSensitivity": {
       "label": "Beat Sensitivity",
-      "description": "Scale three-band spectral energy responsiveness (1.5 recommended)"
+      "description": "Scale three-band spectral energy responsiveness (1.0 matches original)"
     },
     "playerBgBeatIntensity": {
       "label": "Beat Intensity",
-      "description": "Adjust background pulse amplitude with music rhythm (1.5 recommended)"
+      "description": "Adjust background pulse amplitude with music rhythm (1.0 matches original)"
     },
     "playerBgBeatSmoothing": {
       "label": "Beat Smoothing",
@@ -2655,6 +2655,7 @@
       "artists": "Artist Avatars",
       "backgrounds": "Backgrounds",
       "songs": "Song Files",
+      "vocalCache": "Vocal Separation Cache",
       "motionCovers": "Animated Covers",
       "lyric": "Lyric Content Cache",
       "lyricTTML": "TTML Lyric Cache",
@@ -2671,6 +2672,11 @@
     "songCacheSizeLimit": {
       "label": "Song Files",
       "description": "When over the limit, remove the least recently used song files first. ∞ means unlimited"
+    },
+    "vocalCacheSizeLimit": {
+      "label": "Vocal Separation Cache",
+      "description": "Manage vocal separation cache separately from song cache; evicts least recently used when over the limit",
+      "unlimited": "Unlimited"
     },
     "motionCoverSizeLimit": {
       "label": "Animated Covers",

@@ -555,8 +555,10 @@ const onRowPointerDown = (event: MouseEvent | TouchEvent, index: number, item: T
   const startY = isTouch ? (event.touches[0]?.clientY ?? 0) : event.clientY;
 
   const onMove = (moveEvent: MouseEvent | TouchEvent): void => {
-    const mx = "touches" in moveEvent ? (moveEvent.touches[0]?.clientX ?? startX) : moveEvent.clientX;
-    const my = "touches" in moveEvent ? (moveEvent.touches[0]?.clientY ?? startY) : moveEvent.clientY;
+    const mx =
+      "touches" in moveEvent ? (moveEvent.touches[0]?.clientX ?? startX) : moveEvent.clientX;
+    const my =
+      "touches" in moveEvent ? (moveEvent.touches[0]?.clientY ?? startY) : moveEvent.clientY;
     if (Math.hypot(mx - startX, my - startY) > LONG_PRESS_MOVE_PX) {
       cancelLongPressMenu();
     }
@@ -701,6 +703,8 @@ onActivated(batch.exit);
 defineExpose({
   /** 进入批量管理模式 */
   enterBatch: batch.enter,
+  /** 获取当前按界面顺序排好的可见曲目列表 */
+  getVisibleItems: () => sortedItems.value,
   /** 读取列表当前的滚动位置 */
   getScrollTop: () => virtualListRef.value?.getScrollTop() ?? 0,
   /** 恢复重新挂载前的滚动位置 */
@@ -825,6 +829,7 @@ defineExpose({
               </SButton>
               <SButton
                 v-if="batch.canRemove.value"
+                type="error"
                 variant="ghost"
                 size="small"
                 :disabled="batch.selectedCount.value === 0"
@@ -847,7 +852,7 @@ defineExpose({
                 <span>{{ t("cloud.removeAction") }}</span>
               </SButton>
               <SButton
-                v-if="source === 'local'"
+                v-if="source === 'local' && collectionType !== 'playlist'"
                 type="error"
                 variant="ghost"
                 size="small"

@@ -186,8 +186,10 @@ const playbackContext = computed<PlaybackContext | undefined>(() => {
 });
 
 const handlePlayAll = () => {
-  if (!collection.value?.tracks.length) return;
-  player.playFrom(collection.value.tracks, { context: playbackContext.value });
+  const visible = songListRef.value?.getVisibleItems();
+  const tracks = visible?.length ? visible : collection.value?.tracks;
+  if (!tracks?.length) return;
+  player.playFrom(tracks, { context: playbackContext.value });
 };
 
 const searchQuery = ref("");
@@ -225,7 +227,11 @@ const handleReorder = async (fromIndex: number, toIndex: number): Promise<void> 
   const nextTracks = [...prevTracks];
   const [moved] = nextTracks.splice(fromIndex, 1);
   nextTracks.splice(toIndex, 0, moved);
-  const nextIds = nextTracks.map((track) => String(track.id));
+  const nextIds = nextTracks.map((track) =>
+    source === "local" && track.source !== "local"
+      ? `${track.source}:${track.id}`
+      : String(track.id),
+  );
 
   collection.value = {
     ...current,

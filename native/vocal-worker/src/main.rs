@@ -7,7 +7,10 @@ use ort::{
     value::TensorRef,
 };
 use rustfft::{num_complex::Complex32, Fft, FftPlanner};
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 use std::{
+    collections::HashMap,
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -67,12 +70,166 @@ impl Workspace {
     }
 }
 
-/// 将固定 MDX 图的浮点权重和输入输出统一为半精度，保留磁盘原件供 CPU 回退
+/// 解码小端序单精度原始权重切片
+/// @param raw - ONNX TensorProto 的 raw_data 字节切片
+/// @returns 单精度浮点权重数组
+fn decode_f32_tensor(raw: &[u8]) -> Vec<f32> {
+    raw.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+/// 编码单精度权重数组为小端序字节
+/// @param values - 单精度浮点权重切片
+/// @returns 序列化后的 raw_data 字节数组
+fn encode_f32_tensor(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// 在单精度下将 Conv/ConvTranspose 与紧随的单消费者 BatchNormalization 精确融合
+/// 避免半精度量化方差带来的精度损失并减少运行时核函数派发次数
+/// @param graph - 待就地优化的 MDX 计算图
+fn fold_conv_bn(graph: &mut onnx_protobuf::GraphProto) {
+    let init_idx: HashMap<String, usize> = graph
+        .initializer
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.name.clone(), i))
+        .collect();
+    let mut consumers: HashMap<String, usize> = HashMap::new();
+    let mut producer: HashMap<String, usize> = HashMap::new();
+    for (i, node) in graph.node.iter().enumerate() {
+        for inp in &node.input {
+            *consumers.entry(inp.clone()).or_insert(0) += 1;
+        }
+        for out in &node.output {
+            producer.insert(out.clone(), i);
+        }
+    }
+    let mut removed = vec![false; graph.node.len()];
+    for i in 0..graph.node.len() {
+        if graph.node[i].op_type != "BatchNormalization" || graph.node[i].input.len() < 5 {
+            continue;
+        }
+        let x_name = graph.node[i].input[0].clone();
+        if consumers.get(&x_name).copied().unwrap_or(0) != 1 {
+            continue;
+        }
+        let Some(&ci) = producer.get(&x_name) else {
+            continue;
+        };
+        let op = graph.node[ci].op_type.clone();
+        if (op != "Conv" && op != "ConvTranspose") || graph.node[ci].input.len() < 2 {
+            continue;
+        }
+        let w_name = graph.node[ci].input[1].clone();
+        let b_name_opt = graph.node[ci]
+            .input
+            .get(2)
+            .cloned()
+            .filter(|s| !s.is_empty());
+        let scale_name = graph.node[i].input[1].clone();
+        let bias_name = graph.node[i].input[2].clone();
+        let mean_name = graph.node[i].input[3].clone();
+        let var_name = graph.node[i].input[4].clone();
+        let eps = graph.node[i]
+            .attribute
+            .iter()
+            .find(|a| a.name == "epsilon")
+            .map(|a| a.f)
+            .unwrap_or(1e-5);
+        let (Some(&wi), Some(&si), Some(&bi), Some(&mi), Some(&vi)) = (
+            init_idx.get(&w_name),
+            init_idx.get(&scale_name),
+            init_idx.get(&bias_name),
+            init_idx.get(&mean_name),
+            init_idx.get(&var_name),
+        ) else {
+            continue;
+        };
+        let scale = decode_f32_tensor(&graph.initializer[si].raw_data);
+        let bn_b = decode_f32_tensor(&graph.initializer[bi].raw_data);
+        let mean = decode_f32_tensor(&graph.initializer[mi].raw_data);
+        let var = decode_f32_tensor(&graph.initializer[vi].raw_data);
+        let c_out = scale.len();
+        if c_out == 0 || bn_b.len() != c_out || mean.len() != c_out || var.len() != c_out {
+            continue;
+        }
+        let mut w = decode_f32_tensor(&graph.initializer[wi].raw_data);
+        let dims = graph.initializer[wi].dims.clone();
+        let mut conv_b = b_name_opt
+            .as_ref()
+            .and_then(|name| init_idx.get(name))
+            .map(|&idx| decode_f32_tensor(&graph.initializer[idx].raw_data))
+            .unwrap_or_else(|| vec![0.; c_out]);
+        if conv_b.len() != c_out {
+            continue;
+        }
+        let inv_std: Vec<f32> = (0..c_out)
+            .map(|c| scale[c] / (var[c] + eps).sqrt())
+            .collect();
+        if op == "Conv" {
+            let stride = w.len() / c_out;
+            for c in 0..c_out {
+                let s = inv_std[c];
+                for j in 0..stride {
+                    w[c * stride + j] *= s;
+                }
+            }
+        } else {
+            let c_in = dims.first().copied().unwrap_or(0) as usize;
+            let c_out_g = dims.get(1).copied().unwrap_or(0) as usize;
+            if c_in == 0 || c_out_g != c_out {
+                continue;
+            }
+            let spatial = w.len() / (c_in * c_out);
+            for ci_idx in 0..c_in {
+                for c in 0..c_out {
+                    let s = inv_std[c];
+                    let base = (ci_idx * c_out + c) * spatial;
+                    for j in 0..spatial {
+                        w[base + j] *= s;
+                    }
+                }
+            }
+        }
+        for c in 0..c_out {
+            conv_b[c] = (conv_b[c] - mean[c]) * inv_std[c] + bn_b[c];
+        }
+        graph.initializer[wi].raw_data = encode_f32_tensor(&w);
+        if let Some(ref b_name) = b_name_opt {
+            if let Some(&cbi) = init_idx.get(b_name) {
+                graph.initializer[cbi].raw_data = encode_f32_tensor(&conv_b);
+            }
+        } else {
+            graph.initializer[bi].raw_data = encode_f32_tensor(&conv_b);
+            if graph.node[ci].input.len() >= 3 {
+                graph.node[ci].input[2] = bias_name;
+            } else {
+                graph.node[ci].input.push(bias_name);
+            }
+        }
+        graph.node[ci].output[0] = graph.node[i].output[0].clone();
+        removed[i] = true;
+    }
+    let mut kept = Vec::with_capacity(graph.node.len());
+    for (i, node) in graph.node.drain(..).enumerate() {
+        if !removed[i] {
+            kept.push(node);
+        }
+    }
+    graph.node = kept;
+}
+
+/// 在单精度下融合 Conv+BN 后将固定 MDX 图的权重和输入输出统一为半精度，保留磁盘原件供 CPU 回退
 /// @param path - 已通过摘要检查的原始模型
 /// @returns 可直接创建会话的半精度模型
 fn half_model(path: &Path) -> Result<Vec<u8>> {
     let mut model = ModelProto::parse_from_bytes(&fs::read(path)?)?;
     let graph = model.graph.as_mut().context("缺少 MDX 图")?;
+    fold_conv_bn(graph);
     for tensor in &mut graph.initializer {
         ensure!(
             tensor.data_type == DataType::FLOAT as i32 && !tensor.raw_data.is_empty(),
@@ -120,7 +277,10 @@ fn is_half_cache_valid(source: &Path, cached: &Path) -> bool {
 /// @param cached - 半精度模型目标路径
 /// @param bytes - 序列化后的半精度模型字节
 fn write_half_cache(cached: &Path, bytes: &[u8]) {
-    let tmp = cached.with_file_name(format!("UVR_MDXNET_9482.fp16.{}.tmp", std::process::id()));
+    let tmp = cached.with_file_name(format!(
+        "UVR_MDXNET_9482.fp16.v2.{}.tmp",
+        std::process::id()
+    ));
     if fs::write(&tmp, bytes).is_err() {
         let _ = fs::remove_file(&tmp);
         return;
@@ -129,13 +289,17 @@ fn write_half_cache(cached: &Path, bytes: &[u8]) {
     if fs::rename(&tmp, cached).is_err() {
         let _ = fs::remove_file(&tmp);
     }
+    let legacy = cached.with_file_name("UVR_MDXNET_9482.fp16.onnx");
+    if legacy.exists() {
+        let _ = fs::remove_file(&legacy);
+    }
 }
 
 /// 构造半精度模型缓存路径
 /// @param source - 原始模型路径
 /// @returns 同目录下的半精度缓存文件路径
 fn half_cache_path(source: &Path) -> PathBuf {
-    source.with_file_name("UVR_MDXNET_9482.fp16.onnx")
+    source.with_file_name("UVR_MDXNET_9482.fp16.v2.onnx")
 }
 
 /// 计算兼顾响应速度与低 CPU 占用的推理线程数，对齐 MDX 2 的幂张量划分并避开超线程争抢
@@ -155,7 +319,7 @@ fn optimal_intra_threads(accelerated: bool) -> usize {
     }
 }
 
-/// 创建平台执行提供器列表，禁用 CPU Arena 内存池以防止常驻内存膨胀至 1 GB 以上
+/// 创建平台执行提供器列表，Linux 优先启用 WebGPU 硬件加速，CPU 禁用 Arena 内存池以防止常驻内存膨胀
 /// @param accelerated - 是否启用平台硬件加速
 /// @returns 按优先级排列的执行提供器
 fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
@@ -170,12 +334,21 @@ fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
                 .build()
                 .error_on_failure(),
         );
+        #[cfg(target_os = "linux")]
+        providers.push(
+            ep::WebGPU::default()
+                .with_preferred_layout(ep::webgpu::PreferredLayout::NHWC)
+                .with_storage_buffer_cache_mode(ep::webgpu::BufferCacheMode::Bucket)
+                .with_enable_graph_capture(true)
+                .build()
+                .error_on_failure(),
+        );
     }
     providers.push(ep::CPU::default().with_arena_allocator(false).build());
     providers
 }
 
-/// 构造带全图优化、非空转与次正规数归零的会话构建器
+/// 构造带全图优化、内存规划、非空转与次正规数归零的会话构建器
 /// @param accelerated - 是否启用平台硬件加速
 /// @returns 配置完成的会话构建器
 fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::SessionBuilder> {
@@ -183,7 +356,8 @@ fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::Ses
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(optimal_intra_threads(accelerated))?
         .with_inter_threads(1)?
-        .with_memory_pattern(false)?
+        // 静态输入尺寸下 CPU 启用内存复用规划可降耗 ~25% 且不产生 Arena 内存膨胀；GPU 路径关闭以防图捕获冲突
+        .with_memory_pattern(!accelerated)?
         .with_config_entry("session.intra_op.allow_spinning", "0")?
         .with_config_entry("session.set_denormal_as_zero", "1")?
         .with_execution_providers(build_providers(accelerated))?)
@@ -330,10 +504,7 @@ fn inverse_transform_slice<T: SpecElem>(
         }
         buf.fill(Complex32::default());
         // 直流项仅取左右声道实部，与上游逐通道 IFFT 取实部完全一致，避免声道间串扰
-        buf[0] = Complex32::new(
-            spec[t].to_f32_value(),
-            spec[2 * PLANE + t].to_f32_value(),
-        );
+        buf[0] = Complex32::new(spec[t].to_f32_value(), spec[2 * PLANE + t].to_f32_value());
         for k in 1..BINS {
             let idx = k * STEPS + t;
             let rl = spec[idx].to_f32_value();
@@ -412,7 +583,7 @@ fn main() -> Result<()> {
         .with_telemetry(false)
         .commit();
     let path = root.join("UVR_MDXNET_9482.onnx");
-    let mut accelerated = cfg!(any(windows, target_os = "macos"));
+    let mut accelerated = cfg!(any(windows, target_os = "macos", target_os = "linux"));
     let mut engine = session(&path, accelerated).or_else(|err| {
         if !accelerated {
             return Err(err);
@@ -421,6 +592,8 @@ fn main() -> Result<()> {
         accelerated = false;
         session(&path, false)
     })?;
+    #[cfg(target_os = "linux")]
+    let mut accel_runs: u64 = 0;
     let mut planner = FftPlanner::new();
     let forward = planner.plan_fft_forward(FFT);
     let inverse = planner.plan_fft_inverse(FFT);
@@ -456,9 +629,15 @@ fn main() -> Result<()> {
         let pcm_in = std::mem::take(&mut workspace.pcm);
         forward_transform(&forward, &half_window, &pcm_in, &mut workspace, accelerated);
         workspace.pcm = pcm_in;
-        if let Err(error) =
-            predict_and_invert(&mut engine, &inverse, &inv_window, &mut workspace, accelerated)
-        {
+        #[cfg(target_os = "linux")]
+        let infer_start = Instant::now();
+        if let Err(error) = predict_and_invert(
+            &mut engine,
+            &inverse,
+            &inv_window,
+            &mut workspace,
+            accelerated,
+        ) {
             if accelerated {
                 eprintln!("加速推理失败，改用 CPU: {error}");
                 accelerated = false;
@@ -466,10 +645,7 @@ fn main() -> Result<()> {
                 engine = session(&path, false)?;
                 workspace.switch_to_f32();
                 let mut pcm_retry = vec![0.; sample_len];
-                for (dst, src) in pcm_retry
-                    .iter_mut()
-                    .zip(workspace.bytes.as_chunks::<4>().0)
-                {
+                for (dst, src) in pcm_retry.iter_mut().zip(workspace.bytes.as_chunks::<4>().0) {
                     *dst = f32::from_le_bytes(*src);
                 }
                 forward_transform(&forward, &half_window, &pcm_retry, &mut workspace, false);
@@ -477,6 +653,21 @@ fn main() -> Result<()> {
                 predict_and_invert(&mut engine, &inverse, &inv_window, &mut workspace, false)?;
             } else {
                 return Err(error);
+            }
+        } else {
+            #[cfg(target_os = "linux")]
+            if accelerated {
+                let elapsed_ms = infer_start.elapsed().as_millis();
+                let slow_limit = if accel_runs == 0 { 8_000 } else { 3_600 };
+                accel_runs += 1;
+                // 若命中软件 Vulkan 驱动（如 llvmpipe）导致单片推理慢于实时播放，自动切换回 CPU 路径
+                if elapsed_ms > slow_limit {
+                    eprintln!("WebGPU 推理耗时过长 ({elapsed_ms}ms)，切换至 CPU");
+                    accelerated = false;
+                    drop(engine);
+                    engine = session(&path, false)?;
+                    workspace.switch_to_f32();
+                }
             }
         }
         for (dst, &v) in workspace

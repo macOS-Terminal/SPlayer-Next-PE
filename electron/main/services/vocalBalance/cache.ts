@@ -1,11 +1,13 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { store } from "@main/store";
+import { getVocalCacheDir } from "@main/utils/config";
 import { vocalModelDir } from "@main/utils/paths";
 import { VOCAL_MODEL_FILENAME } from "./assets";
 import { SAMPLE_RATE, SEGMENT_FRAMES } from "./windows";
 
-/** 歌曲缓存目录下存放配对人声分离结果的隐藏子目录 */
-export const VOCAL_CACHE_SUBDIR = ".vocals";
+/** 旧版存放于歌曲缓存目录内的遗留子目录名（用于清理迁移） */
+export const LEGACY_VOCAL_CACHE_SUBDIR = ".vocals";
 const VOCAL_CACHE_EXT = ".vcache";
 const HEADER_MAGIC = 0x43565053; // "SPVC" (LE)
 const HEADER_VERSION = 1;
@@ -215,11 +217,7 @@ const serializeRecord = (seg: EncodedSegment): Buffer => {
  * @param byteLength - 拷贝字节长度（需为偶数）
  * @returns 独立对齐的 Int16Array
  */
-const copyToInt16Array = (
-  src: Uint8Array,
-  byteOffset: number,
-  byteLength: number,
-): Int16Array => {
+const copyToInt16Array = (src: Uint8Array, byteOffset: number, byteLength: number): Int16Array => {
   if (byteLength <= 0) return new Int16Array(0);
   const aligned = new Uint8Array(byteLength);
   aligned.set(src.subarray(byteOffset, byteOffset + byteLength));
@@ -290,7 +288,58 @@ const loadDiskSegments = async (
 };
 
 /**
+ * 按最后访问/修改时间淘汰超限的 K 歌计算缓存文件（独立于歌曲缓存上限管理）
+ * @param vocalDir - K 歌计算缓存目录
+ * @param protectPath - 当前刚写入、不可淘汰的 .vcache 路径
+ */
+const trimVocalCacheDir = async (vocalDir: string, protectPath?: string): Promise<void> => {
+  const limitMb = store.get("cache.vocalCacheSizeLimitMb") ?? 512;
+  if (!(limitMb > 0)) return;
+  const limitBytes = limitMb * 1024 * 1024;
+  let names: string[];
+  try {
+    names = await fsp.readdir(vocalDir);
+  } catch {
+    return;
+  }
+  const files = (
+    await Promise.all(
+      names
+        .filter((name) => name.endsWith(VOCAL_CACHE_EXT))
+        .map(async (name) => {
+          const full = path.join(vocalDir, name);
+          try {
+            const st = await fsp.stat(full);
+            return st.isFile() ? { full, size: st.size, mtime: st.mtimeMs } : null;
+          } catch {
+            return null;
+          }
+        }),
+    )
+  ).filter((item): item is { full: string; size: number; mtime: number } => item !== null);
+  files.sort((left, right) => right.mtime - left.mtime);
+  let total = 0;
+  for (const file of files) {
+    if (protectPath && file.full === protectPath) {
+      total += file.size;
+      continue;
+    }
+    total += file.size;
+    if (total > limitBytes) {
+      for (const [key, entry] of memoryCache) {
+        if (entry.diskPath === file.full) {
+          memoryCache.delete(key);
+          totalMemoryBytes = Math.max(0, totalMemoryBytes - entry.totalBytes);
+        }
+      }
+      await fsp.unlink(file.full).catch(() => {});
+    }
+  }
+};
+
+/**
  * 串行追加一条分片记录到配对 .vcache；落盘前确认原缓存歌曲仍在磁盘上，避免淘汰竞态留下孤儿文件
+ * 写入完成后按独立 K 歌缓存上限执行 LRU 淘汰
  * @param songPath - 配对缓存歌曲路径
  * @param diskPath - 目标 .vcache 路径
  * @param header - 文件不存在时先写入的 48 字节头部
@@ -320,6 +369,7 @@ const enqueueDiskAppend = (
       } else {
         await fsp.appendFile(diskPath, record);
       }
+      await trimVocalCacheDir(path.dirname(diskPath), diskPath);
     })
     .catch(() => {})
     .finally(() => {
@@ -352,41 +402,44 @@ const enforceMemoryBudget = (keepKey: string): void => {
 };
 
 /**
- * 计算缓存歌曲对应的 .vcache 文件路径
- * @param cacheDir - 歌曲缓存根目录
+ * 计算缓存歌曲对应的独立 .vcache 文件路径（存放于独立 K 歌计算缓存目录，不占用歌曲缓存空间）
+ * @param vocalCacheDir - 独立 K 歌计算缓存目录（默认读取当前生效目录）
  * @param songFilename - 缓存歌曲文件名（如 hash-uuid.bin）
  * @returns 配对的 .vcache 绝对路径
  */
-export const vocalCachePathForSong = (cacheDir: string, songFilename: string): string =>
-  path.join(cacheDir, VOCAL_CACHE_SUBDIR, `${songFilename}${VOCAL_CACHE_EXT}`);
+export const vocalCachePathForSong = (vocalCacheDir: string, songFilename: string): string =>
+  path.join(vocalCacheDir, `${songFilename}${VOCAL_CACHE_EXT}`);
 
 /**
  * 打开曲目对应的人声分离缓存会话
  *
- * 仅当音源严格位于歌曲缓存目录内时才读写配对的磁盘 .vcache；
+ * 仅当音源严格位于歌曲缓存目录内时才读写独立 K 歌缓存目录中配对的磁盘 .vcache；
  * 非缓存来源（在线直连、重新拉取的网络流等）按加载代次隔离，仅限本次播放内跳播复用，重新拉取必然重算
  * @param source - 当前播放音源路径或网络地址
  * @param loadEpoch - 本次歌曲加载代次
- * @param cachedSongDir - 当 source 为歌曲缓存文件时传入歌曲缓存根目录，否则传 undefined
+ * @param isCachedSong - 当前 source 是否严格属于歌曲缓存文件
+ * @param vocalCacheDir - 独立 K 歌计算缓存目录（缺省读取当前生效目录）
  * @returns 曲目人声缓存会话
  */
 export const openVocalCacheSession = async (
   source: string,
   loadEpoch: number,
-  cachedSongDir?: string,
+  isCachedSong = false,
+  vocalCacheDir?: string,
 ): Promise<VocalCacheSession> => {
   let key = `session:${loadEpoch}:${source}`;
   let diskPath: string | undefined;
   let header: Buffer | undefined;
 
-  if (cachedSongDir) {
+  if (isCachedSong) {
+    const targetVocalDir = vocalCacheDir || getVocalCacheDir();
     const [songFp, modelFp] = await Promise.all([
       readFingerprint(source),
       readFingerprint(path.join(vocalModelDir, VOCAL_MODEL_FILENAME)),
     ]);
     if (songFp && modelFp) {
       key = `disk:${source}:${songFp.size}:${songFp.mtimeMs}:${modelFp.size}:${modelFp.mtimeMs}`;
-      diskPath = vocalCachePathForSong(cachedSongDir, path.basename(source));
+      diskPath = vocalCachePathForSong(targetVocalDir, path.basename(source));
       header = buildHeader(songFp, modelFp);
     }
   }
@@ -396,6 +449,10 @@ export const openVocalCacheSession = async (
     // 刷新 LRU 顺序
     memoryCache.delete(key);
     memoryCache.set(key, entry);
+    if (entry.diskPath) {
+      const now = new Date();
+      void fsp.utimes(entry.diskPath, now, now).catch(() => {});
+    }
   } else {
     let segments = new Map<number, EncodedSegment>();
     let totalBytes = 0;
@@ -403,8 +460,19 @@ export const openVocalCacheSession = async (
       const loaded = await loadDiskSegments(diskPath, header);
       segments = loaded.segments;
       totalBytes = loaded.totalBytes;
+      if (segments.size > 0) {
+        const now = new Date();
+        void fsp.utimes(diskPath, now, now).catch(() => {});
+      }
     }
-    entry = { key, songPath: diskPath ? source : undefined, diskPath, header, segments, totalBytes };
+    entry = {
+      key,
+      songPath: diskPath ? source : undefined,
+      diskPath,
+      header,
+      segments,
+      totalBytes,
+    };
     memoryCache.set(key, entry);
     totalMemoryBytes += totalBytes;
     enforceMemoryBudget(key);
@@ -467,15 +535,15 @@ export const openVocalCacheSession = async (
 };
 
 /**
- * 删除单首缓存歌曲配对的人声分离缓存（在 LRU 淘汰或失效时同步调用）
- * @param cacheDir - 歌曲缓存根目录
+ * 删除单首缓存歌曲配对的人声分离缓存（在歌曲缓存 LRU 淘汰或失效时同步调用）
  * @param songFilename - 被删除的缓存歌曲文件名
+ * @param vocalCacheDir - 独立 K 歌计算缓存目录（缺省读取当前生效目录）
  */
 export const removeVocalCacheFile = async (
-  cacheDir: string,
   songFilename: string,
+  vocalCacheDir = getVocalCacheDir(),
 ): Promise<void> => {
-  const target = vocalCachePathForSong(cacheDir, songFilename);
+  const target = vocalCachePathForSong(vocalCacheDir, songFilename);
   for (const [key, entry] of memoryCache) {
     if (entry.diskPath === target) {
       memoryCache.delete(key);
@@ -486,46 +554,63 @@ export const removeVocalCacheFile = async (
 };
 
 /**
- * 清理所有配对的人声分离缓存文件与内存索引（清空歌曲缓存或删除模型时调用）
- * @param cacheDir - 歌曲缓存根目录
+ * 清理独立 K 歌计算缓存目录下的全部 .vcache 与内存索引（不影响歌曲文件缓存）
+ * @param vocalCacheDir - 独立 K 歌计算缓存目录（缺省读取当前生效目录）
  */
-export const clearAllVocalCacheFiles = async (cacheDir: string): Promise<void> => {
+export const clearAllVocalCacheFiles = async (
+  vocalCacheDir = getVocalCacheDir(),
+): Promise<void> => {
   clearVocalMemoryCache();
-  await fsp.rm(path.join(cacheDir, VOCAL_CACHE_SUBDIR), { recursive: true, force: true }).catch(
-    () => {},
+  let entries: string[];
+  try {
+    entries = await fsp.readdir(vocalCacheDir);
+  } catch {
+    return;
+  }
+  await Promise.all(
+    entries.map((name) =>
+      fsp.rm(path.join(vocalCacheDir, name), { recursive: true, force: true }).catch(() => {}),
+    ),
   );
 };
 
 /**
- * 启动孤儿清理：移除没有对应有效缓存歌曲的孤立 .vcache 文件
- * @param cacheDir - 歌曲缓存根目录
+ * 启动孤儿清理：移除没有对应有效缓存歌曲的孤立 .vcache 文件，并清理旧版 songs/.vocals 遗留目录
+ * @param songCacheDir - 歌曲缓存根目录（用于清理旧版遗留子目录）
  * @param validSongFilenames - 当前有效的缓存歌曲文件名集合
+ * @param vocalCacheDir - 独立 K 歌计算缓存目录（缺省读取当前生效目录）
  * @returns 删除的孤立缓存文件数
  */
 export const pruneOrphanVocalCacheFiles = async (
-  cacheDir: string,
+  songCacheDir: string,
   validSongFilenames: Set<string>,
+  vocalCacheDir = getVocalCacheDir(),
 ): Promise<number> => {
-  const dir = path.join(cacheDir, VOCAL_CACHE_SUBDIR);
+  // 清理历史版本遗留在歌曲缓存目录中的 .vocals 文件夹，彻底分离存储占用
+  await fsp
+    .rm(path.join(songCacheDir, LEGACY_VOCAL_CACHE_SUBDIR), { recursive: true, force: true })
+    .catch(() => {});
+
   let entries: string[];
   try {
-    entries = await fsp.readdir(dir);
+    entries = await fsp.readdir(vocalCacheDir);
   } catch {
     return 0;
   }
   let removed = 0;
   for (const name of entries) {
     if (!name.endsWith(VOCAL_CACHE_EXT)) {
-      await fsp.unlink(path.join(dir, name)).catch(() => {});
+      await fsp.unlink(path.join(vocalCacheDir, name)).catch(() => {});
       removed += 1;
       continue;
     }
     const songFilename = name.slice(0, -VOCAL_CACHE_EXT.length);
     if (!validSongFilenames.has(songFilename)) {
-      await fsp.unlink(path.join(dir, name)).catch(() => {});
+      await fsp.unlink(path.join(vocalCacheDir, name)).catch(() => {});
       removed += 1;
     }
   }
+  await trimVocalCacheDir(vocalCacheDir);
   return removed;
 };
 

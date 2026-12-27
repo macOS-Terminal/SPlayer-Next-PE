@@ -14,9 +14,9 @@ import type { TrackSource } from "@shared/types/player";
 import {
   clearAllVocalCacheFiles,
   clearVocalMemoryCache,
+  LEGACY_VOCAL_CACHE_SUBDIR,
   pruneOrphanVocalCacheFiles,
   removeVocalCacheFile,
-  VOCAL_CACHE_SUBDIR,
 } from "@main/services/vocalBalance/cache";
 import {
   clearAll as dbClearAll,
@@ -195,7 +195,7 @@ const cleanupOrphans = async (): Promise<void> => {
 
   const known = new Set(listAllFilenames());
   for (const name of entries) {
-    if (name.endsWith(".part") || name === VOCAL_CACHE_SUBDIR) continue;
+    if (name.endsWith(".part") || name === LEGACY_VOCAL_CACHE_SUBDIR) continue;
     if (!known.has(name)) {
       try {
         await fsp.unlink(path.join(cacheDir, name));
@@ -244,7 +244,7 @@ const evictIfNeeded = async (): Promise<void> => {
       try {
         await fsp.unlink(absPath(victim.filename));
       } catch {}
-      await removeVocalCacheFile(cacheDir, victim.filename);
+      await removeVocalCacheFile(victim.filename);
       deleteByKey(victim.cacheKey);
       current -= victim.size;
       freed += victim.size;
@@ -508,7 +508,7 @@ export const invalidate = async (sourcePath: string): Promise<void> => {
   }
   deleteByKey(row.cacheKey);
   await fsp.unlink(absPath(filename)).catch(() => {});
-  await removeVocalCacheFile(cacheDir, filename);
+  await removeVocalCacheFile(filename);
   songCacheLog.info(`[invalidate] path=${sourcePath}`);
 };
 
@@ -519,13 +519,14 @@ export const clearAll = async (): Promise<void> => {
   for (const entry of pending) entry.controller.abort();
   await Promise.allSettled(pending.map((entry) => entry.promise));
   dbClearAll();
-  await clearAllVocalCacheFiles(cacheDir);
+  // 清空歌曲缓存后同步清除已失配的 K 歌计算缓存，避免遗留不可命中的孤儿分片
+  await clearAllVocalCacheFiles();
   try {
     const entries = await fsp.readdir(cacheDir);
     await Promise.all(
-      entries
-        .filter((name) => name !== VOCAL_CACHE_SUBDIR)
-        .map((name) => fsp.unlink(path.join(cacheDir, name)).catch(() => {})),
+      entries.map((name) =>
+        fsp.rm(path.join(cacheDir, name), { recursive: true, force: true }).catch(() => {}),
+      ),
     );
   } catch {}
   songCacheLog.info("[clearAll] done");

@@ -43,6 +43,7 @@ export interface AppleMusicNextSceneConfig {
   whiteScrimAlpha: number;
   blackScrimAlphaDark: number;
   blackScrimAlphaLight: number;
+  /** 实机 UI 层等效压暗梯度 [近端alpha, 远端alpha, 方向(0=水平左→右,1=垂直上→下), 歌词额外压暗] */
   crossfadeDuration: number;
   meshKind: "compact" | "wide";
   meshN: number;

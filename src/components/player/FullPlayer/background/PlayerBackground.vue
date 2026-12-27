@@ -233,7 +233,6 @@ onBeforeUnmount(() => {
         :fps="settings.player.playerBgFps"
         :render-scale="settings.player.playerBgRenderScale"
         :flow-speed="settings.player.playerBgFlowSpeed"
-        :render-scale="settings.player.playerBgRenderScale"
         :has-lyric="status.showLyric && media.parsedLyric.length > 0"
         :lyric-index="media.lyricIndex"
         :enable-beat="settings.player.playerBgBeat"

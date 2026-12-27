@@ -94,6 +94,20 @@ const localCacheCategory: SettingCategory = {
           defaultValue: defaultSystemConfig.cache.songCache.sizeLimitGb,
         },
         {
+          key: "vocalCacheSizeLimit",
+          type: "select",
+          keywords: ["settings.section.cacheLimits"],
+          binding: { store: "settings", path: "system.cache.vocalCacheSizeLimitMb" },
+          options: [
+            { value: 0, labelKey: "settings.vocalCacheSizeLimit.unlimited" },
+            { value: 256, label: "256 MB" },
+            { value: 512, label: "512 MB" },
+            { value: 1024, label: "1 GB" },
+            { value: 2048, label: "2 GB" },
+          ],
+          defaultValue: defaultSystemConfig.cache.vocalCacheSizeLimitMb,
+        },
+        {
           key: "motionCoverSizeLimit",
           type: "select",
           keywords: ["settings.section.cacheLimits"],

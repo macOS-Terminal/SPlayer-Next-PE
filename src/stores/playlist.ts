@@ -218,6 +218,13 @@ export const usePlaylistStore = defineStore("playlist", () => {
     }
 
     const added = await addTracks(targetId, entries, { append: true });
+    // 向已有本地歌单重新同步待播列表时，按当前待播队列顺序对齐曲目排列（歌单原有额外曲目保留在末尾）
+    if (targetPlaylistId && entries.length > 1) {
+      const orderedKeys = entries.map((track) =>
+        track.source === "local" ? track.id : `${track.source}:${track.id}`,
+      );
+      await reorderTracks(targetId, orderedKeys);
+    }
     const summary = playlists.value.find((p) => p.id === targetId);
     if (!summary) return null;
     return { playlist: summary, added };

@@ -56,6 +56,8 @@ export class AppleMusicNextGpuPipeline {
   private vaos: WebGLVertexArrayObject[] = [];
 
   private quadVao: WebGLVertexArrayObject | null = null;
+  private boundVao: WebGLVertexArrayObject | null = null;
+  private boundProgram: WebGLProgram | null = null;
   private sourceTex: WebGLTexture | null = null;
   private lutTex: WebGLTexture | null = null;
 
@@ -66,7 +68,6 @@ export class AppleMusicNextGpuPipeline {
 
   private pyramidFbos: FboTarget[] = [];
   private blurTmpH: FboTarget | null = null;
-  private blurTmpV: FboTarget | null = null;
 
   private meshBuffers: Partial<Record<"compact" | "wide", MeshBuffers>> = {};
   private uploadedMeshKey: Record<"compact" | "wide", string> = { compact: "", wide: "" };
@@ -199,7 +200,7 @@ export class AppleMusicNextGpuPipeline {
     this.quadVao = this.trackVao(gl.createVertexArray()!);
     const quadVbo = this.trackBuffer(gl.createBuffer()!);
     const quadIbo = this.trackBuffer(gl.createBuffer()!);
-    gl.bindVertexArray(this.quadVao);
+    this.bindVao(this.quadVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, STATIC_QUAD_VERTICES, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
@@ -208,7 +209,7 @@ export class AppleMusicNextGpuPipeline {
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 16);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIbo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, STATIC_QUAD_INDICES, gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
+    this.bindVao(null);
 
     this.sourceTex = this.trackTex(gl.createTexture()!);
     gl.bindTexture(gl.TEXTURE_2D, this.sourceTex);
@@ -272,6 +273,8 @@ export class AppleMusicNextGpuPipeline {
     this.vaos = [];
     this.programs = {};
     this.quadVao = null;
+    this.boundVao = null;
+    this.boundProgram = null;
     this.sourceTex = null;
     this.lutTex = null;
     this.blendOutput = null;
@@ -280,7 +283,6 @@ export class AppleMusicNextGpuPipeline {
     this.blurred = null;
     this.pyramidFbos = [];
     this.blurTmpH = null;
-    this.blurTmpV = null;
     this.meshBuffers = {};
     this.uploadedMeshKey = { compact: "", wide: "" };
     this.estimatedBytes = 0;
@@ -354,9 +356,22 @@ export class AppleMusicNextGpuPipeline {
     }
   }
 
+  private useProgram(name: string): void {
+    const program = this.programs[name].program;
+    if (this.boundProgram === program) return;
+    this.gl.useProgram(program);
+    this.boundProgram = program;
+  }
+
+  private bindVao(vao: WebGLVertexArrayObject | null): void {
+    if (this.boundVao === vao) return;
+    this.gl.bindVertexArray(vao);
+    this.boundVao = vao;
+  }
+
   private drawQuad(): void {
     const gl = this.gl;
-    gl.bindVertexArray(this.quadVao);
+    this.bindVao(this.quadVao);
     gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
   }
 
@@ -375,12 +390,11 @@ export class AppleMusicNextGpuPipeline {
     return next;
   }
 
-  private ensureSmallFbo(which: "h" | "v", w: number, h: number): FboTarget {
-    const cur = which === "h" ? this.blurTmpH : this.blurTmpV;
+  private ensureSmallFbo(w: number, h: number): FboTarget {
+    const cur = this.blurTmpH;
     if (cur && cur.w === w && cur.h === h) return cur;
     const next = this.createFbo(w, h);
-    if (which === "h") this.blurTmpH = next;
-    else this.blurTmpV = next;
+    this.blurTmpH = next;
     if (cur) {
       const gl = this.gl;
       const ti = this.textures.indexOf(cur.tex);
@@ -455,7 +469,7 @@ export class AppleMusicNextGpuPipeline {
     let curH = src.h;
     if (levels > 0) {
       gl.disable(gl.BLEND);
-      gl.useProgram(this.programs.box.program);
+      this.useProgram("box");
       for (let l = 0; l < levels; l++) {
         const nextW = Math.max(1, Math.floor(curW / 2));
         const nextH = Math.max(1, Math.floor(curH / 2));
@@ -471,8 +485,7 @@ export class AppleMusicNextGpuPipeline {
       }
     }
 
-    const tmpH = this.ensureSmallFbo("h", curW, curH);
-    const tmpV = this.ensureSmallFbo("v", curW, curH);
+    const tmpH = this.ensureSmallFbo(curW, curH);
 
     const preVar = (2 * Math.pow(4, levels) - 1) / 12;
     const scaleFactor = 1 << levels;
@@ -483,7 +496,7 @@ export class AppleMusicNextGpuPipeline {
     const gx = this.computeGaussianWeights(sigmaGaussXSmall);
     const gy = this.computeGaussianWeights(sigmaGaussYSmall);
 
-    gl.useProgram(this.programs.gauss.program);
+    this.useProgram("gauss");
     this.bindTex2d(0, currentTex);
     gl.uniform1i(this.loc("gauss", "uTexture"), 0);
 
@@ -493,26 +506,14 @@ export class AppleMusicNextGpuPipeline {
     gl.uniform1i(this.loc("gauss", "uRadius"), gx.radius);
     this.drawQuad();
 
-    const writeFinalToDst = levels === 0;
-    this.bindFboDraw(
-      writeFinalToDst ? dst : tmpV,
-      writeFinalToDst ? dst.w : curW,
-      writeFinalToDst ? dst.h : curH,
-    );
+    // 垂直高斯直接写入目标 FBO（vGlUv 归一化 0..1，下采样级差由线性采样隐式上采样），省去一次全屏拷贝通道
+    this.bindFboDraw(dst, dst.w, dst.h);
     this.bindTex2d(0, tmpH.tex);
     gl.uniform2f(this.loc("gauss", "uDirection"), 0, 1 / curH);
     gl.uniform1fv(this.loc("gauss", "uWeights[0]"), gy.weights);
     gl.uniform1i(this.loc("gauss", "uRadius"), gy.radius);
     this.drawQuad();
-
-    if (!writeFinalToDst) {
-      gl.useProgram(this.programs.copy.program);
-      this.bindFboDraw(dst, dst.w, dst.h);
-      this.bindTex2d(0, tmpV.tex);
-      gl.uniform1i(this.loc("copy", "uTexture"), 0);
-      this.drawQuad();
-    }
-    gl.bindVertexArray(null);
+    this.bindVao(null);
   }
 
   private ensurePinchMesh(kind: "compact" | "wide", presetIndex: number): MeshBuffers {
@@ -533,7 +534,7 @@ export class AppleMusicNextGpuPipeline {
     mb.indexCount = data.indexCount;
     this.uploadedMeshKey[kind] = key;
 
-    gl.bindVertexArray(mb.vao);
+    this.bindVao(mb.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, mb.vbo);
     gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.STATIC_DRAW);
     const stride = PINCH_VERTEX_STRIDE_FLOATS * 4;
@@ -547,7 +548,7 @@ export class AppleMusicNextGpuPipeline {
     gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, PINCH_VERTEX_OFFSETS.toPosition);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mb.ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
+    this.bindVao(null);
     return mb;
   }
 
@@ -584,25 +585,27 @@ export class AppleMusicNextGpuPipeline {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
 
-    // 原生 TextureBlender.draw：blitToDest 时先快照 outputTexture 到 destTexture，然后渲染 mix(dest, source, mix)
-    if (shouldBlit) {
-      gl.useProgram(this.programs.copy.program);
-      this.bindFboDraw(this.blendDest, BLEND_SIZE, BLEND_SIZE);
-      this.bindTex2d(0, this.blendOutput.tex);
-      gl.uniform1i(this.loc("copy", "uTexture"), 0);
+    // 稳态（无切歌交叉淡化）直接把源纹理送入 Pass 2，省去每帧 128×128 混合通道
+    const steadySource = !shouldBlit && u.textureTransitionMix >= 0.9999;
+    if (!steadySource) {
+      // 原生 TextureBlender.draw：blitToDest 时先快照 outputTexture 到 destTexture，再渲染 mix(dest, source, mix)
+      if (shouldBlit) {
+        this.useProgram("copy");
+        this.bindFboDraw(this.blendDest, BLEND_SIZE, BLEND_SIZE);
+        this.bindTex2d(0, this.blendOutput.tex);
+        gl.uniform1i(this.loc("copy", "uTexture"), 0);
+        this.drawQuad();
+      }
+      // Pass 1: 128x128 交叉淡化混合
+      this.useProgram("blend");
+      this.bindFboDraw(this.blendOutput, BLEND_SIZE, BLEND_SIZE);
+      this.bindTex2d(0, this.sourceTex);
+      this.bindTex2d(1, this.blendDest.tex);
+      gl.uniform1i(this.loc("blend", "uSource"), 0);
+      gl.uniform1i(this.loc("blend", "uDest"), 1);
+      gl.uniform1f(this.loc("blend", "uTextureTransitionMix"), u.textureTransitionMix);
       this.drawQuad();
     }
-
-    // Pass 1: 128x128 交叉淡化混合
-    gl.useProgram(this.programs.blend.program);
-    this.bindFboDraw(this.blendOutput, BLEND_SIZE, BLEND_SIZE);
-    gl.viewport(0, 0, BLEND_SIZE, BLEND_SIZE);
-    this.bindTex2d(0, this.sourceTex);
-    this.bindTex2d(1, this.blendDest.tex);
-    gl.uniform1i(this.loc("blend", "uSource"), 0);
-    gl.uniform1i(this.loc("blend", "uDest"), 1);
-    gl.uniform1f(this.loc("blend", "uTextureTransitionMix"), u.textureTransitionMix);
-    this.drawQuad();
 
     if (!this.rotSource || !this.blurred) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -615,8 +618,8 @@ export class AppleMusicNextGpuPipeline {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    gl.useProgram(this.programs.rotation.program);
-    gl.bindVertexArray(this.quadVao);
+    this.useProgram("rotation");
+    this.bindVao(this.quadVao);
     gl.uniform1f(this.loc("rotation", "uTime"), u.time);
     gl.uniformMatrix4fv(this.loc("rotation", "uViewMatrix"), false, u.viewMatrix);
     gl.uniformMatrix4fv(this.loc("rotation", "uModelMatrix[0]"), false, u.modelMatrices);
@@ -624,7 +627,7 @@ export class AppleMusicNextGpuPipeline {
     gl.uniform4fv(this.loc("rotation", "uSpectrumPower"), u.spectrumPower);
     gl.uniform1f(this.loc("rotation", "uSaturation"), u.saturation);
     gl.uniform1f(this.loc("rotation", "uBlackScrimAlpha"), u.blackScrimAlpha);
-    this.bindTex2d(0, this.blendOutput.tex);
+    this.bindTex2d(0, steadySource ? this.sourceTex : this.blendOutput.tex);
     gl.uniform1i(this.loc("rotation", "uSource"), 0);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, 3);
 
@@ -638,8 +641,8 @@ export class AppleMusicNextGpuPipeline {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, drawableWidth, drawableHeight);
-    gl.useProgram(this.programs.pinch.program);
-    gl.bindVertexArray(mesh.vao);
+    this.useProgram("pinch");
+    this.bindVao(mesh.vao);
     this.bindTex2d(0, this.blurred.tex);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
@@ -649,9 +652,10 @@ export class AppleMusicNextGpuPipeline {
     gl.uniform1f(this.loc("pinch", "uPinchMix"), u.pinchMix);
     gl.uniform1f(this.loc("pinch", "uWhiteScrimAlpha"), u.whiteScrimAlpha);
     gl.uniform1f(this.loc("pinch", "uWarpStrength"), warpStrength);
+    gl.uniform4fv(this.loc("pinch", "uSpectrumPower"), u.spectrumPower);
     gl.uniform1f(this.loc("pinch", "uColorGradingStrength"), colorGradingStrength);
     gl.drawElements(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0);
-    gl.bindVertexArray(null);
+    this.bindVao(null);
     gl.activeTexture(gl.TEXTURE0);
   }
 

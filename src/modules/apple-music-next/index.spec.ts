@@ -135,6 +135,20 @@ describe("BackdropStateModel 原生时序与 2.5=原速 标定", () => {
     expect(dark.blackScrimAlpha).toBeCloseTo(0.5, 6);
     expect(light.blackScrimAlpha).toBeCloseTo(0.35, 6);
   });
+
+  it("频谱跳动严格使用原生 spectrumPower × beatIntensity 与默认 1.0/0.5 参数", () => {
+    expect(DEFAULT_PARAMS.beatSensitivity).toBe(1);
+    expect(DEFAULT_PARAMS.beatIntensity).toBe(1);
+    expect(DEFAULT_PARAMS.beatSmoothing).toBe(0.5);
+    expect(DEFAULT_PARAMS.flowSpeed).toBe(2.5);
+    const s = new BackdropStateModel(1);
+    s.spectrum.intensity = 1;
+    for (let i = 0; i < 20; i++) s.spectrum.pushBandReport([0.45, 0.35, 0.2], 1e5, 1);
+    const on = s.advance(1 / 60, true, 1320, 2868, makeParams({ beatIntensity: 1 }));
+    const off = s.advance(1 / 60, true, 1320, 2868, makeParams({ beatEnabled: false }));
+    expect(off.spectrumPower).toEqual([0, 0, 0, 0]);
+    expect(on.spectrumPower[0]).toBeGreaterThan(0);
+  });
 });
 
 describe("四状态 × 三机型配置表与 env_select 原生常量", () => {

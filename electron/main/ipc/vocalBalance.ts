@@ -22,7 +22,6 @@ import {
   updateVocalPlayback,
 } from "@main/services/vocalBalance/playback";
 import { clearAllVocalCacheFiles } from "@main/services/vocalBalance/cache";
-import * as songCache from "@main/services/songCache";
 import { sendToMain } from "@main/utils/broadcast";
 import { playerLog } from "@main/utils/logger";
 
@@ -348,9 +347,7 @@ export const registerVocalBalanceIpc = (): void => {
       if (state.balance) applyBalance(0);
       resetVocalPlayback(true, true);
       await removeVocalModel();
-      if (typeof songCache.getCacheDir === "function") {
-        await clearAllVocalCacheFiles(songCache.getCacheDir());
-      }
+      await clearAllVocalCacheFiles();
       setInstalled(false);
     } finally {
       removing = false;

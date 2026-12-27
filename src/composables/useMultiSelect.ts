@@ -126,11 +126,22 @@ export const useMultiSelect = (items: Ref<Track[]>, options: MultiSelectOptions)
     const tracks = pendingDeleteTracks.value;
     const ids = tracks.map((track) => track.id);
     try {
+      let changedIds = ids;
       if (pendingDeleteAction.value === "file") {
-        const paths = tracks.map((t) => t.path).filter((p): p is string => !!p);
+        // 仅删除真实本地非 CUE 音频文件，并仅从待播列表清理实际删除了磁盘文件的本地曲目，避免误清空多平台歌单曲目
+        const fileTracks = tracks.filter(
+          (t) => t.source === "local" && !t.cuePath && Boolean(t.path),
+        );
+        const paths = fileTracks.map((t) => t.path!);
+        const fileIds = fileTracks.map((t) => t.id);
         if (paths.length > 0) {
-          await libraryStore.deleteTracks(paths);
-          await player.purgeDeletedTracks(ids);
+          const result = await libraryStore.deleteTracks(paths);
+          if (result.deleted > 0) {
+            await player.purgeDeletedTracks(fileIds);
+          }
+          changedIds = result.deleted > 0 ? fileIds : [];
+        } else {
+          changedIds = [];
         }
       } else if (pendingDeleteAction.value === "cloud") {
         await userStore.removeCloudTracks(ids);
@@ -143,7 +154,7 @@ export const useMultiSelect = (items: Ref<Track[]>, options: MultiSelectOptions)
       }
       deleteConfirmOpen.value = false;
       exit();
-      options.onChanged?.(ids);
+      options.onChanged?.(changedIds);
     } catch (err) {
       const message = err instanceof Error && err.message ? err.message : t("liked.toast.failed");
       toast.error(message);

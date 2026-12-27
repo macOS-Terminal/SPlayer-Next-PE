@@ -37,7 +37,7 @@ type LyricEngineInstance = {
   resume: () => void;
 };
 
-const activeEngineRef = ref<LyricEngineInstance | null>(null);
+const activeEngineRef = shallowRef<LyricEngineInstance | null>(null);
 
 /** 歌词引擎按需加载 */
 const AMLLLyrics = defineAsyncComponent(() => import("./AMLLLyrics.vue"));

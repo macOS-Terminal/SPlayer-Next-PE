@@ -143,12 +143,14 @@ interface Emits {
 const emit = defineEmits<Emits>();
 
 const containerRef = ref<HTMLElement>();
-const bottomLineEl = ref<HTMLElement>();
+const bottomLineEl = shallowRef<HTMLElement>();
 let renderer: LyricRenderer | null = null;
 /** 冻结状态标志 */
 let isFrozen = false;
 /** 冻结期间收到的待应用歌词（父容器 display:none 时无法测量，需延迟） */
 let pendingLyrics: LyricLine[] | null = null;
+/** 最近一次已提交给渲染器的歌词数组引用，避免开关注音/拼音时重复全量重建 DOM */
+let lastAppliedLyrics: LyricLine[] | null = null;
 
 /**
  * 推送当前播放时间，驱动歌词滚动与逐字高亮
@@ -168,6 +170,7 @@ const resume = () => {
   isFrozen = false;
   // 应用冻结期间缓冲的歌词变更
   if (pendingLyrics) {
+    lastAppliedLyrics = pendingLyrics;
     renderer?.setLyrics(pendingLyrics);
     pendingLyrics = null;
   }
@@ -202,6 +205,7 @@ onMounted(async () => {
     renderer.setCurrentTime(props.initialTime);
   }
   if (filteredLyrics.value.length > 0) {
+    lastAppliedLyrics = filteredLyrics.value;
     renderer.setLyrics(filteredLyrics.value);
   }
   bottomLineEl.value = renderer.getBottomLineElement();
@@ -216,18 +220,22 @@ onMounted(async () => {
 onUnmounted(() => {
   renderer?.dispose();
   renderer = null;
+  lastAppliedLyrics = null;
 });
 
-/** 更新歌词数据 */
-const updateLyrics = (): void => {
+/** 更新歌词数据（同一引用跳过重复全量重建） */
+const updateLyrics = (force = false): void => {
+  const next = filteredLyrics.value;
+  if (!force && next === lastAppliedLyrics) return;
   if (isFrozen) {
-    pendingLyrics = filteredLyrics.value;
+    pendingLyrics = next;
   } else {
-    renderer?.setLyrics(filteredLyrics.value);
+    lastAppliedLyrics = next;
+    renderer?.setLyrics(next);
   }
 };
 
-watch(filteredLyrics, updateLyrics);
+watch(filteredLyrics, () => updateLyrics(false));
 
 watch(
   () => props.playing,
@@ -250,11 +258,15 @@ watch(
 );
 
 watch(
-  () => props.springConfig,
-  (v) => {
-    if (v) renderer?.setConfig({ springConfig: v });
+  [
+    () => props.springConfig?.mass,
+    () => props.springConfig?.damping,
+    () => props.springConfig?.stiffness,
+    () => props.springConfig?.soft,
+  ],
+  () => {
+    if (props.springConfig) renderer?.setConfig({ springConfig: props.springConfig });
   },
-  { deep: true },
 );
 
 watch(
@@ -331,7 +343,7 @@ watch(
   () => [props.showRuby, props.showPinyin],
   ([showRuby, showPinyin]) => {
     renderer?.setConfig({ showRuby: Boolean(showRuby || showPinyin) });
-    updateLyrics();
+    updateLyrics(false);
   },
 );
 

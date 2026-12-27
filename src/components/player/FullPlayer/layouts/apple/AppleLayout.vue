@@ -120,22 +120,25 @@ interface ExposedPlayerCover {
 }
 const portraitPlayerCoverRef = ref<ExposedPlayerCover | null>(null);
 const landscapePlayerCoverRef = ref<ExposedPlayerCover | null>(null);
+const landscapeCoverStageRef = ref<HTMLElement | null>(null);
 const getPortraitVideo = (): HTMLVideoElement | undefined =>
   portraitPlayerCoverRef.value?.getActiveVideo();
 const getLandscapeVideo = (): HTMLVideoElement | undefined =>
   landscapePlayerCoverRef.value?.getActiveVideo();
+const getLandscapeCoverStage = (): HTMLElement | null => landscapeCoverStageRef.value;
 
 /** 沉浸封面渐进模糊层所用的 300px 缩略图 */
 const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(28px, 5.2vw, 72px)"
+    ? "clamp(26px, 4.3vw, 64px)"
     : "clamp(32px, 4.8vw, 72px)",
+  "--apple-right-inset": "clamp(16px, 2.5vw, 34px)",
   "--apple-col-w": landscapeImmersive.value
-    ? "min(41.2vw, 66vh)"
+    ? "min(39.2vw, 64vh)"
     : "min(46vh, 36vw, max(160px, calc(100vh - var(--apple-controls-h) - 140px)))",
-  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 230}px`,
+  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 210}px`,
 }));
 
 onBeforeUnmount(() => {
@@ -270,7 +273,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         <PlayerLyric :visible="lyricVisible" :enable-blur="true" portrait />
         <LyricActions placement="portrait" />
         <div
-          class="pointer-events-none absolute inset-x-[8.5vw] bottom-2 z-20 transition-[opacity,transform] duration-300"
+          class="pointer-events-none absolute inset-x-[8.5vw] bottom-[clamp(12px,2.0vh,24px)] z-20 transition-[opacity,transform] duration-300"
           :class="isImmersive ? 'opacity-0 translate-y-2 [&_*]:!pointer-events-none' : ''"
         >
           <AppleLyricTools mode="portrait" :hidden="isImmersive" />
@@ -363,13 +366,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     </div>
   </div>
 
-  <!-- ================= 横屏（控件布局对齐 iPadOS 26，沉浸封面左全出血 + 右光晕漫射 + 深暖暗底） ================= -->
+  <!-- ================= 横屏（控件布局对齐 iPadOS 26，沉浸封面中轴居中 + 三层渐进模糊 + 右侧同源光影漫射） ================= -->
   <template v-else>
     <div class="landscape-root absolute inset-0" :style="landscapeVars">
-      <!-- 底层双向延展漫射光层（位于清晰封面之下、全局背景之上）：向底延展中轴暖光消除竖线残影，向右 46%–75% 平滑衰减彩窗光晕 -->
+      <!-- 底层深模糊漫射光层（x: 0% → 78% 无硬裁剪）：向下延展中轴暖光至播控区底端，向右 44% → 74% 平滑漫射彩窗反射光晕 -->
       <div
         v-if="landscapeMaskActive"
-        class="landscape-ambient-glow pointer-events-none absolute top-0 left-0 h-full w-[76%] transition-opacity duration-600"
+        class="landscape-deep-glow pointer-events-none absolute top-0 left-0 h-full w-[78%] transition-opacity duration-600"
         :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
         aria-hidden="true"
       >
@@ -377,19 +380,46 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :cover-src="blurCoverSrc"
           :motion-ready="landscapeMotionReady"
           :get-video="getLandscapeVideo"
+          :get-cover-element="getLandscapeCoverStage"
           :active="landscapeImmersive && status.isPlayerExpanded"
           :playing="status.isPlaying"
           :object-pos-x="0.5"
-          :object-pos-y="0.18"
-          :blur-px="4.6"
-          :cover-width-ratio="0.697"
-          :cover-height-ratio="0.68"
+          :object-pos-y="0.14"
+          :blur-px="5.6"
+          :cover-width-ratio="0.6"
+          :cover-height-ratio="0.66"
           landscape-extend
+          landscape-tier="deep"
         />
       </div>
 
-      <!-- 左侧可变形封面舞台（普通方形卡片 ↔ 无歌词居中 ↔ 左边 x:0% 全出血、右 44%–53% 与底 52%–68% 平滑渐隐融入模糊层） -->
+      <!-- 中层渐进柔焦过渡层（位于深模糊层之上、清晰封面之下）：以 ~15px 等效柔焦承接歌名下方竖线及左右羽化过渡带 -->
       <div
+        v-if="landscapeMaskActive"
+        class="landscape-mid-blur pointer-events-none absolute top-0 left-0 h-[80%] w-[60%] transition-opacity duration-600"
+        :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
+        aria-hidden="true"
+      >
+        <CoverEdgeBlurCanvas
+          :cover-src="blurCoverSrc"
+          :motion-ready="landscapeMotionReady"
+          :get-video="getLandscapeVideo"
+          :get-cover-element="getLandscapeCoverStage"
+          :active="landscapeImmersive && status.isPlayerExpanded"
+          :playing="status.isPlaying"
+          :object-pos-x="0.5"
+          :object-pos-y="0.14"
+          :blur-px="2.1"
+          :cover-width-ratio="0.78"
+          :cover-height-ratio="0.825"
+          landscape-extend
+          landscape-tier="mid"
+        />
+      </div>
+
+      <!-- 顶层清晰封面舞台（等比缩小并水平居中对齐左栏中轴，左/右/下三边通过复合双前缀 mask-image 平滑溶出） -->
+      <div
+        ref="landscapeCoverStageRef"
         class="landscape-cover-stage pointer-events-none"
         :data-immersive="landscapeImmersive ? 'true' : 'false'"
         :data-solo="!landscapeImmersive && soloInfo ? 'true' : 'false'"
@@ -407,16 +437,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="landscapeMotionReady = $event"
           />
-          <!-- 仅最左侧 1%–3% 克制暗色晕影，紧贴 x:0% 全出血保住左侧彩窗与木椅紧实质感 -->
+          <!-- 顶部极轻暗色微呼吸过渡，避免花体字与拱顶紧贴屏幕上缘 -->
           <div
             v-if="landscapeMaskActive"
-            class="pointer-events-none absolute inset-y-0 left-0 w-[6%] transition-opacity duration-600"
+            class="pointer-events-none absolute inset-x-0 top-0 h-[8%] transition-opacity duration-600"
             :class="landscapeImmersive ? 'opacity-100' : 'opacity-0'"
             style="
               background: linear-gradient(
-                to right,
-                rgba(0, 0, 0, 0.24) 0%,
-                rgba(0, 0, 0, 0.1) 42%,
+                to bottom,
+                rgba(18, 10, 6, 0.28) 0%,
+                rgba(18, 10, 6, 0.08) 52%,
                 transparent 100%
               );
             "
@@ -425,24 +455,24 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 横屏沉浸深暖暗角遮罩（全宽无缝贯通，y: 52% → 100% 平滑压深至深暗棕黑 rgba(10, 6, 4, 0.66)，彻底消除底部奶咖感与残影） -->
+      <!-- 横屏沉浸暖暗棕通透压暗（全宽无缝贯通，替代生硬死黑遮罩，保留走廊暖光通透感并保证白字清晰对比） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute inset-x-0 bottom-0 h-[48%]"
+        class="pointer-events-none absolute inset-x-0 bottom-0 h-[50%]"
         style="
           background: linear-gradient(
             to bottom,
             transparent 0%,
-            rgba(10, 6, 4, 0.14) 18%,
-            rgba(10, 6, 4, 0.38) 46%,
-            rgba(10, 6, 4, 0.56) 74%,
-            rgba(10, 6, 4, 0.66) 100%
+            rgba(22, 12, 7, 0.14) 24%,
+            rgba(22, 12, 7, 0.28) 50%,
+            rgba(18, 10, 6, 0.44) 78%,
+            rgba(18, 10, 6, 0.54) 100%
           );
         "
         aria-hidden="true"
       />
 
-      <!-- 左侧播控栏：不设 isolation/transform/z-index，确保进度条、音量条与音质铭牌的 plus-lighter 直接融合动态背景与封面光影 -->
+      <!-- 左侧播控栏：不设 isolation/transform/z-index，确保进度条、音量条、歌手名与音质铭牌的 plus-lighter 直接融合动态背景 -->
       <div
         ref="landscapeControlsRef"
         class="landscape-controls-stage"
@@ -454,19 +484,21 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
 
       <!-- 右侧工具、歌词与队列 -->
-      <div class="pointer-events-none absolute top-14 inset-x-0 bottom-[clamp(62px,10.2vh,96px)]">
-        <!-- 右上竖排工具（保持当前右上位置不变）：上为 K 歌，下为音译/翻译 -->
-        <div class="pointer-events-auto absolute top-1 right-3.5 z-20">
+      <div class="pointer-events-none absolute top-14 inset-x-0 bottom-[clamp(56px,9.4vh,90px)]">
+        <!-- 右上竖排工具：与底栏待播列表按钮共享 --apple-right-inset 实现右缘严格对齐 -->
+        <div
+          class="pointer-events-auto absolute top-[clamp(2px,1.2vh,14px)] right-[var(--apple-right-inset)] z-20"
+        >
           <AppleLyricTools />
         </div>
 
-        <!-- 右侧歌词（沉浸封面下左起点对齐 iPadOS 26 顶部横条附近 ~49.5%，右侧预留悬浮工具区留白） -->
+        <!-- 右侧歌词（沉浸封面下左起点对齐 iPadOS 26 顶部横条附近 ~49%，右侧预留悬浮工具区留白） -->
         <div
           class="group absolute inset-y-0 right-0 flex flex-col transition-[opacity,width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
           :class="[
             landscapeImmersive
-              ? 'w-[51%] pl-[clamp(10px,1.2vw,20px)] pr-[clamp(64px,7.2vw,100px)]'
-              : 'w-[55%] pl-6 pr-18',
+              ? 'w-[51%] pl-[clamp(10px,1.2vw,20px)] pr-[calc(var(--apple-right-inset)+52px)]'
+              : 'w-[55%] pl-6 pr-[calc(var(--apple-right-inset)+52px)]',
             lyricVisible ? 'pointer-events-auto opacity-100' : 'opacity-0 pointer-events-none',
           ]"
         >
@@ -495,9 +527,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：左下隔空投送对齐左栏基准线，右下歌词 / 列表对齐 iPadOS 26 比例与纵向重心 (~92.8%) -->
+      <!-- 底栏：左下隔空投送对齐左栏基准线，右下待播列表按钮与右上 K 歌/翻译共享 --apple-right-inset 右缘对齐 -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(14px,3.8vh,42px)] left-[calc(var(--apple-left-inset)-4px)] right-[clamp(28px,5.2vw,72px)] h-[clamp(36px,5.4vh,56px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(14px,3.6vh,38px)] left-[calc(var(--apple-left-inset)-4px)] right-[var(--apple-right-inset)] h-[clamp(32px,4.6vh,46px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -608,6 +640,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     calc(56px + (100vh - 120px - var(--apple-col-w) - 3.2vh - var(--apple-controls-h)) / 2)
   );
   --apple-solo-shift: calc(50vw - var(--apple-col-w) / 2 - var(--apple-left-inset));
+  --apple-col-cx: calc(var(--apple-left-inset) + var(--apple-col-w) / 2);
+  --apple-imm-w: min(47vw, calc(var(--apple-col-w) * 1.22));
 }
 
 .landscape-cover-stage {
@@ -643,48 +677,99 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面紧贴左缘 x:0% 全出血，宽 53% × 高 68% 兼顾 1:1 静态与 3:4 动态封面，完整留住左右两侧彩窗 */
+/* 横屏沉浸封面等比缩小并水平居中锚定在左侧播控栏中轴（x ≈ 24%–25%），去除左半屏裁剪限制以自然悬浮融入四周 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
-  left: 0;
-  width: 53%;
-  height: 68%;
+  left: max(0px, calc(var(--apple-col-cx) - var(--apple-imm-w) / 2));
+  width: var(--apple-imm-w);
+  height: 66%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+  contain: none;
   transform: translateX(0) scale(1);
 }
 
-/* 保留左右彩窗与顶部拱顶呼吸空间（略微下移取景 50% 18%），避免 1:1 封面左右过度裁切 */
+/* 轻微下移取景（50% 14%）保留顶部拱顶与花体字呼吸空间，左右彩窗对称留存于画面内 */
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-still img),
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion) {
-  object-position: 50% 18%;
+  object-position: 50% 14%;
   transform: scale(1);
   transform-origin: 50% 50%;
   transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* 底层双向延展漫射光层遮罩（容器宽 76vw）：左 0..46vw 全亮承载底部柔焦，46..56vw 形成贴窗反射高光峰值，随后向右衰减至 75vw 完全融入暗背景 */
-.landscape-ambient-glow {
-  mask-image: linear-gradient(
-    to right,
-    rgb(0 0 0 / 1) 0%,
-    rgb(0 0 0 / 1) 60%,
-    rgb(0 0 0 / 0.84) 70%,
-    rgb(0 0 0 / 0.56) 80%,
-    rgb(0 0 0 / 0.26) 90%,
-    rgb(0 0 0 / 0.08) 96%,
-    transparent 100%
-  );
+/* 底层深模糊与右侧漫射光层（容器宽 78vw）：左缘柔化融入暖棕底，x≈44% 处承接彩窗漫射峰值，向右至 74% 平滑归零 */
+.landscape-deep-glow {
   -webkit-mask-image: linear-gradient(
     to right,
-    rgb(0 0 0 / 1) 0%,
-    rgb(0 0 0 / 1) 60%,
-    rgb(0 0 0 / 0.84) 70%,
-    rgb(0 0 0 / 0.56) 80%,
-    rgb(0 0 0 / 0.26) 90%,
-    rgb(0 0 0 / 0.08) 96%,
+    rgb(0 0 0 / 0.42) 0%,
+    rgb(0 0 0 / 0.86) 7%,
+    rgb(0 0 0 / 1) 13%,
+    rgb(0 0 0 / 0.96) 52%,
+    rgb(0 0 0 / 0.78) 57%,
+    rgb(0 0 0 / 0.4) 72%,
+    rgb(0 0 0 / 0.14) 85%,
+    rgb(0 0 0 / 0.02) 95%,
     transparent 100%
   );
+  mask-image: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.42) 0%,
+    rgb(0 0 0 / 0.86) 7%,
+    rgb(0 0 0 / 1) 13%,
+    rgb(0 0 0 / 0.96) 52%,
+    rgb(0 0 0 / 0.78) 57%,
+    rgb(0 0 0 / 0.4) 72%,
+    rgb(0 0 0 / 0.14) 85%,
+    rgb(0 0 0 / 0.02) 95%,
+    transparent 100%
+  );
+}
+
+/* 中层中度柔焦层（容器宽 60vw × 高 80vh）：承接歌名背后竖线柔化（y: 50%→74%）与左右双侧羽化过渡带 */
+.landscape-mid-blur {
+  -webkit-mask-image:
+    linear-gradient(
+      to right,
+      transparent 0%,
+      rgb(0 0 0 / 0.48) 7%,
+      rgb(0 0 0 / 1) 15%,
+      rgb(0 0 0 / 1) 70%,
+      rgb(0 0 0 / 0.68) 79%,
+      rgb(0 0 0 / 0.28) 88%,
+      rgb(0 0 0 / 0.06) 95%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / 1) 0%,
+      rgb(0 0 0 / 1) 75%,
+      rgb(0 0 0 / 0.62) 84%,
+      rgb(0 0 0 / 0.22) 92%,
+      transparent 100%
+    );
+  mask-image:
+    linear-gradient(
+      to right,
+      transparent 0%,
+      rgb(0 0 0 / 0.48) 7%,
+      rgb(0 0 0 / 1) 15%,
+      rgb(0 0 0 / 1) 70%,
+      rgb(0 0 0 / 0.68) 79%,
+      rgb(0 0 0 / 0.28) 88%,
+      rgb(0 0 0 / 0.06) 95%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / 1) 0%,
+      rgb(0 0 0 / 1) 75%,
+      rgb(0 0 0 / 0.62) 84%,
+      rgb(0 0 0 / 0.22) 92%,
+      transparent 100%
+    );
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
 
 .landscape-cover-mask {
@@ -698,32 +783,59 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   --immersive-feather: 1;
 }
 
-/* 左边缘 0% 完全实边零淡出，右侧推迟至 x≈43.5%–53% 多段平缓渐隐接入漫射光层，底部从 y≈51%（歌名上方）平滑散入强模糊层 */
+/* 同时声明 -webkit-mask-image 与 mask-image，消除容器右缘硬切线：左右双侧对称多段柔化，底部 y≈50% 起平缓溶入中/深模糊层 */
 .landscape-cover-mask--active {
-  mask-image:
+  -webkit-mask-image:
     linear-gradient(
       to right,
-      rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 82%,
-      rgb(0 0 0 / calc(1 - 0.18 * var(--immersive-feather))) 87%,
-      rgb(0 0 0 / calc(1 - 0.5 * var(--immersive-feather))) 92%,
-      rgb(0 0 0 / calc(1 - 0.82 * var(--immersive-feather))) 96.5%,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 0%,
+      rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 5%,
+      rgb(0 0 0 / calc(1 - 0.42 * var(--immersive-feather))) 10%,
+      rgb(0 0 0 / calc(1 - 0.12 * var(--immersive-feather))) 14%,
+      rgb(0 0 0 / 1) 17%,
+      rgb(0 0 0 / 1) 80%,
+      rgb(0 0 0 / calc(1 - 0.15 * var(--immersive-feather))) 85%,
+      rgb(0 0 0 / calc(1 - 0.5 * var(--immersive-feather))) 90%,
+      rgb(0 0 0 / calc(1 - 0.82 * var(--immersive-feather))) 95%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     ),
     linear-gradient(
       to bottom,
       rgb(0 0 0 / 1) 0%,
-      rgb(0 0 0 / 1) 74%,
+      rgb(0 0 0 / 1) 75%,
       rgb(0 0 0 / calc(1 - 0.26 * var(--immersive-feather))) 81%,
-      rgb(0 0 0 / calc(1 - 0.62 * var(--immersive-feather))) 89%,
-      rgb(0 0 0 / calc(1 - 0.9 * var(--immersive-feather))) 95.5%,
+      rgb(0 0 0 / calc(1 - 0.62 * var(--immersive-feather))) 88%,
+      rgb(0 0 0 / calc(1 - 0.88 * var(--immersive-feather))) 94.5%,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
+    );
+  mask-image:
+    linear-gradient(
+      to right,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 0%,
+      rgb(0 0 0 / calc(1 - 0.78 * var(--immersive-feather))) 5%,
+      rgb(0 0 0 / calc(1 - 0.42 * var(--immersive-feather))) 10%,
+      rgb(0 0 0 / calc(1 - 0.12 * var(--immersive-feather))) 14%,
+      rgb(0 0 0 / 1) 17%,
+      rgb(0 0 0 / 1) 80%,
+      rgb(0 0 0 / calc(1 - 0.15 * var(--immersive-feather))) 85%,
+      rgb(0 0 0 / calc(1 - 0.5 * var(--immersive-feather))) 90%,
+      rgb(0 0 0 / calc(1 - 0.82 * var(--immersive-feather))) 95%,
+      rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / 1) 0%,
+      rgb(0 0 0 / 1) 75%,
+      rgb(0 0 0 / calc(1 - 0.26 * var(--immersive-feather))) 81%,
+      rgb(0 0 0 / calc(1 - 0.62 * var(--immersive-feather))) 88%,
+      rgb(0 0 0 / calc(1 - 0.88 * var(--immersive-feather))) 94.5%,
       rgb(0 0 0 / calc(1 - var(--immersive-feather))) 100%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
 
-/* 不使用 isolation/transform/z-index，让内部滑条与音质铭牌的 mix-blend-mode: plus-lighter 直接叠加到底层动态背景上 */
+/* 不使用 isolation/transform/z-index，让内部滑条、歌手名与音质铭牌的 mix-blend-mode: plus-lighter 直接叠加到底层动态背景上 */
 .landscape-controls-stage {
   position: absolute;
   top: calc(var(--apple-stack-top) + var(--apple-col-w) + 3.2vh);
@@ -740,7 +852,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(76px, 12.6vh, 134px) - var(--apple-controls-h));
+  top: calc(100vh - clamp(64px, 11.2vh, 116px) - var(--apple-controls-h));
 }
 
 [data-reduced-motion="true"] {

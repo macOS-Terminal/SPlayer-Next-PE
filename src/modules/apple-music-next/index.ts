@@ -436,21 +436,34 @@ export class AppleMusicNext implements AppleMusicNextInstance {
     this.state.setCrossfadeDuration(this.params.crossfadeDuration);
   }
 
+  private cachedSize = { cssW: 1, cssH: 1, drawableW: 1, drawableH: 1 };
+
+  /** 读取缓存的容器尺寸（避免每帧读取 clientWidth/clientHeight 触发布局同步） */
   private getDrawableSize(): { cssW: number; cssH: number; drawableW: number; drawableH: number } {
+    return this.cachedSize;
+  }
+
+  /** 仅在 resize / 初始化 / 参数变更时实测 DOM 尺寸并更新缓存 */
+  private measureDrawableSize(): {
+    cssW: number;
+    cssH: number;
+    drawableW: number;
+    drawableH: number;
+  } {
     const cssW = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const cssH = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    // 原生细节档下仍遵循渲染缩放：1.0 = 原生像素，0.5 = 低开销，2 = 高细腻
     const scaleFactor = this.params.renderScale;
     const drawableW = Math.max(1, Math.round(cssW * dpr * scaleFactor));
     const drawableH = Math.max(1, Math.round(cssH * dpr * scaleFactor));
-    return { cssW, cssH, drawableW, drawableH };
+    this.cachedSize = { cssW, cssH, drawableW, drawableH };
+    return this.cachedSize;
   }
 
   /** 重算画布 drawable 尺寸与离屏模糊目标 */
   resize(): void {
     if (this.disposed) return;
-    const { drawableW, drawableH } = this.getDrawableSize();
+    const { drawableW, drawableH } = this.measureDrawableSize();
     this.stats.drawableWidth = drawableW;
     this.stats.drawableHeight = drawableH;
     this.stats.activeDeviceId =

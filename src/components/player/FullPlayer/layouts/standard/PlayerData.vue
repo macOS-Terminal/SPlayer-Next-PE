@@ -183,7 +183,7 @@ const alignItems = computed(() => {
           :alt="qualityLabel"
           decoding="async"
           draggable="false"
-          class="block h-[1.52em] w-auto shrink-0 select-none"
+          class="block h-[1.42em] w-auto shrink-0 select-none"
         />
       </span>
       <STooltip

@@ -343,44 +343,44 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
 
 /* 6. iOS 26 Floating Dock Tab Bar + Apple Music Scroll-Minimize MiniPlayer */
 .lg-dock-bar {
-  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 80;
-  width: 408px; max-width: calc(100vw - 20px); height: 62px;
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 80;
+  width: 362px; max-width: calc(100vw - 24px); height: 52px; contain: layout style;
   user-select: none; -webkit-user-select: none;
 }
-.lg-dock-bar.has-mini { height: 124px; }
+.lg-dock-bar.has-mini { height: 110px; }
 .lg-dock-fusion {
-  position: absolute; left: 0; top: -12px; width: 100%; height: 86px; z-index: 1;
+  position: absolute; left: 0; top: -12px; width: 100%; height: 76px; z-index: 1;
   background: var(--lg-dock-bg);
   pointer-events: none; visibility: hidden;
   will-change: opacity;
 }
 .lg-dock-fusion-svg {
-  position: absolute; left: 0; top: -12px; width: 100%; height: 86px; z-index: 2;
+  position: absolute; left: 0; top: -12px; width: 100%; height: 76px; z-index: 2;
   pointer-events: none; opacity: 0; overflow: visible;
 }
 .lg-dock-bar.has-mini .lg-dock-fusion,
-.lg-dock-bar.has-mini .lg-dock-fusion-svg { top: 50px; }
-.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-left,
-.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-right {
+.lg-dock-bar.has-mini .lg-dock-fusion-svg { top: 46px; }
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-left,
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-right {
   background: transparent; border-color: transparent; box-shadow: none;
 }
-.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-fusion {
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-fusion {
   visibility: visible; opacity: 1;
 }
-.lg-dock-bar.unified-glass:not(.search-mode):not(.minimized) .lg-dock-fusion-svg {
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-fusion-svg {
   opacity: 1;
 }
 .lg-dock-left {
-  position: absolute; left: 0; top: 0; width: calc(100% - 72px); height: 62px; border-radius: 31px; z-index: 4;
+  position: absolute; left: 0; top: 0; width: 303px; height: 52px; border-radius: 26px; z-index: 4;
   background: var(--lg-dock-bg);
-  box-shadow: 0 12px 32px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.18);
   touch-action: none; cursor: pointer; will-change: transform; transform-origin: center center;
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
-.lg-dock-bar.search-mode .lg-dock-left { width: 62px; }
+.lg-dock-bar.search-mode .lg-dock-left { width: 52px; }
 .lg-dock-grid {
-  position: absolute; inset: 4px;
+  position: absolute; inset: 3px;
   transition: opacity 0.2s ease, transform 0.32s cubic-bezier(0.22, 1.12, 0.36, 1), filter 0.2s ease;
 }
 .lg-dock-bar.search-mode .lg-dock-grid { opacity: 0; transform: scale(0.84); pointer-events: none; }
@@ -389,7 +389,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
   pointer-events: none; will-change: clip-path;
 }
 .lg-dock-lens {
-  position: absolute; top: 0; left: 0; width: 27.5%; height: 100%; border-radius: 27px;
+  position: absolute; top: 0; left: 0; width: 27.5%; height: 100%; border-radius: 23px;
   overflow: hidden; pointer-events: none; z-index: 5;
   transform-origin: 0 0; will-change: transform, width, height;
   /* Idle state: sleek recessed pill matching image_38a980.png */
@@ -442,17 +442,17 @@ body.light .lg-dock-lens.is-lifted {
   overflow: hidden; border-radius: inherit; pointer-events: none;
 }
 .lg-dock-lens-grid {
-  position: absolute; top: 0; left: 0; width: 328px; height: 54px;
+  position: absolute; top: 0; left: 0; width: 297px; height: 46px;
   transform-origin: 0 0; will-change: transform; pointer-events: none;
 }
 .lg-dock-tab {
   position: absolute; top: 0; height: 100%; z-index: 3;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2.5px; font-size: 10.5px; font-weight: 600; color: var(--lg-text); opacity: 0.88; pointer-events: none;
+  gap: 1.5px; font-size: 9.5px; font-weight: 600; color: var(--lg-text); opacity: 0.88; pointer-events: none;
 }
 .lg-dock-lens-grid .lg-dock-tab { color: var(--lg-accent); opacity: 1; }
-.lg-dock-tab svg { width: 22px; height: 22px; display: block; }
-.lg-dock-tab .lg-tab-ic { position: relative; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; }
+.lg-dock-tab svg { width: 18px; height: 18px; display: block; }
+.lg-dock-tab .lg-tab-ic { position: relative; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
 .lg-dock-tab .lg-tab-ic-filled { display: none; }
 .lg-dock-tab.is-selected.has-filled .lg-tab-ic-outline { display: none; }
 .lg-dock-tab.is-selected.has-filled .lg-tab-ic-filled { display: block; }
@@ -466,12 +466,12 @@ body.light .lg-dock-lens.is-lifted {
   transition: opacity 0.22s ease 0.08s, transform 0.34s cubic-bezier(0.22, 1.22, 0.36, 1) 0.06s;
 }
 .lg-dock-bar.search-mode .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); }
-.lg-dock-collapsed svg { width: 24px; height: 24px; }
+.lg-dock-collapsed svg { width: 22px; height: 22px; }
 
 .lg-dock-right {
-  position: absolute; right: 0; top: 0; width: 62px; height: 62px; border-radius: 31px; z-index: 3;
+  position: absolute; right: 0; top: 0; width: 52px; height: 52px; border-radius: 26px; z-index: 3;
   background: var(--lg-dock-bg);
-  box-shadow: 0 12px 32px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.18);
   display: flex; align-items: center; justify-content: center;
   color: var(--lg-text); cursor: pointer; overflow: hidden;
@@ -479,9 +479,9 @@ body.light .lg-dock-lens.is-lifted {
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 .lg-dock-bar.search-mode .lg-dock-right {
-  width: calc(100% - 72px); justify-content: flex-start; padding: 0 14px 0 18px; gap: 10px;
+  width: 302px; justify-content: flex-start; padding: 0 12px 0 16px; gap: 8px;
 }
-.lg-dock-right svg.mag-ic { width: 22px; height: 22px; flex-shrink: 0; color: var(--lg-text); opacity: 0.88; }
+.lg-dock-right svg.mag-ic { flex-shrink: 0; color: var(--lg-text); opacity: 0.88; }
 .lg-dock-right input {
   display: none; flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
   color: var(--lg-text); caret-color: var(--lg-blue);
@@ -505,11 +505,11 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
 .lg-dock-mic.hidden { display: none; }
 
 .lg-mini-player {
-  position: absolute; left: 0; top: 0; width: 100%; height: 54px; border-radius: 27px; z-index: 5;
+  position: absolute; left: 0; top: 0; width: 100%; height: 50px; border-radius: 25px; z-index: 5;
   background: var(--lg-dock-bg);
-  box-shadow: 0 12px 32px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  display: flex; align-items: center; gap: 11px; padding: 0 14px 0 9px;
+  display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px;
   color: var(--lg-text); overflow: hidden; cursor: pointer;
   transform-origin: center center;
 
@@ -521,29 +521,29 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
     opacity 0.22s ease;
 }
 .lg-mini-art {
-  width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
+  width: 34px; height: 34px; border-radius: 8px; flex-shrink: 0;
   background: linear-gradient(135deg, #ff375f, #5e5ce6 55%, #30d158);
   display: flex; align-items: center; justify-content: center;
-  font-size: 16px; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
+  font-size: 15px; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26);
 }
-.lg-mini-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.5px; }
-.lg-mini-title { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lg-mini-sub { font-size: 12px; color: var(--lg-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mini-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.lg-mini-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-mini-sub { font-size: 11.5px; color: var(--lg-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-mini-btn {
-  width: 34px; height: 34px; border: 0; background: transparent; color: var(--lg-text);
+  width: 30px; height: 30px; border: 0; background: transparent; color: var(--lg-text);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
   border-radius: 50%; transition: background 0.12s ease, opacity 0.2s ease, width 0.28s ease;
 }
 .lg-mini-btn:hover { background: rgba(255, 255, 255, 0.14); }
 .lg-dock-bar.has-mini .lg-dock-left,
-.lg-dock-bar.has-mini .lg-dock-right { top: 62px; }
+.lg-dock-bar.has-mini .lg-dock-right { top: 58px; }
 
-.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left { width: 62px; }
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left { width: 52px; }
 .lg-dock-bar.minimized:not(.search-mode) .lg-dock-grid { opacity: 0; transform: scale(0.78); filter: blur(4px); pointer-events: none; }
 .lg-dock-bar.minimized:not(.search-mode) .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); color: #ff375f; }
 .lg-dock-bar.minimized:not(.search-mode) .lg-mini-player {
-  left: 70px; width: calc(100% - 140px); height: 62px; border-radius: 31px;
-  transform: translate3d(0, 62px, 0);
+  left: 58px; width: calc(100% - 118px); height: 52px; border-radius: 26px;
+  transform: translate3d(0, 59px, 0);
 }
 .lg-dock-bar.minimized:not(.search-mode) .lg-mini-next { width: 0; opacity: 0; pointer-events: none; overflow: hidden; padding: 0; }
 .lg-dock-bar.search-mode .lg-mini-player { opacity: 0; pointer-events: none; transform: translate3d(0, 14px, 0) scale(0.92); }

@@ -612,8 +612,8 @@ const appearanceCategory: SettingCategory = {
               min: 0.2,
               max: 3,
               step: 0.05,
-              defaultValue: 1.5,
-              marks: { 0.2: "0.2", 1.5: "1.5 (推荐)", 3: "3.0" },
+              defaultValue: 1.0,
+              marks: { 0.2: "0.2", 1.0: "1.0 (原生)", 3: "3.0" },
             },
             {
               key: "playerBgBeatIntensity",
@@ -626,8 +626,8 @@ const appearanceCategory: SettingCategory = {
               min: 0.2,
               max: 3,
               step: 0.05,
-              defaultValue: 1.5,
-              marks: { 0.2: "0.2", 1.5: "1.5 (推荐)", 3: "3.0" },
+              defaultValue: 1.0,
+              marks: { 0.2: "0.2", 1.0: "1.0 (原生)", 3: "3.0" },
             },
             {
               key: "playerBgBeatSmoothing",

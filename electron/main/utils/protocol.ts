@@ -1,5 +1,7 @@
+import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
 import { net, protocol, session } from "electron";
 import { PLUGIN_STREAM_HEADER_ALLOWLIST, PLUGIN_STREAM_SCHEME } from "@shared/utils/pluginStream";
 import { getAppCacheDir } from "./config";
@@ -108,8 +110,58 @@ const pluginStreamHandler = async (request: Request): Promise<Response> => {
   }
 };
 
-/** cache:// 协议的处理函数 */
-const cacheHandler = (request: Request): Response | Promise<Response> => {
+const CACHE_MIME_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".mp3": "audio/mpeg",
+  ".flac": "audio/flac",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+};
+
+/**
+ * 解析 HTTP 单段 Range 头（支持 bytes=start-end、bytes=start-、bytes=-suffix）
+ * @param header - Range 请求头内容
+ * @param size - 文件总字节数
+ * @returns 起止闭区间，非法越界返回 null
+ */
+const parseByteRange = (header: string, size: number): { start: number; end: number } | null => {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match || size <= 0) return null;
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) return null;
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    const start = Math.max(0, size - suffix);
+    return { start, end: size - 1 };
+  }
+  const start = Number(rawStart);
+  const end = rawEnd ? Math.min(size - 1, Number(rawEnd)) : size - 1;
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    start >= size ||
+    start > end
+  ) {
+    return null;
+  }
+  return { start, end };
+};
+
+/** cache:// 协议的处理函数（原生支持 Range/206 分段读取，保障动态封面 fMP4 完整播放与无缝循环） */
+const cacheHandler = async (request: Request): Promise<Response> => {
   // 剥离查询串：?v=xxx 仅用于封面替换后的缓存失效，不参与路径解析
   const withoutQuery = request.url.split("?")[0];
   const relativePath = decodeURIComponent(withoutQuery.slice(`${SCHEME}://`.length));
@@ -120,7 +172,55 @@ const cacheHandler = (request: Request): Response | Promise<Response> => {
   if (resolved !== root && !resolved.startsWith(rootWithSep)) {
     return new Response(null, { status: 403 });
   }
-  return net.fetch(pathToFileURL(resolved).href);
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.stat(resolved);
+    if (!stat.isFile()) return new Response(null, { status: 404 });
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+
+  const totalSize = stat.size;
+  const ext = path.extname(resolved).toLowerCase();
+  const contentType = CACHE_MIME_BY_EXT[ext] ?? "application/octet-stream";
+  const rangeHeader = request.headers.get("range");
+  const isHead = request.method.toUpperCase() === "HEAD";
+
+  if (rangeHeader) {
+    const parsed = parseByteRange(rangeHeader, totalSize);
+    if (!parsed) {
+      return new Response(null, {
+        status: 416,
+        headers: { "Content-Range": `bytes */${totalSize}`, "Accept-Ranges": "bytes" },
+      });
+    }
+    const { start, end } = parsed;
+    const chunkSize = end - start + 1;
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Content-Length": String(chunkSize),
+      "Content-Range": `bytes ${start}-${end}/${totalSize}`,
+      "Accept-Ranges": "bytes",
+    };
+    if (isHead) return new Response(null, { status: 206, headers });
+    const stream = fs.createReadStream(resolved, { start, end });
+    return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+      status: 206,
+      headers,
+    });
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": contentType,
+    "Content-Length": String(totalSize),
+    "Accept-Ranges": "bytes",
+  };
+  if (isHead) return new Response(null, { status: 200, headers });
+  const stream = fs.createReadStream(resolved);
+  return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+    status: 200,
+    headers,
+  });
 };
 
 /**

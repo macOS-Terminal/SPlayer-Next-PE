@@ -1926,11 +1926,11 @@
     },
     "playerBgBeatSensitivity": {
       "label": "节拍灵敏度",
-      "description": "缩放三频段能量响应灵敏度（1.5 为实机最佳可见度）"
+      "description": "缩放三频段能量响应灵敏度（1.0 为原版）"
     },
     "playerBgBeatIntensity": {
       "label": "节拍强度",
-      "description": "调节背景随音乐律动缩放的幅度（1.5 为实机最佳可见度）"
+      "description": "调节背景随音乐律动缩放的幅度（1.0 为原版）"
     },
     "playerBgBeatSmoothing": {
       "label": "节拍平滑度",
@@ -2655,6 +2655,7 @@
       "artists": "歌手头像",
       "backgrounds": "背景图",
       "songs": "歌曲文件",
+      "vocalCache": "K歌计算缓存",
       "motionCovers": "动态封面",
       "lyric": "歌词内容缓存",
       "lyricTTML": "TTML 歌词缓存",
@@ -2671,6 +2672,11 @@
     "songCacheSizeLimit": {
       "label": "歌曲文件",
       "description": "超出上限时清理最久未使用的歌曲缓存，∞ 表示不限"
+    },
+    "vocalCacheSizeLimit": {
+      "label": "K歌计算缓存",
+      "description": "独立于歌曲缓存管理人声分离计算结果，超出上限时按最近使用清理",
+      "unlimited": "不限制"
     },
     "motionCoverSizeLimit": {
       "label": "动态封面",

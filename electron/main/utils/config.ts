@@ -20,11 +20,7 @@ export const isDev = !isPackaged();
  * @returns 原生引擎可读取的文件路径
  */
 export const getJocHrtfPath = (hrtf: JocSettings["hrtf"]): string =>
-  path.join(
-    resourcesRoot(),
-    "joc",
-    `joc-hrtf-${hrtf}.jochrtf`,
-  );
+  path.join(resourcesRoot(), "joc", `joc-hrtf-${hrtf}.jochrtf`);
 
 /** 是否为 Windows 系统 */
 export const isWin = process.platform === "win32";
@@ -65,6 +61,9 @@ export const getBackgroundsDir = (): string => path.join(getAppCacheDir(), "back
 
 /** 当前生效的歌曲缓存目录 */
 export const getSongCacheDir = (): string => path.join(getAppCacheDir(), "songs");
+
+/** 当前生效的 K 歌人声分离计算缓存目录（与歌曲缓存分离独立统计与清理） */
+export const getVocalCacheDir = (): string => path.join(getAppCacheDir(), "vocal-balance");
 
 /** 当前生效的动态封面目录 */
 export const getMotionCoverCacheDir = (): string => path.join(getAppCacheDir(), "motion-covers");

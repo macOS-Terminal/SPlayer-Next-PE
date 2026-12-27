@@ -1513,11 +1513,11 @@ export const insertToQueue = (
 
 /**
  * 批量插入曲目，一次性切片落盘，避免逐首插入的卡顿
- * 跳过队列中已存在的（含当前播放曲目）与传入列表内部的重复
+ * 保持传入列表顺序：若曲目已在队列中（且非当前正在播放曲目），将其按传入顺序归位；队列为空或未播放时按顺序追加
  * @param items - 要插入的曲目
  * @param position - 插入到当前曲目之后或队列末尾
  * @param context - 播放来源上下文
- * @returns 实际插入的数量
+ * @returns 实际新增或按序归位的曲目数量
  */
 export const insertManyToQueue = (
   items: readonly Track[],
@@ -1526,17 +1526,40 @@ export const insertManyToQueue = (
 ): number => {
   if (items.length === 0) return 0;
   const status = useStatusStore();
-  const seen = new Set(queue.queue.value.map((track) => track.id));
-  const fresh: Track[] = [];
+  // 按来源+ID+服务器标识去重并严格保留传入顺序，避免跨平台同数字 ID 冲突
+  const trackKey = (t: Track): string => `${t.source}:${t.serverId ?? ""}:${t.id}`;
+  const currentPlaying = status.playIndex >= 0 ? queue.getTrack(status.playIndex) : null;
+  const currentKey = currentPlaying ? trackKey(currentPlaying) : null;
+  const seenIncoming = new Set<string>();
+  const ordered: Track[] = [];
   for (const item of items) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    fresh.push(item);
+    const key = trackKey(item);
+    if (seenIncoming.has(key) || (currentKey !== null && key === currentKey)) continue;
+    seenIncoming.add(key);
+    ordered.push(item);
   }
-  if (fresh.length === 0) return 0;
-  const insertAt = position === "end" ? queue.queue.value.length : status.playIndex + 1;
-  queue.insertManyToQueue(fresh, insertAt, context);
-  return fresh.length;
+  if (ordered.length === 0) return 0;
+
+  // 先移除队列中除当前播放曲外已存在的同名项（倒序移除并同步校准 playIndex），确保再次导入时严格按新顺序连续排列
+  let removedDuplicates = 0;
+  for (let i = queue.queue.value.length - 1; i >= 0; i--) {
+    if (i === status.playIndex) continue;
+    const existing = queue.getTrack(i);
+    if (existing && seenIncoming.has(trackKey(existing))) {
+      queue.removeFromQueue(i);
+      if (i < status.playIndex) status.playIndex--;
+      removedDuplicates++;
+    }
+  }
+
+  // 队列未处于播放定位态（playIndex < 0）时一律追加到末尾，避免重复插入时倒序顶到队首
+  const insertAt =
+    position === "end" || status.playIndex < 0
+      ? queue.queue.value.length
+      : Math.min(status.playIndex + 1, queue.queue.value.length);
+  queue.insertManyToQueue(ordered, insertAt, context);
+  const newlyAdded = ordered.length - removedDuplicates;
+  return newlyAdded > 0 ? newlyAdded : ordered.length;
 };
 
 /**

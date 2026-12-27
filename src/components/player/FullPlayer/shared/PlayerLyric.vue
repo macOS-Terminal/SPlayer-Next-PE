@@ -28,9 +28,20 @@ const media = useMediaStore();
 const settings = useSettingsStore();
 const { lyricMounted, contentActive, onLyricReady } = useFullPlayer();
 
-const lyricRef = ref<InstanceType<typeof Lyrics>>();
+const lyricRef = shallowRef<InstanceType<typeof Lyrics>>();
 const initialLyricTimeMs = ref(0);
 const hasLyric = computed(() => media.parsedLyric.length > 0 || media.lyricLoading);
+
+/** 检测当前歌词是否包含逐字时间轴；纯逐行 LRC 降低同步节流频率以减轻主线程压力，视觉零差异 */
+const hasWordTiming = computed(() => {
+  const lines = media.parsedLyric;
+  const sampleCount = Math.min(lines.length, 24);
+  for (let i = 0; i < sampleCount; i++) {
+    const words = lines[i]?.words;
+    if (words && words.length > 1) return true;
+  }
+  return false;
+});
 
 /**
  * 读取叠加单曲偏移后的歌词时间
@@ -43,7 +54,8 @@ const { start: startTick, stop: stopTick } = usePlaybackTime((currentMs) => {
   if (!status.trackLoading && !media.lyricLoading) {
     const seeking = player.isSeeking();
     const targetMs = currentMs + status.lyricOffsetMs;
-    if (!seeking && Math.abs(targetMs - lastSentLyricMs) < 8) return;
+    const minStepMs = hasWordTiming.value ? 8 : 48;
+    if (!seeking && Math.abs(targetMs - lastSentLyricMs) < minStepMs) return;
     lastSentLyricMs = targetMs;
     lyricRef.value?.setCurrentTime(targetMs, seeking);
   }
@@ -156,6 +168,26 @@ const lyricSubFontSize = computed(() => {
 });
 
 const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
+
+/** 缓存歌词容器样式对象，避免无关状态更新时重复分配内联样式对象 */
+const lyricAreaStyle = computed(() => {
+  const isAppleBlend = settings.lyric.lyricBlendMode === "apple-music";
+  return {
+    "--lp-credit-opacity": "1",
+    "--lp-sub-font-size": lyricSubFontSize.value,
+    "--lp-color": isAppleBlend ? "#ffffff" : undefined,
+    "--lp-sub-opacity": isAppleBlend ? "0.36" : undefined,
+    "--amll-lp-color": isAppleBlend ? "#ffffff" : undefined,
+    fontWeight: String(effectiveFontWeight.value),
+    lineHeight: props.portrait ? "1.22" : undefined,
+    fontFamily: settings.lyric.fontFamily || undefined,
+    "--lyric-font-zh": settings.lyric.fontFamilyChinese || undefined,
+    "--lyric-font-ja": settings.lyric.fontFamilyJapanese || undefined,
+    "--lyric-font-ko": settings.lyric.fontFamilyKorean || undefined,
+    "--lyric-font-latin": settings.lyric.fontFamilyLatin || undefined,
+    mixBlendMode: isAppleBlend ? "normal" : settings.lyric.lyricBlendMode,
+  };
+});
 </script>
 
 <template>
@@ -167,24 +199,7 @@ const effectiveFontWeight = computed(() => settings.lyric.fontWeight);
       :data-lyric-blend="settings.lyric.lyricBlendMode"
       :data-portrait="props.portrait ? 'true' : undefined"
       class="lyric-area relative flex-1 min-h-0"
-      :style="{
-        '--lp-credit-opacity': '1',
-        '--lp-sub-font-size': lyricSubFontSize,
-        '--lp-color': settings.lyric.lyricBlendMode === 'apple-music' ? '#ffffff' : undefined,
-        '--lp-sub-opacity': settings.lyric.lyricBlendMode === 'apple-music' ? '0.36' : undefined,
-        '--amll-lp-color': settings.lyric.lyricBlendMode === 'apple-music' ? '#ffffff' : undefined,
-        fontWeight: String(effectiveFontWeight),
-        lineHeight: props.portrait ? '1.22' : undefined,
-        fontFamily: settings.lyric.fontFamily || undefined,
-        '--lyric-font-zh': settings.lyric.fontFamilyChinese || undefined,
-        '--lyric-font-ja': settings.lyric.fontFamilyJapanese || undefined,
-        '--lyric-font-ko': settings.lyric.fontFamilyKorean || undefined,
-        '--lyric-font-latin': settings.lyric.fontFamilyLatin || undefined,
-        mixBlendMode:
-          settings.lyric.lyricBlendMode === 'apple-music'
-            ? 'normal'
-            : settings.lyric.lyricBlendMode,
-      }"
+      :style="lyricAreaStyle"
     >
       <Lyrics
         v-if="lyricMounted && hasLyric"

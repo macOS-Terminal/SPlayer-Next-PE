@@ -40,10 +40,14 @@ interface Run {
   publishedUntil: number;
 }
 
-/** 前台已覆盖播放位置且前瞻充裕时的最小冷却间隔（ms），将计算均匀摊入 3.72s 分片周期内降低持续 CPU 占用 */
-const ACTIVE_COOLDOWN_MIN_MS = 140;
-/** 前台前瞻冷却上限（ms） */
-const ACTIVE_COOLDOWN_MAX_MS = 1100;
+/** 前台缓冲充裕时的最小冷却间隔（ms） */
+const ACTIVE_COOLDOWN_MIN_MS = 80;
+/** 前台缓冲充裕时的冷却上限（ms），避免长休眠导致推理落后于播放进度 */
+const ACTIVE_COOLDOWN_MAX_MS = 450;
+/** 触发前台冷却休眠的最低缓冲余量（ms），低于该阈值时全速连续推理防止掉队 */
+const ACTIVE_COOLDOWN_BUFFER_MS = 5000;
+/** 触发前台降低子进程优先级的最低缓冲余量（ms，约 2 完整分片） */
+const ACTIVE_LOW_PRIORITY_BUFFER_MS = 7400;
 /** 后台预计算最小间隔（ms），把后台占空比压低至 ~30% 以内做到无感运行 */
 const PRECOMPUTE_COOLDOWN_MIN_MS = 320;
 /** 后台预计算间隔上限（ms） */
@@ -54,8 +58,8 @@ const INTRO_YIELD_MS = 140;
 const INTRO_SEGMENTS = 2;
 /** 空闲后保留热推理进程的时间（ms），3 分钟内切歌/跳播/开关零冷启开销 */
 const WORKER_IDLE_MS = 180_000;
-/** 活跃分离前瞻覆盖片数（2 片 ≈ 7.43 秒，减轻持续 CPU 峰值与功耗节流） */
-const ACTIVE_LOOKAHEAD_SEGMENTS = 2;
+/** 活跃分离前瞻覆盖片数（3 片 ≈ 11.15 秒，兼顾流畅不掉队与平滑功耗） */
+const ACTIVE_LOOKAHEAD_SEGMENTS = 3;
 /** 数字近静音检测阈值（-80 dBFS，纯静音片段跳过模型推理） */
 const SILENCE_PEAK_THRESHOLD = 1e-4;
 
@@ -96,15 +100,11 @@ const yieldSlice = (ms: number, signal?: AbortSignal): Promise<void> =>
 /**
  * 判断音源是否严格来自当前歌曲缓存目录
  * @param source - 播放音源路径或地址
- * @returns 属于歌曲缓存文件时返回歌曲缓存目录，否则返回 undefined
+ * @returns 属于歌曲缓存文件时返回 true
  */
-const resolveCachedSongDir = (source: string): string | undefined => {
-  if (
-    typeof songCache.isCachedSongPath !== "function" ||
-    typeof songCache.getCacheDir !== "function"
-  )
-    return undefined;
-  return songCache.isCachedSongPath(source) ? songCache.getCacheDir() : undefined;
+const isCachedSongFile = (source: string): boolean => {
+  if (typeof songCache.isCachedSongPath !== "function") return false;
+  return songCache.isCachedSongPath(source);
 };
 
 /**
@@ -191,6 +191,7 @@ const predict = async (
   if (!canStart()) return;
   clearTimeout(releaseTimer);
   releaseTimer = undefined;
+  const isColdStart = !separator;
   const begin = performance.now();
   separator ??= createVocalSeparator(vocalModelDir);
   separator.setLowPriority(lowPriority);
@@ -201,7 +202,13 @@ const predict = async (
     const samples = await request;
     if (inFlight !== request) return;
     if (signal?.aborted) return;
-    inferenceMs = performance.now() - begin;
+    const elapsed = performance.now() - begin;
+    // 冷启动包含进程拉起与着色器编译，不将其峰值直接灌入耗时估算，避免后续过度跳片
+    if (isColdStart) {
+      inferenceMs = Math.min(1600, Math.max(200, Math.round(elapsed * 0.65)));
+    } else {
+      inferenceMs = Math.min(4000, Math.max(120, Math.round(inferenceMs * 0.4 + elapsed * 0.6)));
+    }
     return samples;
   } catch (error) {
     if (inFlight === request) releaseModel();
@@ -258,7 +265,7 @@ export const prepareVocalIntro = async (
   const start = Math.floor((startMs * SAMPLE_RATE) / 1000 / SEGMENT_FRAMES) * SEGMENT_FRAMES;
   const end = endMs == null ? Infinity : Math.ceil((endMs * SAMPLE_RATE) / 1000);
   const reader = new (getEngine().VocalAnalysisReader)(source, readStart(start));
-  const cache = await openVocalCacheSession(source, 0, resolveCachedSongDir(source));
+  const cache = await openVocalCacheSession(source, 0, isCachedSongFile(source));
   /** 立即停止解码或文件读取 */
   const cancel = () => reader.cancel();
   signal.addEventListener("abort", cancel, { once: true });
@@ -486,12 +493,12 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     }
     phase = "推理";
     const isPrecompute = active.mode === "precompute";
-    // 前台已覆盖当前位置且剩余缓冲时间充裕时降为低优先级，不与 UI 合成及音频线程争抢核显/CPU
+    // 前台至少拥有 2 片安全余量时才降为低优先级，确保推理速度始终领先播放位置
     const speed = Math.max(0.25, player.getSpeed());
     const bufferMs = ((active.publishedUntil - active.frame) / SAMPLE_RATE / speed) * 1000;
-    const urgentMs = Math.max(1800, inferenceMs * 1.5);
+    const lowPriorityThresholdMs = Math.max(ACTIVE_LOW_PRIORITY_BUFFER_MS, inferenceMs * 2.4);
     const useLowPriority =
-      isPrecompute || (active.publishedUntil > active.frame && bufferMs >= urgentMs);
+      isPrecompute || (active.publishedUntil > active.frame && bufferMs >= lowPriorityThresholdMs);
     const prediction = await predict(
       window.pcm,
       () => {
@@ -620,7 +627,7 @@ export const updateVocalPlayback = (
         cachePromise: openVocalCacheSession(
           position.source,
           trackLoadEpoch,
-          resolveCachedSongDir(position.source),
+          isCachedSongFile(position.source),
         ),
         start: intro?.start ?? start,
         next,
@@ -680,9 +687,9 @@ export const updateVocalPlayback = (
       const speed = Math.max(0.25, player.getSpeed());
       const segmentMs = (SEGMENT_FRAMES / SAMPLE_RATE / speed) * 1000;
       const bufferMs = ((run.publishedUntil - frame) / SAMPLE_RATE / speed) * 1000;
-      const urgentMs = Math.max(2000, inferenceMs * 1.5);
-      // 命中缓存、尚未覆盖当前位置或缓冲余量接近截止线时立即全速推理；余量充裕时按分片周期余量均匀休眠以压低整机 CPU 负载
-      if (lastFromCache || !covered || bufferMs < urgentMs) {
+      const cooldownThresholdMs = Math.max(ACTIVE_COOLDOWN_BUFFER_MS, inferenceMs * 2.2);
+      // 命中缓存、尚未覆盖当前位置或缓冲低于安全阈值时立即全速推理；余量充足时短暂冷却平摊负载
+      if (lastFromCache || !covered || bufferMs < cooldownThresholdMs) {
         clearTimeout(paceTimer);
         paceTimer = undefined;
         run.pending = prepare(player, run);
@@ -691,7 +698,7 @@ export const updateVocalPlayback = (
         const slackMs = Math.max(0, segmentMs - inferenceMs);
         const cooldown = Math.min(
           ACTIVE_COOLDOWN_MAX_MS,
-          Math.max(ACTIVE_COOLDOWN_MIN_MS, Math.round(slackMs * 0.7)),
+          Math.max(ACTIVE_COOLDOWN_MIN_MS, Math.round(slackMs * 0.35)),
         );
         paceTimer = setTimeout(() => {
           paceTimer = undefined;

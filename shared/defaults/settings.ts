@@ -116,6 +116,7 @@ export const defaultSystemConfig: SystemConfig = {
       cacheStreaming: false,
       sizeLimitGb: 10,
     },
+    vocalCacheSizeLimitMb: 512,
     motionCoverSizeLimitMb: 300,
   },
   download: {

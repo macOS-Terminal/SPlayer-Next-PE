@@ -10,6 +10,7 @@ import {
   getArtistCacheDir,
   getBackgroundsDir,
   getSongCacheDir,
+  getVocalCacheDir,
   getMotionCoverCacheDir,
 } from "@main/utils/config";
 import { syncCoverCacheDir } from "@main/services/engine";
@@ -18,6 +19,7 @@ import { clearLyricCache } from "@main/database/lyricCache";
 import { clearLyricTtmlCache } from "@main/database/lyricTtmlCache";
 import { clearLyricMatchCache } from "@main/database/lyricMatchCache";
 import { clearMotionCoverCache } from "@main/database/motionCoverCache";
+import { clearAllVocalCacheFiles } from "@main/services/vocalBalance/cache";
 import * as songCache from "@main/services/songCache";
 import type { TrackSource } from "@shared/types/player";
 import { systemLog } from "@main/utils/logger";
@@ -29,6 +31,7 @@ export type CacheCategory =
   | "artists"
   | "backgrounds"
   | "songs"
+  | "vocalCache"
   | "motionCovers"
   | "lyric"
   | "lyricTTML"
@@ -151,6 +154,12 @@ const categoryHandlers: Record<
       cancelPreparedTrack();
       return songCache.clearAll();
     },
+  },
+  vocalCache: {
+    kind: "file",
+    path: getVocalCacheDir,
+    size: () => dirSize(getVocalCacheDir()),
+    clear: () => clearAllVocalCacheFiles(getVocalCacheDir()),
   },
   motionCovers: {
     kind: "file",

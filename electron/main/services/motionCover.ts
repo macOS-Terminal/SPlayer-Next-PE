@@ -713,17 +713,325 @@ const pickVariant = async (masterUrl: string, signal: AbortSignal): Promise<stri
   return chosen.url;
 };
 
+/** MP4 盒子头信息 */
+interface Mp4Box {
+  type: string;
+  offset: number;
+  headerSize: number;
+  size: number;
+  end: number;
+}
+
 /**
- * 变体的所有分片都是同一个 fMP4 的字节区间，直接取 EXT-X-MAP 指向的整个文件
+ * 枚举父盒子区间内的直接子 MP4 盒子
+ * @param buf - MP4 字节缓冲
+ * @param start - 起始偏移
+ * @param end - 结束偏移（不含）
+ * @returns 子盒子列表
+ */
+const scanMp4Boxes = (buf: Buffer, start: number, end: number): Mp4Box[] => {
+  const boxes: Mp4Box[] = [];
+  let pos = start;
+  while (pos + 8 <= end) {
+    let size = buf.readUInt32BE(pos);
+    const type = buf.toString("ascii", pos + 4, pos + 8);
+    let headerSize = 8;
+    if (size === 1) {
+      if (pos + 16 > end) break;
+      const big = buf.readBigUInt64BE(pos + 8);
+      if (big > BigInt(end - pos)) break;
+      size = Number(big);
+      headerSize = 16;
+    } else if (size === 0) {
+      size = end - pos;
+    }
+    if (size < headerSize || pos + size > end) break;
+    boxes.push({ type, offset: pos, headerSize, size, end: pos + size });
+    pos += size;
+  }
+  return boxes;
+};
+
+/**
+ * 规范化 Apple Music HLS 导出的分片 MP4（fMP4）：
+ * 将首个 moof 的非零 baseMediaDecodeTime（如 10.0s 偏移）整体归零，并把全部 moof/trun 的真实总时长
+ * 回写到 mvhd / tkhd / mdhd 与 mvex/mehd，修复 Chromium <video> 只播放首片 1-3 秒就提前循环的问题
+ * @param input - 原始 MP4 字节缓冲
+ * @returns 需要修复时返回规范化后的新缓冲；非分片或已规范化时返回 null
+ */
+export const normalizeFragmentedMp4 = (input: Buffer): Buffer | null => {
+  const topBoxes = scanMp4Boxes(input, 0, input.length);
+  const moov = topBoxes.find((b) => b.type === "moov");
+  const moofs = topBoxes.filter((b) => b.type === "moof");
+  if (!moov || moofs.length === 0) return null;
+
+  const moovChildren = scanMp4Boxes(input, moov.offset + moov.headerSize, moov.end);
+  const mvhd = moovChildren.find((b) => b.type === "mvhd");
+  const trak = moovChildren.find((b) => b.type === "trak");
+  const mvex = moovChildren.find((b) => b.type === "mvex");
+  if (!mvhd || !trak || !mvex) return null;
+
+  const mvhdVer = input[mvhd.offset + mvhd.headerSize]!;
+  const mvhdTimescaleOff = mvhd.offset + mvhd.headerSize + (mvhdVer === 1 ? 20 : 12);
+  const mvhdDurOff = mvhdTimescaleOff + 4;
+  if (mvhdDurOff + (mvhdVer === 1 ? 8 : 4) > mvhd.end) return null;
+  const mvhdTimescale = BigInt(input.readUInt32BE(mvhdTimescaleOff));
+  const currentMvhdDur =
+    mvhdVer === 1 ? input.readBigUInt64BE(mvhdDurOff) : BigInt(input.readUInt32BE(mvhdDurOff));
+
+  const trakChildren = scanMp4Boxes(input, trak.offset + trak.headerSize, trak.end);
+  const tkhd = trakChildren.find((b) => b.type === "tkhd");
+  const mdia = trakChildren.find((b) => b.type === "mdia");
+  const mdiaChildren = mdia ? scanMp4Boxes(input, mdia.offset + mdia.headerSize, mdia.end) : [];
+  const mdhd = mdiaChildren.find((b) => b.type === "mdhd");
+  const minf = mdiaChildren.find((b) => b.type === "minf");
+  const stbl = minf
+    ? scanMp4Boxes(input, minf.offset + minf.headerSize, minf.end).find((b) => b.type === "stbl")
+    : undefined;
+  const stco = stbl
+    ? scanMp4Boxes(input, stbl.offset + stbl.headerSize, stbl.end).find((b) => b.type === "stco")
+    : undefined;
+  const stcoEmpty =
+    !stco || (stco.offset + 16 <= stco.end && input.readUInt32BE(stco.offset + 12) === 0);
+
+  let mdhdTimescale = mvhdTimescale;
+  let mdhdVer = 0;
+  let mdhdDurOff = -1;
+  if (mdhd) {
+    mdhdVer = input[mdhd.offset + mdhd.headerSize]!;
+    const tsOff = mdhd.offset + mdhd.headerSize + (mdhdVer === 1 ? 20 : 12);
+    const durOff = tsOff + 4;
+    if (durOff + (mdhdVer === 1 ? 8 : 4) <= mdhd.end) {
+      mdhdTimescale = BigInt(input.readUInt32BE(tsOff));
+      mdhdDurOff = durOff;
+    }
+  }
+
+  const mvexChildren = scanMp4Boxes(input, mvex.offset + mvex.headerSize, mvex.end);
+  const trex = mvexChildren.find((b) => b.type === "trex");
+  const mehd = mvexChildren.find((b) => b.type === "mehd");
+  let trexDefaultDur = 0n;
+  if (trex && trex.offset + trex.headerSize + 20 <= trex.end) {
+    trexDefaultDur = BigInt(input.readUInt32BE(trex.offset + trex.headerSize + 12));
+  }
+
+  // 遍历所有 moof，提取首个 tfdt 基准时间并累计全部 trun 样本真实时长
+  const tfdtOffsets: Array<{ offset: number; ver: number; value: bigint }> = [];
+  let totalMediaTicks = 0n;
+  for (const moof of moofs) {
+    const trafs = scanMp4Boxes(input, moof.offset + moof.headerSize, moof.end).filter(
+      (b) => b.type === "traf",
+    );
+    for (const traf of trafs) {
+      const children = scanMp4Boxes(input, traf.offset + traf.headerSize, traf.end);
+      let defaultSampleDur = trexDefaultDur;
+      const tfhd = children.find((b) => b.type === "tfhd");
+      if (tfhd && tfhd.offset + tfhd.headerSize + 8 <= tfhd.end) {
+        const flags =
+          (input[tfhd.offset + tfhd.headerSize + 1]! << 16) |
+          (input[tfhd.offset + tfhd.headerSize + 2]! << 8) |
+          input[tfhd.offset + tfhd.headerSize + 3]!;
+        let cursor = tfhd.offset + tfhd.headerSize + 8;
+        if (flags & 0x000001) cursor += 8;
+        if (flags & 0x000002) cursor += 4;
+        if (flags & 0x000008 && cursor + 4 <= tfhd.end) {
+          defaultSampleDur = BigInt(input.readUInt32BE(cursor));
+        }
+      }
+      const tfdt = children.find((b) => b.type === "tfdt");
+      if (tfdt) {
+        const ver = input[tfdt.offset + tfdt.headerSize]!;
+        const valOff = tfdt.offset + tfdt.headerSize + 4;
+        if (valOff + (ver === 1 ? 8 : 4) <= tfdt.end) {
+          const val =
+            ver === 1 ? input.readBigUInt64BE(valOff) : BigInt(input.readUInt32BE(valOff));
+          tfdtOffsets.push({ offset: valOff, ver, value: val });
+        }
+      }
+      for (const trun of children.filter((b) => b.type === "trun")) {
+        if (trun.offset + trun.headerSize + 8 > trun.end) continue;
+        const flags =
+          (input[trun.offset + trun.headerSize + 1]! << 16) |
+          (input[trun.offset + trun.headerSize + 2]! << 8) |
+          input[trun.offset + trun.headerSize + 3]!;
+        const sampleCount = input.readUInt32BE(trun.offset + trun.headerSize + 4);
+        let cursor = trun.offset + trun.headerSize + 8;
+        if (flags & 0x000001) cursor += 4;
+        if (flags & 0x000004) cursor += 4;
+        const hasDur = Boolean(flags & 0x000100);
+        const perSampleBytes =
+          (hasDur ? 4 : 0) +
+          (flags & 0x000200 ? 4 : 0) +
+          (flags & 0x000400 ? 4 : 0) +
+          (flags & 0x000800 ? 4 : 0);
+        if (hasDur) {
+          for (let s = 0; s < sampleCount && cursor + 4 <= trun.end; s++) {
+            totalMediaTicks += BigInt(input.readUInt32BE(cursor));
+            cursor += perSampleBytes;
+          }
+        } else {
+          totalMediaTicks += defaultSampleDur * BigInt(sampleCount);
+        }
+      }
+    }
+  }
+
+  const firstBaseTime = tfdtOffsets[0]?.value ?? 0n;
+  const needsDurationFix = totalMediaTicks > 0n && (currentMvhdDur === 0n || !mehd);
+  const needsTfdtRebase = firstBaseTime > 0n;
+  if (!needsDurationFix && !needsTfdtRebase) return null;
+
+  const out = Buffer.from(input);
+  if (needsTfdtRebase) {
+    for (const item of tfdtOffsets) {
+      const rebased = item.value >= firstBaseTime ? item.value - firstBaseTime : 0n;
+      if (item.ver === 1) out.writeBigUInt64BE(rebased, item.offset);
+      else out.writeUInt32BE(Number(rebased & 0xffffffffn), item.offset);
+    }
+  }
+
+  const movieDur =
+    totalMediaTicks > 0n && mdhdTimescale > 0n && mvhdTimescale > 0n
+      ? (totalMediaTicks * mvhdTimescale) / mdhdTimescale
+      : totalMediaTicks;
+
+  if (movieDur > 0n) {
+    if (mvhdVer === 1) out.writeBigUInt64BE(movieDur, mvhdDurOff);
+    else out.writeUInt32BE(Number(movieDur > 0xffffffffn ? 0xffffffffn : movieDur), mvhdDurOff);
+
+    if (tkhd) {
+      const tkhdVer = out[tkhd.offset + tkhd.headerSize]!;
+      const tkhdDurOff = tkhd.offset + tkhd.headerSize + (tkhdVer === 1 ? 28 : 20);
+      if (tkhdDurOff + (tkhdVer === 1 ? 8 : 4) <= tkhd.end) {
+        if (tkhdVer === 1) out.writeBigUInt64BE(movieDur, tkhdDurOff);
+        else out.writeUInt32BE(Number(movieDur > 0xffffffffn ? 0xffffffffn : movieDur), tkhdDurOff);
+      }
+    }
+
+    if (mdhdDurOff >= 0) {
+      if (mdhdVer === 1) out.writeBigUInt64BE(totalMediaTicks, mdhdDurOff);
+      else
+        out.writeUInt32BE(
+          Number(totalMediaTicks > 0xffffffffn ? 0xffffffffn : totalMediaTicks),
+          mdhdDurOff,
+        );
+    }
+
+    if (mehd) {
+      const mehdVer = out[mehd.offset + mehd.headerSize]!;
+      const mehdDurOff = mehd.offset + mehd.headerSize + 4;
+      if (mehdDurOff + (mehdVer === 1 ? 8 : 4) <= mehd.end) {
+        if (mehdVer === 1) out.writeBigUInt64BE(movieDur, mehdDurOff);
+        else out.writeUInt32BE(Number(movieDur > 0xffffffffn ? 0xffffffffn : movieDur), mehdDurOff);
+      }
+    } else if (stcoEmpty && mvex.headerSize === 8 && moov.headerSize === 8) {
+      // 插入标准 mehd（Movie Extends Header）声明总分片时长，stco 为空所以无需修正偏移
+      const useV1 = movieDur > 0xffffffffn;
+      const mehdBuf = Buffer.alloc(useV1 ? 20 : 16);
+      mehdBuf.writeUInt32BE(mehdBuf.length, 0);
+      mehdBuf.write("mehd", 4, "ascii");
+      mehdBuf[8] = useV1 ? 1 : 0;
+      if (useV1) mehdBuf.writeBigUInt64BE(movieDur, 12);
+      else mehdBuf.writeUInt32BE(Number(movieDur), 12);
+
+      const insertAt = mvex.offset + mvex.headerSize;
+      out.writeUInt32BE(mvex.size + mehdBuf.length, mvex.offset);
+      out.writeUInt32BE(moov.size + mehdBuf.length, moov.offset);
+      return Buffer.concat([out.subarray(0, insertAt), mehdBuf, out.subarray(insertAt)]);
+    }
+  }
+  return out;
+};
+
+/**
+ * 惰性检查并就地修复已缓存的旧版 Apple fMP4 动态封面（仅修复存在非零 tfdt 或缺少时长的文件）
+ * @param file - 缓存 mp4 绝对路径
+ */
+const ensureNormalizedCachedMp4 = async (file: string): Promise<void> => {
+  try {
+    const stat = await fs.stat(file);
+    if (stat.size <= 0 || stat.size > MAX_FILE_BYTES) return;
+    const raw = await fs.readFile(file);
+    const fixed = normalizeFragmentedMp4(raw);
+    if (!fixed) return;
+    const temp = `${file}.${crypto.randomUUID()}.norm`;
+    try {
+      await fs.writeFile(temp, fixed);
+      await fs.rename(temp, file);
+    } catch {
+      await fs.rm(temp, { force: true }).catch(() => {});
+    }
+  } catch {
+    // 忽略读取异常，保持原缓存文件可继续播放
+  }
+};
+
+/**
+ * 解析变体 m3u8 所需的下载 URL 列表：
+ * 单文件字节区间模式返回单条完整 fMP4 地址；多独立分片模式按序返回初始化段 + 全部分片地址
  * @param variantUrl - 变体列表地址
  * @param signal - 中止信号
- * @returns mp4 地址
+ * @returns 按序拼接或直下所需的地址列表
  */
-const resolveMp4Url = async (variantUrl: string, signal: AbortSignal): Promise<string> => {
+const resolveHlsClipUrls = async (variantUrl: string, signal: AbortSignal): Promise<string[]> => {
   const text = await (await request(variantUrl, signal)).text();
-  const uri = text.match(/#EXT-X-MAP:URI="([^"]+)"/)?.[1];
-  if (!uri) throw new Error(`EXT-X-MAP missing ${variantUrl}`);
-  return new URL(uri, variantUrl).href;
+  const mapUri = text.match(/#EXT-X-MAP:URI="([^"]+)"/)?.[1];
+  const mapUrl = mapUri ? new URL(mapUri, variantUrl).href : null;
+  const segmentUrls: string[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    segmentUrls.push(new URL(line, variantUrl).href);
+  }
+  if (!mapUrl && segmentUrls.length === 0) {
+    throw new Error(`EXT-X-MAP missing ${variantUrl}`);
+  }
+  const uniqueSegments = [...new Set(segmentUrls)];
+  if (
+    mapUrl &&
+    (uniqueSegments.length === 0 || (uniqueSegments.length === 1 && uniqueSegments[0] === mapUrl))
+  ) {
+    return [mapUrl];
+  }
+  return mapUrl ? [mapUrl, ...segmentUrls] : segmentUrls;
+};
+
+/**
+ * 下载 HLS 单文件或多独立分片并规范化 fMP4 时间戳/总时长后原子落盘
+ * @param urls - 待下载并按序拼接的 mp4/m4s 地址列表
+ * @param dest - 目标路径
+ * @param signal - 中止信号
+ */
+const downloadHlsClip = async (
+  urls: string[],
+  dest: string,
+  signal: AbortSignal,
+): Promise<void> => {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for (const url of urls) {
+    const res = await request(url, signal);
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > MAX_FILE_BYTES || totalBytes + declared > MAX_FILE_BYTES) {
+      throw new Error(`invalid clip ${url}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    totalBytes += buf.length;
+    if (totalBytes > MAX_FILE_BYTES || buf.length === 0) {
+      throw new Error(`invalid clip ${url}`);
+    }
+    chunks.push(buf);
+  }
+  const combined = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalBytes);
+  const normalized = normalizeFragmentedMp4(combined) ?? combined;
+  const temp = `${dest}.${crypto.randomUUID()}.part`;
+  try {
+    await fs.writeFile(temp, normalized);
+    await fs.rename(temp, dest);
+  } catch (err) {
+    await fs.rm(temp, { force: true });
+    throw err;
+  }
 };
 
 /**
@@ -782,12 +1090,13 @@ const clipPath = (videoUrl: string): string =>
     `${crypto.createHash("sha1").update(videoUrl).digest("hex").slice(0, 20)}.mp4`,
   );
 
-/** 已缓存的 AM 动态封面，刷新修改时间以保持 LRU */
+/** 已缓存的 AM 动态封面，首次命中旧分片缓存时自动规范化并刷新修改时间以保持 LRU */
 const cachedAm = async (track: Track, fingerprint: string): Promise<MotionCoverResult | null> => {
   const record = getMotionCoverRecord(fingerprint);
   if (!record) return null;
   const file = clipPath(record.url);
   if (!existsSync(file)) return null;
+  await ensureNormalizedCachedMp4(file);
   const now = new Date();
   await fs.utimes(file, now, now);
   motionCoverLog.info(`${track.title}：AM 已缓存`);
@@ -827,7 +1136,8 @@ const resolveAmUncached = async (
   }
   const file = clipPath(video.url);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  await download(await resolveMp4Url(await pickVariant(video.url, signal), signal), file, signal);
+  const clipUrls = await resolveHlsClipUrls(await pickVariant(video.url, signal), signal);
+  await downloadHlsClip(clipUrls, file, signal);
   motionCoverLog.info(`${track.title}：AM 已下载`);
   await trimCache(path.dirname(file));
   const url = toCacheUrl(file);

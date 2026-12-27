@@ -73,8 +73,9 @@ const status = useStatusStore();
 const appleMusicBlend = computed(() => settings.lyric.lyricBlendMode === "apple-music");
 
 const wrapperRef = ref<HTMLDivElement | null>(null);
-const playerRef = ref<CoreLyricPlayer>();
-const bottomLineEl = ref<HTMLElement>();
+/** 使用 shallowRef 持有 AMLL 核心实例与底行 DOM，避免每帧 update 触发 Vue 深层 Proxy 拦截 */
+const playerRef = shallowRef<CoreLyricPlayer>();
+const bottomLineEl = shallowRef<HTMLElement>();
 
 // 播放器是否已初始化完成
 const initialized = ref(false);
@@ -172,7 +173,7 @@ const handleLineClick = (event: Event) => {
   }
 };
 
-// 为所有主歌词行设置 html lang 属性
+// 为所有主歌词行设置 html lang 属性（仅在实际变化时写入 DOM，避免无效样式失效）
 const processLyricLanguage = (player = playerRef.value) => {
   const lyricGroups = player?.currentLyricGroups;
   if (!Array.isArray(lyricGroups) || lyricGroups.length === 0) return;
@@ -185,9 +186,12 @@ const processLyricLanguage = (player = playerRef.value) => {
 
       const lyricMainLineElement = lyricLineElement.firstChild;
       if (lyricMainLineElement instanceof HTMLElement) {
-        const language = (lyricLine as LyricLine).language;
-        if (language) lyricMainLineElement.lang = language;
-        else lyricMainLineElement.removeAttribute("lang");
+        const language = (lyricLine as LyricLine).language ?? "";
+        if (language) {
+          if (lyricMainLineElement.lang !== language) lyricMainLineElement.lang = language;
+        } else if (lyricMainLineElement.hasAttribute("lang")) {
+          lyricMainLineElement.removeAttribute("lang");
+        }
       }
     }
   }
@@ -270,6 +274,10 @@ const wakeRaf = (durationMs = IDLE_PAUSE_DELAY_MS) => {
   }
 };
 
+/** 仅在启用逐行模糊时因鼠标移入/移出唤醒短时 RAF，减少空闲悬停无效重绘 */
+const wakeOnHover = (): void => {
+  if (props.enableBlur) wakeRaf(500);
+};
 // 页面隐藏时停止渲染循环，恢复时校准时间线
 const handleVisibility = () => {
   const hidden = document.hidden;
@@ -457,23 +465,34 @@ watch(processedLyrics, (newLyrics) => {
   }
 });
 
-// 监听歌词优化配置变动并更新 Core
+// 监听歌词优化配置变动并更新 Core（监听原始布尔数组替代 deep 监听对象，消除无谓深遍历）
 watch(
-  () => ({
-    cleanUnintentionalOverlaps: settings.lyric.amllCleanUnintentionalOverlaps,
-    tryAdvanceStartTime: settings.lyric.amllTryAdvanceStartTime,
-    syncMainAndBackgroundLines: settings.lyric.amllSyncMainAndBackgroundLines,
-    normalizeSpaces: settings.lyric.amllNormalizeSpaces,
-    resetLineTimestamps: settings.lyric.amllResetLineTimestamps,
-  }),
-  (options) => {
+  [
+    () => settings.lyric.amllCleanUnintentionalOverlaps,
+    () => settings.lyric.amllTryAdvanceStartTime,
+    () => settings.lyric.amllSyncMainAndBackgroundLines,
+    () => settings.lyric.amllNormalizeSpaces,
+    () => settings.lyric.amllResetLineTimestamps,
+  ],
+  ([
+    cleanUnintentionalOverlaps,
+    tryAdvanceStartTime,
+    syncMainAndBackgroundLines,
+    normalizeSpaces,
+    resetLineTimestamps,
+  ]) => {
     if (!playerRef.value) return;
-    playerRef.value.setOptimizeOptions(options);
+    playerRef.value.setOptimizeOptions({
+      cleanUnintentionalOverlaps,
+      tryAdvanceStartTime,
+      syncMainAndBackgroundLines,
+      normalizeSpaces,
+      resetLineTimestamps,
+    });
     if (processedLyrics.value.length > 0 && !isFrozen.value) {
       processLyricLanguage();
     }
   },
-  { deep: true },
 );
 
 // 主播放器事件驱动的时间同步接口
@@ -530,8 +549,8 @@ defineExpose({
     @wheel.passive="wakeRaf(1000)"
     @pointerdown.passive="wakeRaf(1000)"
     @touchstart.passive="wakeRaf(1000)"
-    @pointerenter.passive="wakeRaf(500)"
-    @pointerleave.passive="wakeRaf(500)"
+    @pointerenter.passive="wakeOnHover"
+    @pointerleave.passive="wakeOnHover"
   />
   <Teleport v-if="bottomLineEl" :to="bottomLineEl">
     <slot name="bottom">
@@ -654,8 +673,7 @@ defineExpose({
   font-weight: inherit;
 }
 
-.amll-lyrics-container.is-apple-music-blend
-  :deep([class*="lyricBgLine"][class*="gradientMask"]),
+.amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"][class*="gradientMask"]),
 .amll-lyrics-container.is-apple-music-blend :deep([class*="lyricBgLine"][class*="active"]) {
   --bright-mask-alpha: 1 !important;
   --dark-mask-alpha: 0.48 !important;

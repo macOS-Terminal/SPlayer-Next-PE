@@ -16,8 +16,9 @@ import { useFullPlayer } from "../../context";
 
 /**
  * 歌词工具栏（保留新版 demo.html 矢量 K 歌/翻译按钮，并恢复翻译按钮的 Liquid Glass 液滴弹出菜单）
- * split 布局：左下为音译/翻译液滴菜单，右下为 K 歌音量胶囊
- * rail 布局：右上竖排（上为 K 歌，下为音译/翻译液滴菜单）
+ * row 布局（竖屏默认）：右侧底部水平并排，译文在左、K歌在右贴齐进度条右缘
+ * split 布局：底部左右分散
+ * rail 布局（横屏默认）：右上竖排（上为 K 歌，下为音译/翻译液滴菜单）
  */
 
 type KaraokeWidget = ReturnType<typeof LiquidGlassUI.GlassKaraokeButton>;
@@ -32,8 +33,8 @@ const props = withDefaults(
   defineProps<{
     /** 按钮尺寸模式：横屏或竖屏 */
     mode?: "landscape" | "portrait";
-    /** 排列方式：rail 为右上竖排，split 为底部左右分散（默认竖屏 split、横屏 rail） */
-    layout?: "rail" | "split";
+    /** 排列方式：rail 为右上竖排，row 为右下并排（竖屏默认），split 为底部左右分散 */
+    layout?: "rail" | "row" | "split";
     /** 是否处于隐藏状态（隐藏时自动收起弹层并屏蔽触发） */
     hidden?: boolean;
   }>(),
@@ -41,9 +42,11 @@ const props = withDefaults(
 );
 
 const isPortrait = computed(() => props.mode === "portrait");
-const isSplitLayout = computed(
-  () => (props.layout ?? (isPortrait.value ? "split" : "rail")) === "split",
+const effectiveLayout = computed(() => props.layout ?? (isPortrait.value ? "row" : "rail"));
+const isHorizontalLayout = computed(
+  () => effectiveLayout.value === "row" || effectiveLayout.value === "split",
 );
+const isSplitLayout = computed(() => effectiveLayout.value === "split");
 
 const { t } = useI18n();
 const media = useMediaStore();
@@ -311,7 +314,7 @@ const mountTranslate = (): void => {
   mountedTranslateMenu = mountGlassPortalWidget(host, () =>
     LiquidGlassUI.GlassMenu({
       label: " ",
-      preferUp: isSplitLayout.value,
+      preferUp: isHorizontalLayout.value,
       align: isSplitLayout.value ? "left" : "right",
       width: 184,
       items: list.map((sw) => ({
@@ -334,10 +337,13 @@ const mountTranslate = (): void => {
     if (ghostEl) {
       ghostEl.innerHTML = `<span class="am-translate-ghost-icon">${normalizeInlineSvg(AM_TRANSLATE_SVG)}</span>`;
     }
-    /** 每次展开后为弹层卡片挂载固定高光缘 + 光学折射 + 柔雾滤镜，确保横屏暗角与竖屏亮词下都呈现清晰 Liquid Glass */
+    let portalGlassApplied = false;
+    /** 仅在每次展开首次生效时挂载滤镜，避免类变化重复重建 SVG 位移图 */
     const syncPortalGlass = (): void => {
       if (!mainCard) return;
-      if (platter.classList.contains("open")) {
+      const isOpen = platter.classList.contains("open");
+      if (isOpen && !portalGlassApplied) {
+        portalGlassApplied = true;
         delete mainCard.dataset.lgExactFilter;
         applyExactGlass(mainCard, "amTranslateMenu", {
           maxRadius: 34,
@@ -349,6 +355,8 @@ const mountTranslate = (): void => {
           rimBrightness: 1.28,
           fixed: true,
         });
+      } else if (!isOpen) {
+        portalGlassApplied = false;
       }
     };
     const classObserver = new MutationObserver(syncPortalGlass);
@@ -436,7 +444,7 @@ watch(sliderValue, (val) => {
 });
 
 watch(
-  [hasSubLyric, () => switches.value.map((s) => s.key).join("|"), isSplitLayout],
+  [hasSubLyric, () => switches.value.map((s) => s.key).join("|"), effectiveLayout],
   ([visible]) => {
     if (visible) {
       nextTick(() => mountTranslate());
@@ -475,23 +483,27 @@ onBeforeUnmount(() => {
     v-show="railVisible"
     class="app-no-drag"
     :class="
-      isSplitLayout
+      effectiveLayout === 'split'
         ? 'pointer-events-none flex w-full items-end justify-between'
-        : 'flex flex-col items-center gap-4'
+        : effectiveLayout === 'row'
+          ? 'pointer-events-none flex w-full items-end justify-end gap-2.5'
+          : 'flex flex-col items-center gap-4'
     "
     :style="{ '--am-tool-size': `${toolSizePx}px` }"
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
-    <!-- K歌按钮与垂直音量胶囊：split 模式位于右侧，rail 模式位于上方 -->
+    <!-- K歌按钮与垂直音量胶囊：row/split 模式位于右侧，rail 模式位于上方 -->
     <div
       ref="karaokeMountRef"
       class="am-tool-mount inline-flex items-end justify-center"
       :class="
-        isSplitLayout
-          ? props.hidden
-            ? 'order-2 pointer-events-none ml-auto'
-            : 'order-2 pointer-events-auto ml-auto'
+        isHorizontalLayout
+          ? [
+              'order-2',
+              effectiveLayout === 'split' ? 'ml-auto' : '',
+              props.hidden ? 'pointer-events-none' : 'pointer-events-auto',
+            ]
           : ''
       "
     />
@@ -502,10 +514,8 @@ onBeforeUnmount(() => {
       ref="translateMountRef"
       class="am-tool-mount am-translate-menu-host inline-flex items-center justify-center"
       :class="[
-        isSplitLayout
-          ? props.hidden
-            ? 'order-1 pointer-events-none'
-            : 'order-1 pointer-events-auto'
+        isHorizontalLayout
+          ? ['order-1', props.hidden ? 'pointer-events-none' : 'pointer-events-auto']
           : '',
         subLyricActive ? 'is-active' : '',
       ]"

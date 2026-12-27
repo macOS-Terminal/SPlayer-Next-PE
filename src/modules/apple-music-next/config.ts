@@ -13,8 +13,8 @@ export const DEFAULT_PARAMS: AppleMusicNextParams = {
   style: "standard",
   flowSpeed: 2.5,
   beatEnabled: true,
-  beatSensitivity: 1.5,
-  beatIntensity: 1.5,
+  beatSensitivity: 1.0,
+  beatIntensity: 1.0,
   beatSmoothing: 0.5,
   blurStrength: 1.0,
   saturationScale: 1.0,
@@ -163,6 +163,7 @@ const buildSceneConfig = (
     motionSpeed: env.motionSpeed,
     secondaryLayerScale: env.secondaryLayerScale,
     whiteScrimAlpha: 0.1,
+    // 固件真值（0x1cf35a88c）：深色模式 0.5，浅色模式 0.35
     blackScrimAlphaDark: 0.5,
     blackScrimAlphaLight: 0.35,
     crossfadeDuration: 0.8,
@@ -297,6 +298,12 @@ export const getDeviceSceneConfig = (
   deviceId: AppleMusicNextDeviceId,
   scene: AppleMusicNextScene,
 ): AppleMusicNextSceneConfig => DEVICE_PROFILES[deviceId].scenes[scene];
+
+/** 获取场景对应的 UI 等效暗化梯度（三台机型固件数值一致） */
+export const getSceneScrim = (
+  scene: AppleMusicNextScene,
+): AppleMusicNextSceneConfig["sceneScrim"] =>
+  DEVICE_PROFILES["iPhone19,7"].scenes[scene].sceneScrim;
 
 /**
  * 宿主四状态场景判定：沉浸封面在横竖屏均生效，非沉浸且有歌词时进入歌词页
