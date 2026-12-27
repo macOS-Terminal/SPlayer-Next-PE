@@ -50,7 +50,7 @@ bg.dispose();
 
 实例方法：`init`、`setCover`、`setScene`、`updateParams`、`setPlaying`、`resize`、`renderNow(advanceFrames=0)`、`getStats`、`dispose`。`renderNow` 按 1/60s 固定步长确定性推进仿真帧（减弱动态为 1/600s），供离线对齐、截图与逐帧视频录制。
 
-宿主接入文件：`src/components/player/FullPlayer/background/AppleMusicNextBackground.vue` 等。渲染器 Pass 1–3 严格保持固件原生链路：Rec.709 饱和矩阵（`gain=1+0.076*power.x`、`s=uSaturation+0.166*power.z`，无额外色偏/缩放）、`whiteScrimAlpha=0.1`、深色 `blackScrimAlpha=0.5` / 浅色 `0.35`、32³ 原生 LUT。App 内 UI 可读性暗化不烘进 shader，改由宿主纯 CSS 渐变按场景叠加（零额外 GL pass）：竖屏歌词 `0.24→0.38`、竖屏沉浸封面 `0.34→0.50`、Duo 横屏沉浸封面 `0.08→0.58`、横屏歌词不额外叠黑、iPad 非沉浸横屏封面 `0.04→0.20`。音频链路为 Rust 4096 点 FFT → `host-audio.ts` → 原生 `SpectrumAnalysisState`（20–300 / 300–3500 / 3500–24000 Hz，四样本权重 0.1/0.2/0.3/0.4，峰值保持衰减 0.98/0.99/0.999，帧间 alpha=0.5 插值，五次 smootherstep），节拍包络、频率与灵敏度全部为原生逻辑，不再使用自定义 onset 脉冲。
+宿主接入文件：`src/components/player/FullPlayer/background/AppleMusicNextBackground.vue` 等。渲染器 Pass 1–3 严格保持固件原生链路：Rec.709 饱和矩阵（`gain=1+0.076*power.x`、`s=uSaturation+0.166*power.z`，无额外色偏/缩放）、`whiteScrimAlpha=0.1`、深色 `blackScrimAlpha=0.5` / 浅色 `0.35`、32³ 原生 LUT。App 内 UI 可读性暗化不烘进 shader，改由宿主纯 CSS 渐变按场景叠加（零额外 GL pass）：竖屏歌词 `0.24→0.38`、竖屏沉浸封面 `0.34→0.50`、横屏沉浸封面+歌词（歌词显示时走原生 `landscapeLyrics` 环境）叠 `0.06→0.24(55%)→0.66` 左轻右重渐变、普通非沉浸横屏歌词不额外叠黑、横屏无歌词真沉浸纯封面 `0.04→0.28`、iPad 非沉浸横屏封面 `0.04→0.20`。Pass 2 三个旋转实例按原生预乘权重 `ONE, ONE` 累加进 `RGBA16F` 离屏（Pass 3 `c.rgb/c.a` 即层数加权平均色，消除实例硬覆盖边界的曲边接缝）；高斯模糊直接在原生 1/4 离屏上做精确离散核（双线性成对采样严格等价，半径至 192 约 4σ 不截断，不做额外金字塔降采样）。音频链路为 Rust 4096 点 FFT → `host-audio.ts` → 原生 `SpectrumAnalysisState`（20–300 / 300–3500 / 3500–24000 Hz，四样本权重 0.1/0.2/0.3/0.4，峰值保持衰减 0.98/0.99/0.999，帧间 alpha=0.5 插值，五次 smootherstep），节拍包络、频率与灵敏度全部为原生逻辑，不再使用自定义 onset 脉冲。
 
 ## 4. 调参说明
 

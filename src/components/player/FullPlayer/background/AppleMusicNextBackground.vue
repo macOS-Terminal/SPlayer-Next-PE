@@ -49,30 +49,42 @@ const updateOrientation = (): void => {
   }
 };
 
-/** 四状态场景映射：沉浸封面在横竖屏均生效，有歌词且非沉浸才进入歌词页 */
+/**
+ * 四状态场景映射：
+ * 横屏“沉浸封面”是左侧动态封面羽化 + 右侧歌词分栏（如 Duo 参考），歌词仍在显示时原生处于
+ * isBehindLyrics（landscapeLyrics，sat 2.4 / blur 120），不能因左侧封面沉浸误切到纯封面态；
+ * 仅当横屏无歌词（hasLyric=false）时才进入 landscapeArtwork。竖屏保持原映射。
+ */
 const currentScene = computed<AppleMusicNextScene>(() =>
-  resolveAppleMusicNextScene(props.hasLyric, props.immersive, landscape.value),
+  resolveAppleMusicNextScene(
+    props.hasLyric,
+    landscape.value ? false : props.immersive,
+    landscape.value,
+  ),
 );
 
 /**
  * 渲染器内部保持固件原生链路（0.5/0.35 黑遮罩、0.1 白遮罩、32³ LUT、原生饱和矩阵）不做二次改色；
- * Apple Music App 的 UI 可读性暗化放在宿主纯 CSS 层（零额外 GL pass）：
- * - 竖屏歌词：0.24→0.38 竖向压暗；
- * - 横屏歌词：原生管线亮度已与实机一致，不额外压黑；
- * - 横屏沉浸封面：左清右暗 0.08→0.58，保持紧邻封面暖亮、远右侧渐暗的光影方向；
- * - 竖屏沉浸封面：0.34→0.50 上轻下重；非沉浸横屏封面用轻度 0.04→0.20。
+ * Apple Music App 的 UI 可读性暗化属于宿主层，按场景用纯 CSS 渐变叠加（零额外 GL pass）：
+ * - 竖屏歌词（Cruel World）：0.24→0.38；竖屏沉浸封面：0.34→0.50；
+ * - 普通横屏歌词（Ready Yet）：原生纯管线已接近实机，不额外叠黑；
+ * - 横屏沉浸封面+歌词（Cruel Summer / Duo）：左轻右重 0.06→0.24(55%)→0.66，右侧贴近原生深暗且浅色封面不发灰；
+ * - 横屏无歌词真沉浸纯封面：0.04→0.28；非沉浸横屏封面：0.04→0.20。
  */
 const artworkScrimStyle = computed(() => {
   const scene = currentScene.value;
   const opacity = Math.min(1, Math.max(0, props.scrimStrength));
-  if (scene === "landscapeLyrics") return null;
   let background = "";
-  if (scene === "portraitLyrics") {
+  if (scene === "landscapeLyrics") {
+    if (!props.immersive) return null;
+    background =
+      "linear-gradient(90deg, rgba(10, 10, 14, 0.06) 0%, rgba(10, 10, 14, 0.24) 55%, rgba(10, 10, 14, 0.66) 100%)";
+  } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.34) 0%, rgba(6, 10, 18, 0.50) 100%)";
   } else if (props.immersive) {
-    background = "linear-gradient(90deg, rgba(10, 10, 14, 0.08) 0%, rgba(10, 10, 14, 0.58) 100%)";
+    background = "linear-gradient(90deg, rgba(10, 10, 14, 0.04) 0%, rgba(10, 10, 14, 0.28) 100%)";
   } else {
     background = "linear-gradient(90deg, rgba(10, 8, 14, 0.04) 0%, rgba(10, 8, 14, 0.20) 100%)";
   }

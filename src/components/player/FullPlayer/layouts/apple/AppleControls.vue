@@ -126,74 +126,67 @@ const losslessBadgeSrc = computed(() => {
 /** 仅展示杜比全景声、无损与高解析度无损 */
 const showQualityBadge = computed(() => shouldShowPlayerQualityBadge(quality.value));
 
-/** 杜比全景声切歌/过渡完成后的短时高光扫光状态（复刻 Apple Music 过渡结束亮起后柔和回落的效果） */
-const ATMOS_GLOW_DURATION_MS = 2800;
+/** 杜比全景声仅在智能混音/歌曲过渡完成后立即衔接发光并柔和回落（正常进入或手动切歌不触发） */
+const ATMOS_GLOW_DURATION_MS = 2600;
+const ATMOS_TRANSITION_GRACE_MS = 800;
 const atmosGlowActive = ref(false);
-let atmosGlowDelayTimer: ReturnType<typeof setTimeout> | null = null;
+let lastTransitionEndAt = 0;
 let atmosGlowEndTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 清理杜比高光动画定时器 */
-const clearAtmosGlowTimers = (): void => {
-  if (atmosGlowDelayTimer) {
-    clearTimeout(atmosGlowDelayTimer);
-    atmosGlowDelayTimer = null;
-  }
+const clearAtmosGlowTimer = (): void => {
   if (atmosGlowEndTimer) {
     clearTimeout(atmosGlowEndTimer);
     atmosGlowEndTimer = null;
   }
 };
 
-/**
- * 触发一次杜比全景声铭牌高光动效并在结束后自动回落为常规透色态
- * @param delayMs - 触发前延迟（毫秒），等待切歌或过渡文案退场
- */
-const triggerAtmosGlow = (delayMs = 260): void => {
+/** 立即衔接过渡发光态启动一次杜比全景声高光回落动画（零延迟避免闪烁断层） */
+const startAtmosPostTransitionGlow = (): void => {
   if (!isDolby.value || status.transitioning || settings.reducedMotion) return;
-  clearAtmosGlowTimers();
-  atmosGlowActive.value = false;
-  atmosGlowDelayTimer = setTimeout(() => {
-    atmosGlowDelayTimer = null;
-    if (!isDolby.value || status.transitioning) return;
-    atmosGlowActive.value = true;
-    atmosGlowEndTimer = setTimeout(() => {
-      atmosGlowEndTimer = null;
-      atmosGlowActive.value = false;
-    }, ATMOS_GLOW_DURATION_MS);
-  }, delayMs);
+  clearAtmosGlowTimer();
+  atmosGlowActive.value = true;
+  atmosGlowEndTimer = setTimeout(() => {
+    atmosGlowEndTimer = null;
+    atmosGlowActive.value = false;
+  }, ATMOS_GLOW_DURATION_MS);
 };
 
 watch(
   () => status.transitioning,
   (transitioning, prev) => {
     if (transitioning) {
-      clearAtmosGlowTimers();
+      clearAtmosGlowTimer();
       atmosGlowActive.value = false;
       return;
     }
-    if (prev && isDolby.value) {
-      triggerAtmosGlow(180);
+    if (prev) {
+      lastTransitionEndAt = performance.now();
+      if (isDolby.value) {
+        startAtmosPostTransitionGlow();
+      }
     }
   },
 );
 
-watch(
-  [() => displayTrack.value?.id, isDolby],
-  ([trackId, dolby], [prevTrackId, prevDolby]) => {
-    if (!dolby) {
-      clearAtmosGlowTimers();
-      atmosGlowActive.value = false;
-      return;
-    }
-    if (trackId && (trackId !== prevTrackId || !prevDolby)) {
-      triggerAtmosGlow(320);
-    }
-  },
-  { immediate: true },
-);
+watch(isDolby, (dolby, prevDolby) => {
+  if (!dolby) {
+    clearAtmosGlowTimer();
+    atmosGlowActive.value = false;
+    return;
+  }
+  // 过渡刚结束且音质详情在极短窗口内补齐为 Dolby Atmos 时无缝接续高光；正常进歌不触发
+  if (
+    !prevDolby &&
+    !status.transitioning &&
+    performance.now() - lastTransitionEndAt < ATMOS_TRANSITION_GRACE_MS
+  ) {
+    startAtmosPostTransitionGlow();
+  }
+});
 
 onBeforeUnmount(() => {
-  clearAtmosGlowTimers();
+  clearAtmosGlowTimer();
 });
 
 const volumePosition = computed(() => volumeGainToPosition(status.volume));
@@ -427,7 +420,7 @@ const {
       </span>
     </div>
 
-    <!-- 进度与音质 -->
+    <!-- 进度与音质（横屏拉出歌名区至进度条的舒展呼吸间距，使歌名坐落于封面下部渐进模糊层中） -->
     <div
       v-if="!props.headerOnly"
       :class="
@@ -435,7 +428,7 @@ const {
           ? !props.controlsOnly
             ? 'mt-[clamp(20px,3.2vh,34px)]'
             : ''
-          : 'mt-[clamp(10px,1.8vh,18px)]'
+          : 'mt-[clamp(14px,2.8vh,28px)]'
       "
     >
       <SSlider
@@ -606,7 +599,7 @@ const {
     <!-- 横屏播放控制（收紧切歌 SVG 纵向空白，按正版 iPadOS 实测比例精确对齐 5 键尺寸与上下间距） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(6px,1.15vh,13px)] px-[clamp(4px,1.0vw,14px)] flex items-center justify-between text-white"
+      class="mt-[clamp(8px,1.5vh,16px)] px-[clamp(4px,1.0vw,14px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"
@@ -709,7 +702,7 @@ const {
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
               'gap-[clamp(11px,3.4vw,18px)]',
             ]
-          : 'mt-[clamp(14px,2.7vh,28px)] gap-[clamp(9px,1.2vw,16px)]'
+          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(9px,1.2vw,16px)]'
       "
     >
       <IconSpAmSpeaker
@@ -837,25 +830,21 @@ const {
   width: calc(var(--atmos-h) * 7.0805);
 }
 
-/* 过渡完成后杜比全景声短时高光亮起并柔和回落（复刻 Apple Music Atmos 空间音频脉冲光效） */
+/* 过渡完成后直接承接过渡/智能混音的高亮发光态，带柔和扫光保持后优雅回落为常规透色 */
 .apple-atmos-wrap.is-glowing .apple-atmos-svg {
-  animation: apple-atmos-glow 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: apple-atmos-glow 2.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes apple-atmos-glow {
   0% {
-    color: rgba(255, 255, 255, 0.46);
-    filter: drop-shadow(0 0 0 rgba(255, 255, 255, 0));
+    color: rgba(255, 255, 255, 0.98);
+    filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.72))
+      drop-shadow(0 0 18px rgba(255, 255, 255, 0.34));
   }
-  18% {
-    color: rgba(255, 255, 255, 0.96);
-    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.62))
-      drop-shadow(0 0 14px rgba(255, 255, 255, 0.28));
-  }
-  52% {
-    color: rgba(255, 255, 255, 0.92);
-    filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.48))
-      drop-shadow(0 0 11px rgba(255, 255, 255, 0.2));
+  38% {
+    color: rgba(255, 255, 255, 0.94);
+    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.56))
+      drop-shadow(0 0 14px rgba(255, 255, 255, 0.24));
   }
   100% {
     color: rgba(255, 255, 255, 0.46);

@@ -319,7 +319,79 @@ fn optimal_intra_threads(accelerated: bool) -> usize {
     }
 }
 
-/// 创建平台执行提供器列表，Linux 优先启用 WebGPU 硬件加速，CPU 禁用 Arena 内存池以防止常驻内存膨胀
+/// 构建 CPU 单精度优化模型：折叠 Conv+BN 并将时间维设为动态，短窗口按 32 步对齐裁切免去无效计算
+/// @param path - 原始模型路径
+/// @returns 可直接创建 CPU 会话的优化单精度模型字节
+fn cpu_model(path: &Path) -> Result<Vec<u8>> {
+    let mut model = ModelProto::parse_from_bytes(&fs::read(path)?)?;
+    let graph = model.graph.as_mut().context("缺少 MDX 图")?;
+    fold_conv_bn(graph);
+    for port in graph.input.iter_mut().chain(&mut graph.output) {
+        let shape = port
+            .type_
+            .as_mut()
+            .context("缺少 MDX 接口类型")?
+            .mut_tensor_type()
+            .shape
+            .mut_or_insert_default();
+        if shape.dim.len() >= 4 {
+            shape.dim[0].set_dim_value(1);
+            shape.dim[3].set_dim_param("T".to_string());
+        }
+    }
+    Ok(model.write_to_bytes()?)
+}
+
+/// 计算指定帧数所需的最短 32 对齐 STFT 步数（匹配 U-Net 五级下采样感受野）
+/// @param frames - 当前窗口交错采样帧数
+/// @returns 落于 [64, STEPS] 且为 32 倍数的有效步数
+fn steps_for_frames(frames: usize) -> usize {
+    let needed = (frames + PAD).div_ceil(HOP);
+    (needed.div_ceil(32) * 32).clamp(64, STEPS)
+}
+
+/// 在 Linux 下检测是否存在独立显卡；仅含核显（如 Intel UHD）时禁用 GPU 推理，避免抢占合成队列导致界面掉帧
+/// @returns 检测到独立显卡（NVIDIA/AMD dGPU/Intel 独显）时返回 true
+#[cfg(target_os = "linux")]
+fn has_discrete_linux_gpu() -> bool {
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let vendor = fs::read_to_string(dev.join("vendor"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if vendor == "0x10de" {
+            return true;
+        }
+        let boot_vga = fs::read_to_string(dev.join("boot_vga"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if vendor == "0x1002" {
+            let vram = fs::read_to_string(dev.join("mem_info_vram_total"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            if boot_vga == "0" || vram >= 2 * 1024 * 1024 * 1024 {
+                return true;
+            }
+        }
+        if vendor == "0x8086" && (boot_vga == "0" || dev.join("lmem_total_bytes").exists()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 创建平台执行提供器列表：Linux 仅在独显环境启用 CUDA/WebGPU 加速，核显设备直走低内存 CPU 保证界面高帧率
 /// @param accelerated - 是否启用平台硬件加速
 /// @returns 按优先级排列的执行提供器
 fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
@@ -335,14 +407,16 @@ fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
                 .error_on_failure(),
         );
         #[cfg(target_os = "linux")]
-        providers.push(
-            ep::WebGPU::default()
-                .with_preferred_layout(ep::webgpu::PreferredLayout::NHWC)
-                .with_storage_buffer_cache_mode(ep::webgpu::BufferCacheMode::Bucket)
-                .with_enable_graph_capture(true)
-                .build()
-                .error_on_failure(),
-        );
+        {
+            providers.push(ep::CUDA::default().build());
+            providers.push(
+                ep::WebGPU::default()
+                    .with_preferred_layout(ep::webgpu::PreferredLayout::NHWC)
+                    .with_storage_buffer_cache_mode(ep::webgpu::BufferCacheMode::Bucket)
+                    .build()
+                    .error_on_failure(),
+            );
+        }
     }
     providers.push(ep::CPU::default().with_arena_allocator(false).build());
     providers
@@ -356,14 +430,14 @@ fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::Ses
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(optimal_intra_threads(accelerated))?
         .with_inter_threads(1)?
-        // 静态输入尺寸下 CPU 启用内存复用规划可降耗 ~25% 且不产生 Arena 内存膨胀；GPU 路径关闭以防图捕获冲突
+        // 启用内存复用规划并关闭 CPU Arena，在 ~115 MB 低常驻内存下提速 ~25% 且不挤占核显
         .with_memory_pattern(!accelerated)?
         .with_config_entry("session.intra_op.allow_spinning", "0")?
         .with_config_entry("session.set_denormal_as_zero", "1")?
         .with_execution_providers(build_providers(accelerated))?)
 }
 
-/// 按平台创建推理会话，加速模式优先直读磁盘半精度缓存
+/// 按平台创建推理会话，加速模式直读半精度缓存，CPU 模式使用 Conv+BN 融合后的动态步长单精度图
 /// @param path - 原始模型路径
 /// @param accelerated - 是否启用平台加速和半精度
 /// @returns 初始化完成的会话
@@ -384,7 +458,10 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
         write_half_cache(&cached, &bytes);
         Ok(builder.commit_from_memory(&bytes)?)
     } else {
-        Ok(builder.commit_from_file(path)?)
+        match cpu_model(path) {
+            Ok(bytes) => Ok(builder.commit_from_memory(&bytes)?),
+            Err(_) => Ok(builder.commit_from_file(path)?),
+        }
     }
 }
 
@@ -407,28 +484,31 @@ impl SpecElem for f32 {
     }
 }
 
-/// 双声道打包正向 STFT（单次复数 FFT 同步算完左右声道，与上游逐通道变换数学等价）
+/// 双声道打包正向 STFT（单次复数 FFT 同步算完左右声道，支持 CPU 按实际窗口步数裁切）
 /// @param fft - 正向 FFT 计划
 /// @param half_window - 预乘 0.5 的周期 Hann 窗
 /// @param pcm - 交错立体声输入
 /// @param workspace - 复用的变换与张量工作区
+/// @param steps - 本次推理的时间步数（加速模式固定 256，CPU 模式按帧数 32 对齐）
 /// @param accelerated - 为真时直接量化为 f16
 fn forward_transform(
     fft: &Arc<dyn Fft<f32>>,
     half_window: &[f32],
     pcm: &[f32],
     workspace: &mut Workspace,
+    steps: usize,
     accelerated: bool,
 ) {
     let frames = pcm.len() / 2;
+    let plane = BINS * steps;
     let buf = &mut workspace.buf;
     let scratch = &mut workspace.scratch;
     if accelerated {
-        workspace.f16_input.fill(f16::ZERO);
+        workspace.f16_input[..4 * plane].fill(f16::ZERO);
     } else {
-        workspace.f32_input.fill(0.);
+        workspace.f32_input[..4 * plane].fill(0.);
     }
-    for t in 0..STEPS {
+    for t in 0..steps {
         let start = t * HOP;
         if start >= frames + PAD || start + FFT <= PAD {
             continue;
@@ -448,28 +528,28 @@ fn forward_transform(
         if accelerated {
             let spec = &mut workspace.f16_input;
             spec[t] = f16::from_f32(2.0 * z0.re);
-            spec[2 * PLANE + t] = f16::from_f32(2.0 * z0.im);
+            spec[2 * plane + t] = f16::from_f32(2.0 * z0.im);
             for k in 1..BINS {
                 let z = buf[k];
                 let z_conj = buf[FFT - k];
-                let idx = k * STEPS + t;
+                let idx = k * steps + t;
                 spec[idx] = f16::from_f32(z.re + z_conj.re);
-                spec[PLANE + idx] = f16::from_f32(z.im - z_conj.im);
-                spec[2 * PLANE + idx] = f16::from_f32(z.im + z_conj.im);
-                spec[3 * PLANE + idx] = f16::from_f32(z_conj.re - z.re);
+                spec[plane + idx] = f16::from_f32(z.im - z_conj.im);
+                spec[2 * plane + idx] = f16::from_f32(z.im + z_conj.im);
+                spec[3 * plane + idx] = f16::from_f32(z_conj.re - z.re);
             }
         } else {
             let spec = &mut workspace.f32_input;
             spec[t] = 2.0 * z0.re;
-            spec[2 * PLANE + t] = 2.0 * z0.im;
+            spec[2 * plane + t] = 2.0 * z0.im;
             for k in 1..BINS {
                 let z = buf[k];
                 let z_conj = buf[FFT - k];
-                let idx = k * STEPS + t;
+                let idx = k * steps + t;
                 spec[idx] = z.re + z_conj.re;
-                spec[PLANE + idx] = z.im - z_conj.im;
-                spec[2 * PLANE + idx] = z.im + z_conj.im;
-                spec[3 * PLANE + idx] = z_conj.re - z.re;
+                spec[plane + idx] = z.im - z_conj.im;
+                spec[2 * plane + idx] = z.im + z_conj.im;
+                spec[3 * plane + idx] = z_conj.re - z.re;
             }
         }
     }
@@ -479,6 +559,7 @@ fn forward_transform(
 /// @param fft - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param spec - ORT 零拷贝输出频谱切片
+/// @param steps - 本次输出频谱的时间步数
 /// @param pcm - 交错立体声人声输出缓冲
 /// @param buf - 复数 FFT 工作缓冲
 /// @param scratch - FFT 就地临时缓冲
@@ -487,30 +568,32 @@ fn inverse_transform_slice<T: SpecElem>(
     fft: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     spec: &[T],
+    steps: usize,
     pcm: &mut [f32],
     buf: &mut [Complex32],
     scratch: &mut [Complex32],
 ) -> Result<()> {
+    let plane = BINS * steps;
     ensure!(
-        spec.len() == 4 * PLANE && spec.iter().all(|x| x.to_f32_value().is_finite()),
+        spec.len() == 4 * plane && spec.iter().all(|x| x.to_f32_value().is_finite()),
         "MDX 输出无效"
     );
     let frames = pcm.len() / 2;
     pcm.fill(0.);
-    for t in 0..STEPS {
+    for t in 0..steps {
         let start = t * HOP;
         if start >= frames + PAD || start + FFT <= PAD {
             continue;
         }
         buf.fill(Complex32::default());
         // 直流项仅取左右声道实部，与上游逐通道 IFFT 取实部完全一致，避免声道间串扰
-        buf[0] = Complex32::new(spec[t].to_f32_value(), spec[2 * PLANE + t].to_f32_value());
+        buf[0] = Complex32::new(spec[t].to_f32_value(), spec[2 * plane + t].to_f32_value());
         for k in 1..BINS {
-            let idx = k * STEPS + t;
+            let idx = k * steps + t;
             let rl = spec[idx].to_f32_value();
-            let il = spec[PLANE + idx].to_f32_value();
-            let rr = spec[2 * PLANE + idx].to_f32_value();
-            let ir = spec[3 * PLANE + idx].to_f32_value();
+            let il = spec[plane + idx].to_f32_value();
+            let rr = spec[2 * plane + idx].to_f32_value();
+            let ir = spec[3 * plane + idx].to_f32_value();
             buf[k] = Complex32::new(rl - ir, il + rr);
             buf[FFT - k] = Complex32::new(rl + ir, rr - il);
         }
@@ -532,6 +615,7 @@ fn inverse_transform_slice<T: SpecElem>(
 /// @param inverse - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param workspace - 复用工作区
+/// @param steps - 本次推理的时间步数
 /// @param accelerated - 会话是否使用半精度
 /// @returns 推理与逆变换是否成功完成
 fn predict_and_invert(
@@ -539,8 +623,11 @@ fn predict_and_invert(
     inverse: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     workspace: &mut Workspace,
+    steps: usize,
     accelerated: bool,
 ) -> Result<()> {
+    let plane = BINS * steps;
+    let shape = [1, 4, BINS, steps];
     if accelerated {
         let input = TensorRef::from_array_view((SHAPE, workspace.f16_input.as_slice()))?;
         let out = session.run(ort::inputs![input])?;
@@ -549,18 +636,20 @@ fn predict_and_invert(
             inverse,
             inv_window,
             slice,
+            STEPS,
             &mut workspace.pcm,
             &mut workspace.buf,
             &mut workspace.scratch,
         )
     } else {
-        let input = TensorRef::from_array_view((SHAPE, workspace.f32_input.as_slice()))?;
+        let input = TensorRef::from_array_view((shape, &workspace.f32_input[..4 * plane]))?;
         let out = session.run(ort::inputs![input])?;
         let (_, slice) = out[0].try_extract_tensor::<f32>()?;
         inverse_transform_slice(
             inverse,
             inv_window,
             slice,
+            steps,
             &mut workspace.pcm,
             &mut workspace.buf,
             &mut workspace.scratch,
@@ -583,7 +672,10 @@ fn main() -> Result<()> {
         .with_telemetry(false)
         .commit();
     let path = root.join("UVR_MDXNET_9482.onnx");
-    let mut accelerated = cfg!(any(windows, target_os = "macos", target_os = "linux"));
+    #[cfg(target_os = "linux")]
+    let mut accelerated = has_discrete_linux_gpu();
+    #[cfg(not(target_os = "linux"))]
+    let mut accelerated = cfg!(any(windows, target_os = "macos"));
     let mut engine = session(&path, accelerated).or_else(|err| {
         if !accelerated {
             return Err(err);
@@ -627,7 +719,19 @@ fn main() -> Result<()> {
             *dst = f32::from_le_bytes(*src);
         }
         let pcm_in = std::mem::take(&mut workspace.pcm);
-        forward_transform(&forward, &half_window, &pcm_in, &mut workspace, accelerated);
+        let run_steps = if accelerated {
+            STEPS
+        } else {
+            steps_for_frames(frames)
+        };
+        forward_transform(
+            &forward,
+            &half_window,
+            &pcm_in,
+            &mut workspace,
+            run_steps,
+            accelerated,
+        );
         workspace.pcm = pcm_in;
         #[cfg(target_os = "linux")]
         let infer_start = Instant::now();
@@ -636,6 +740,7 @@ fn main() -> Result<()> {
             &inverse,
             &inv_window,
             &mut workspace,
+            run_steps,
             accelerated,
         ) {
             if accelerated {
@@ -648,9 +753,24 @@ fn main() -> Result<()> {
                 for (dst, src) in pcm_retry.iter_mut().zip(workspace.bytes.as_chunks::<4>().0) {
                     *dst = f32::from_le_bytes(*src);
                 }
-                forward_transform(&forward, &half_window, &pcm_retry, &mut workspace, false);
+                let cpu_steps = steps_for_frames(frames);
+                forward_transform(
+                    &forward,
+                    &half_window,
+                    &pcm_retry,
+                    &mut workspace,
+                    cpu_steps,
+                    false,
+                );
                 workspace.pcm = pcm_retry;
-                predict_and_invert(&mut engine, &inverse, &inv_window, &mut workspace, false)?;
+                predict_and_invert(
+                    &mut engine,
+                    &inverse,
+                    &inv_window,
+                    &mut workspace,
+                    cpu_steps,
+                    false,
+                )?;
             } else {
                 return Err(error);
             }
@@ -658,11 +778,11 @@ fn main() -> Result<()> {
             #[cfg(target_os = "linux")]
             if accelerated {
                 let elapsed_ms = infer_start.elapsed().as_millis();
-                let slow_limit = if accel_runs == 0 { 8_000 } else { 3_600 };
+                // Linux 独显正常耗时 < 350ms；若耗时超过 700ms 说明命中弱显卡或共享合成队列，切换 CPU 防止界面掉帧
+                let slow_limit = if accel_runs == 0 { 3_500 } else { 700 };
                 accel_runs += 1;
-                // 若命中软件 Vulkan 驱动（如 llvmpipe）导致单片推理慢于实时播放，自动切换回 CPU 路径
                 if elapsed_ms > slow_limit {
-                    eprintln!("WebGPU 推理耗时过长 ({elapsed_ms}ms)，切换至 CPU");
+                    eprintln!("Linux GPU 推理耗时偏高 ({elapsed_ms}ms)，切换至 CPU 以保障界面帧率");
                     accelerated = false;
                     drop(engine);
                     engine = session(&path, false)?;

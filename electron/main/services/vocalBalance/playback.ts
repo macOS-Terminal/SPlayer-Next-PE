@@ -41,11 +41,11 @@ interface Run {
 }
 
 /** 前台缓冲充裕时的最小冷却间隔（ms） */
-const ACTIVE_COOLDOWN_MIN_MS = 80;
-/** 前台缓冲充裕时的冷却上限（ms），避免长休眠导致推理落后于播放进度 */
-const ACTIVE_COOLDOWN_MAX_MS = 450;
+const ACTIVE_COOLDOWN_MIN_MS = 160;
+/** 前台缓冲充裕时的冷却上限（ms），在保障不掉队的前提下平摊 CPU 峰值，稳定界面高帧率 */
+const ACTIVE_COOLDOWN_MAX_MS = 650;
 /** 触发前台冷却休眠的最低缓冲余量（ms），低于该阈值时全速连续推理防止掉队 */
-const ACTIVE_COOLDOWN_BUFFER_MS = 5000;
+const ACTIVE_COOLDOWN_BUFFER_MS = 4500;
 /** 触发前台降低子进程优先级的最低缓冲余量（ms，约 2 完整分片） */
 const ACTIVE_LOW_PRIORITY_BUFFER_MS = 7400;
 /** 后台预计算最小间隔（ms），把后台占空比压低至 ~30% 以内做到无感运行 */
@@ -403,6 +403,7 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     const cache = await active.cachePromise;
     if (run !== active) return;
     if (!active.windows) {
+      let splitFirstSegment = false;
       if (active.mode === "precompute") {
         // 后台预计算启动前先跳过所有已缓存分片；若整曲已缓存则零解码直接结束
         const missingStart = cache.firstMissingStart(active.next, active.endFrame);
@@ -412,18 +413,18 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
         }
         active.next = missingStart;
       } else if (active.playing && active.publishedUntil < 0) {
-        // 前台首次启动先查对齐缓存：命中则零延迟生效；未命中且对齐片余量不足以完成两次推理时，
-        // 按单次推理耗时前移首片起点，避免整片跳过造成 4~6 秒无响应空等
+        // 前台首次启动先查对齐缓存：命中则零延迟生效；未命中时拆为两个 80 Ki 半片以缩短 CPU 首次出声延迟
         const alignedStart = active.next;
         const hit = cache.get(alignedStart, SEGMENT_FRAMES);
         if (!hit) {
+          splitFirstSegment = true;
           const speed = Math.max(0.25, player.getSpeed());
           const oneCost = (inferenceMs * SAMPLE_RATE * speed) / 1000;
           const remaining = alignedStart + SEGMENT_FRAMES - active.frame;
-          if (remaining < Math.min(SEGMENT_FRAMES * 0.92, 2 * oneCost)) {
+          if (remaining < Math.min(SEGMENT_FRAMES * 0.92, 1.5 * oneCost)) {
             const leadStart = Math.min(
               active.endFrame,
-              Math.max(alignedStart, active.frame + Math.round(oneCost * 1.06)),
+              Math.max(alignedStart, active.frame + Math.round(oneCost * 0.8)),
             );
             const nextAligned = alignedStart + SEGMENT_FRAMES;
             // 若下一对齐边界距 leadStart 仅差 0.45s 内，直接贴齐边界以便复用和写入对齐缓存
@@ -441,7 +442,12 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
       }
       const reader = new (getEngine().VocalAnalysisReader)(active.source, readStart(active.next));
       active.reader = reader;
-      active.windows = vocalWindows((size) => reader.read(size), active.next, active.endFrame);
+      active.windows = vocalWindows(
+        (size) => reader.read(size),
+        active.next,
+        active.endFrame,
+        splitFirstSegment,
+      );
     }
     if (!active.windows || !active.reader) {
       active.done = true;
@@ -698,7 +704,7 @@ export const updateVocalPlayback = (
         const slackMs = Math.max(0, segmentMs - inferenceMs);
         const cooldown = Math.min(
           ACTIVE_COOLDOWN_MAX_MS,
-          Math.max(ACTIVE_COOLDOWN_MIN_MS, Math.round(slackMs * 0.35)),
+          Math.max(ACTIVE_COOLDOWN_MIN_MS, Math.round(slackMs * 0.45)),
         );
         paceTimer = setTimeout(() => {
           paceTimer = undefined;

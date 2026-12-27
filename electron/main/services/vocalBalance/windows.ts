@@ -27,19 +27,23 @@ export const readStart = (start: number): number => Math.max(0, start - CONTEXT)
  * @param read - 读取指定帧数的交错立体声 PCM，音源末尾允许不足
  * @param start - 首个有效区在模型时间轴上的起始帧
  * @param end - CUE 子曲目或音源末端的帧号
+ * @param splitFirstSegment - 是否将首片拆为两个半片（80 Ki × 2），缩短 CPU 首次出声延迟同时保持后续 160 Ki 缓存对齐
  * @returns 按播放顺序排列的模型输入和有效区
  */
 export async function* vocalWindows(
   read: (frames: number) => Promise<Float32Array>,
   start: number,
   end: number,
+  splitFirstSegment = false,
 ): AsyncGenerator<VocalWindow> {
   let carried: Float32Array<ArrayBufferLike> = new Float32Array();
   let cursor = readStart(start);
+  let splitHalvesRemaining = splitFirstSegment ? 2 : 0;
   while (start < end) {
+    const stepFrames = splitHalvesRemaining > 0 ? SEGMENT_FRAMES / 2 : SEGMENT_FRAMES;
     const origin = readStart(start);
     const offset = start - origin;
-    const target = Math.min(start + SEGMENT_FRAMES + BLEND + CONTEXT, end);
+    const target = Math.min(start + stepFrames + BLEND + CONTEXT, end);
     const needed = target - cursor;
     const next = needed > 0 ? await read(needed) : new Float32Array();
     const pcm = carried.length ? new Float32Array(carried.length + next.length) : next;
@@ -51,10 +55,11 @@ export async function* vocalWindows(
     end = next.length / 2 < needed ? cursor : end;
     // 曲尾完全落在已有的拼接区内时直接使用本次预测，避免为几帧音频再推理一次
     const remaining = end - start;
-    const frames = remaining <= SEGMENT_FRAMES + BLEND ? remaining : SEGMENT_FRAMES;
+    const frames = remaining <= stepFrames + BLEND ? remaining : stepFrames;
     if (frames <= 0) return;
     yield { start, pcm, offset, frames };
     start += frames;
+    if (splitHalvesRemaining > 0) splitHalvesRemaining -= 1;
     carried = pcm.subarray((readStart(start) - origin) * 2);
   }
 }

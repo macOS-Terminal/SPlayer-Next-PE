@@ -54,11 +54,11 @@ const props = withDefaults(
 );
 
 /** 普通微画布最长边像素上限 */
-const MAX_CANVAS_SIDE = 88;
-/** 延展模糊画布最长边像素（128px 兼顾细腻渐进过渡与 <0.15ms 绘制耗时） */
-const MAX_MIST_SIDE = 128;
-/** 动态封面模糊层刷新间隔（10fps 柔焦边肉眼丝滑，显著降低视频帧回读开销） */
-const VIDEO_REDRAW_INTERVAL_MS = 100;
+const MAX_CANVAS_SIDE = 80;
+/** 延展模糊画布最长边像素（96px 较 128px 像素量降 44%，兼顾细腻柔焦与 50–60 FPS） */
+const MAX_MIST_SIDE = 96;
+/** 动态封面模糊层刷新间隔（8fps 柔焦反射与肉眼 60fps 无差，显著降低视频帧回读开销） */
+const VIDEO_REDRAW_INTERVAL_MS = 125;
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const visibility = useDocumentVisibility();

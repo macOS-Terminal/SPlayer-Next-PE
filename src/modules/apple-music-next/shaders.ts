@@ -83,24 +83,31 @@ void main() {
 `;
 
 /**
- * 分离高斯模糊片元着色器（对称核、权重和归一化为 1）
- * uDirection 为 (stepU, 0) 或 (0, stepV)，uWeights[0] 为中心权重，uWeights[i] 为第 i 对对称权重
+ * 分离高斯模糊片元着色器（对称核、权重和归一化为 1，支撑半径至 192 约 4σ 不截断）
+ * uDirection 为 (stepU, 0) 或 (0, stepV)，uWeights[0] 为中心权重，uWeights[i] 为第 i 对对称权重。
+ * 利用双线性纹理过滤把相邻整数位置 (2j-1, 2j) 合并为一次线性采样：
+ * 采样位置落在两相邻整数中心之间时，插值比例恰等于两权重之比，数学上与逐点离散高斯完全等价，
+ * 而纹理采样次数减半（无需金字塔预降采样，避免低分辨率网格双线性和差折线产生曲边割裂）。
  */
 export const GAUSSIAN_BLUR_FRAGMENT_SHADER = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vGlUv;
 uniform sampler2D uTexture;
 uniform vec2 uDirection;
-uniform float uWeights[33];
+uniform float uWeights[193];
 uniform int uRadius;
 out vec4 fragColor;
 void main() {
   vec4 sum = texture(uTexture, vGlUv) * uWeights[0];
-  for (int i = 1; i <= 32; i++) {
+  for (int i = 1; i <= 192; i += 2) {
     if (i > uRadius) break;
-    float w = uWeights[i];
-    sum += texture(uTexture, vGlUv + uDirection * float(i)) * w;
-    sum += texture(uTexture, vGlUv - uDirection * float(i)) * w;
+    float w1 = uWeights[i];
+    float w2 = (i + 1 <= uRadius) ? uWeights[i + 1] : 0.0;
+    float wsum = w1 + w2;
+    float pos = (float(i) * w1 + float(i + 1) * w2) / max(wsum, 1e-8);
+    vec2 delta = uDirection * pos;
+    sum += texture(uTexture, vGlUv + delta) * wsum;
+    sum += texture(uTexture, vGlUv - delta) * wsum;
   }
   fragColor = sum;
 }

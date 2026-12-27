@@ -16,8 +16,8 @@ import { useFullPlayer } from "../../context";
 
 /**
  * 歌词工具栏（保留新版 demo.html 矢量 K 歌/翻译按钮，并恢复翻译按钮的 Liquid Glass 液滴弹出菜单）
- * row 布局（竖屏默认）：右侧底部水平并排，译文在左、K歌在右贴齐进度条右缘
- * split 布局：底部左右分散
+ * split 布局（竖屏默认）：最左为音译/翻译液滴菜单，最右同高为 K 歌音量胶囊
+ * row 布局：右侧底部水平并排
  * rail 布局（横屏默认）：右上竖排（上为 K 歌，下为音译/翻译液滴菜单）
  */
 
@@ -33,7 +33,7 @@ const props = withDefaults(
   defineProps<{
     /** 按钮尺寸模式：横屏或竖屏 */
     mode?: "landscape" | "portrait";
-    /** 排列方式：rail 为右上竖排，row 为右下并排（竖屏默认），split 为底部左右分散 */
+    /** 排列方式：rail 为右上竖排，split 为底部左右同高分置（竖屏默认），row 为右下并排 */
     layout?: "rail" | "row" | "split";
     /** 是否处于隐藏状态（隐藏时自动收起弹层并屏蔽触发） */
     hidden?: boolean;
@@ -42,7 +42,7 @@ const props = withDefaults(
 );
 
 const isPortrait = computed(() => props.mode === "portrait");
-const effectiveLayout = computed(() => props.layout ?? (isPortrait.value ? "row" : "rail"));
+const effectiveLayout = computed(() => props.layout ?? (isPortrait.value ? "split" : "rail"));
 const isHorizontalLayout = computed(
   () => effectiveLayout.value === "row" || effectiveLayout.value === "split",
 );

@@ -2,7 +2,6 @@ import { decodeBackdropLut } from "./lut-data";
 import { getCachedPinchMesh, PINCH_VERTEX_OFFSETS, PINCH_VERTEX_STRIDE_FLOATS } from "./mesh";
 import {
   BLENDED_FRAGMENT_SHADER,
-  BOX_DOWNSAMPLE_FRAGMENT_SHADER,
   COPY_FRAGMENT_SHADER,
   COPY_VERTEX_SHADER,
   GAUSSIAN_BLUR_FRAGMENT_SHADER,
@@ -66,7 +65,6 @@ export class AppleMusicNextGpuPipeline {
   private rotSource: FboTarget | null = null;
   private blurred: FboTarget | null = null;
 
-  private pyramidFbos: FboTarget[] = [];
   private blurTmpH: FboTarget | null = null;
 
   private meshBuffers: Partial<Record<"compact" | "wide", MeshBuffers>> = {};
@@ -192,7 +190,6 @@ export class AppleMusicNextGpuPipeline {
     this.estimatedBytes = 0;
     this.createProgram("blend", IDENTITY_VERTEX_SHADER, BLENDED_FRAGMENT_SHADER);
     this.createProgram("copy", COPY_VERTEX_SHADER, COPY_FRAGMENT_SHADER);
-    this.createProgram("box", COPY_VERTEX_SHADER, BOX_DOWNSAMPLE_FRAGMENT_SHADER);
     this.createProgram("gauss", COPY_VERTEX_SHADER, GAUSSIAN_BLUR_FRAGMENT_SHADER);
     this.createProgram("rotation", ROTATION_VERTEX_SHADER, ROTATION_FRAGMENT_SHADER);
     this.createProgram("pinch", PINCH_VERTEX_SHADER, PINCH_FRAGMENT_SHADER);
@@ -281,7 +278,6 @@ export class AppleMusicNextGpuPipeline {
     this.blendDest = null;
     this.rotSource = null;
     this.blurred = null;
-    this.pyramidFbos = [];
     this.blurTmpH = null;
     this.meshBuffers = {};
     this.uploadedMeshKey = { compact: "", wide: "" };
@@ -381,15 +377,6 @@ export class AppleMusicNextGpuPipeline {
     gl.bindTexture(gl.TEXTURE_2D, tex);
   }
 
-  private ensurePyramidFbo(index: number, w: number, h: number): FboTarget {
-    const existing = this.pyramidFbos[index];
-    if (existing && existing.w === w && existing.h === h) return existing;
-    if (existing) this.deleteFbo(existing);
-    const next = this.createFbo(w, h);
-    this.pyramidFbos[index] = next;
-    return next;
-  }
-
   private ensureSmallFbo(w: number, h: number): FboTarget {
     const cur = this.blurTmpH;
     if (cur && cur.w === w && cur.h === h) return cur;
@@ -415,8 +402,8 @@ export class AppleMusicNextGpuPipeline {
     const key = effectiveSigma.toFixed(3);
     const cached = this.gaussianWeightCache.get(key);
     if (cached) return cached;
-    const radius = Math.min(32, Math.max(1, Math.ceil(effectiveSigma * 3)));
-    const weights = new Float32Array(33);
+    const radius = Math.min(192, Math.max(1, Math.ceil(effectiveSigma * 4)));
+    const weights = new Float32Array(193);
     let total = 0;
     for (let i = 0; i <= radius; i++) {
       const w = Math.exp(-0.5 * ((i / effectiveSigma) * (i / effectiveSigma)));
@@ -431,9 +418,10 @@ export class AppleMusicNextGpuPipeline {
   }
 
   /**
-   * 大半径高斯模糊（等效 MPSImageGaussianBlur，DC 增益恒为 1，边缘 CLAMP_TO_EDGE）
-   * 原生 sigma_off = blurRadius * displayScale / 4（1/4 离屏纹素）等价于屏幕空间 sigma = blurRadius（pt）
-   * 这里按实际离屏尺寸与 CSS 尺寸比换算各轴离屏 sigma，并用多尺度 2×2 box 预滤波 + 精确离散高斯保证大方差下恒定低开销
+   * 大半径高斯模糊（严格对齐原生 MPSImageGaussianBlur：在原生 1/4 离屏纹理上直接做可分离高斯，
+   * 不做额外的 2×/4×/8× 金字塔降采样，避免 40×22 级低分辨率网格经双线性放大后产生曲边折线与色带割裂）
+   * sigma_off = blurRadius * displayScale / 4（1/4 离屏纹素），DC 增益恒为 1，边缘 CLAMP_TO_EDGE；
+   * 成对双线性采样使大 sigma 下的单像素纹理读取量减半。
    * @param cssWidth - 布局 CSS 宽度
    * @param cssHeight - 布局 CSS 高度
    * @param sigmaPt - 目标屏幕空间高斯标准差（pt，默认 blurStrength=1 时等于当前 rotation.blurRadius）
@@ -444,72 +432,29 @@ export class AppleMusicNextGpuPipeline {
     const dst = this.blurred;
     if (!src || !dst || src.w <= 0 || src.h <= 0) return;
 
+    gl.disable(gl.BLEND);
     const safeCssW = Math.max(1, cssWidth);
     const safeCssH = Math.max(1, cssHeight);
     const sigmaXOff = Math.max(0.01, sigmaPt * (src.w / safeCssW));
     const sigmaYOff = Math.max(0.01, sigmaPt * (src.h / safeCssH));
-
-    let levels = 0;
-    for (; levels < 4; levels++) {
-      const scale = 1 << levels;
-      const smallX = sigmaXOff / scale;
-      const smallY = sigmaYOff / scale;
-      const wSmall = Math.max(1, Math.floor(src.w / scale));
-      const hSmall = Math.max(1, Math.floor(src.h / scale));
-      const preVar = (2 * Math.pow(4, levels) - 1) / 12;
-      const okVariance =
-        preVar < 0.5 * sigmaXOff * sigmaXOff && preVar < 0.5 * sigmaYOff * sigmaYOff;
-      if (smallX <= 8 && smallY <= 8 && okVariance && wSmall >= 2 && hSmall >= 2) {
-        break;
-      }
-    }
-
-    let currentTex = src.tex;
-    let curW = src.w;
-    let curH = src.h;
-    if (levels > 0) {
-      gl.disable(gl.BLEND);
-      this.useProgram("box");
-      for (let l = 0; l < levels; l++) {
-        const nextW = Math.max(1, Math.floor(curW / 2));
-        const nextH = Math.max(1, Math.floor(curH / 2));
-        const target = this.ensurePyramidFbo(l, nextW, nextH);
-        this.bindFboDraw(target, nextW, nextH);
-        this.bindTex2d(0, currentTex);
-        gl.uniform1i(this.loc("box", "uTexture"), 0);
-        gl.uniform2f(this.loc("box", "uSrcTexelSize"), 1 / curW, 1 / curH);
-        this.drawQuad();
-        currentTex = target.tex;
-        curW = nextW;
-        curH = nextH;
-      }
-    }
-
-    const tmpH = this.ensureSmallFbo(curW, curH);
-
-    const preVar = (2 * Math.pow(4, levels) - 1) / 12;
-    const scaleFactor = 1 << levels;
-    const sigmaGaussXSmall =
-      Math.sqrt(Math.max(0.0004, sigmaXOff * sigmaXOff - preVar)) / scaleFactor;
-    const sigmaGaussYSmall =
-      Math.sqrt(Math.max(0.0004, sigmaYOff * sigmaYOff - preVar)) / scaleFactor;
-    const gx = this.computeGaussianWeights(sigmaGaussXSmall);
-    const gy = this.computeGaussianWeights(sigmaGaussYSmall);
+    const tmpH = this.ensureSmallFbo(src.w, src.h);
+    const gx = this.computeGaussianWeights(sigmaXOff);
+    const gy = this.computeGaussianWeights(sigmaYOff);
 
     this.useProgram("gauss");
-    this.bindTex2d(0, currentTex);
+    this.bindTex2d(0, src.tex);
     gl.uniform1i(this.loc("gauss", "uTexture"), 0);
 
-    this.bindFboDraw(tmpH, curW, curH);
-    gl.uniform2f(this.loc("gauss", "uDirection"), 1 / curW, 0);
+    this.bindFboDraw(tmpH, src.w, src.h);
+    gl.uniform2f(this.loc("gauss", "uDirection"), 1 / src.w, 0);
     gl.uniform1fv(this.loc("gauss", "uWeights[0]"), gx.weights);
     gl.uniform1i(this.loc("gauss", "uRadius"), gx.radius);
     this.drawQuad();
 
-    // 垂直高斯直接写入目标 FBO（vGlUv 归一化 0..1，下采样级差由线性采样隐式上采样），省去一次全屏拷贝通道
+    // 垂直高斯写回同为 1/4 尺寸的 blurred 目标 FBO，全程无放大插值网格
     this.bindFboDraw(dst, dst.w, dst.h);
     this.bindTex2d(0, tmpH.tex);
-    gl.uniform2f(this.loc("gauss", "uDirection"), 0, 1 / curH);
+    gl.uniform2f(this.loc("gauss", "uDirection"), 0, 1 / src.h);
     gl.uniform1fv(this.loc("gauss", "uWeights[0]"), gy.weights);
     gl.uniform1i(this.loc("gauss", "uRadius"), gy.radius);
     this.drawQuad();
@@ -619,6 +564,10 @@ export class AppleMusicNextGpuPipeline {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     this.useProgram("rotation");
+    // 原生 3 个旋转实例为预乘权重累加（各实例输出 alpha=1，RGBA16F 累加后 Pass 3 以 c.rgb/c.a 去预乘，
+    // 即按覆盖层数求 N 层平均色）；此前关闭 BLEND 导致后实例硬覆盖前实例，留下矩形硬边界并被 Pinch 拉成曲边色带。
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
     this.bindVao(this.quadVao);
     gl.uniform1f(this.loc("rotation", "uTime"), u.time);
     gl.uniformMatrix4fv(this.loc("rotation", "uViewMatrix"), false, u.viewMatrix);
@@ -630,6 +579,7 @@ export class AppleMusicNextGpuPipeline {
     this.bindTex2d(0, steadySource ? this.sourceTex : this.blendOutput.tex);
     gl.uniform1i(this.loc("rotation", "uSource"), 0);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, 3);
+    gl.disable(gl.BLEND);
 
     // MPS 高斯等效：+0xa0 -> +0xa8 blurredTexture
     this.drawGaussian(cssWidth, cssHeight, this.blurSigmaPt(u, blurStrength));

@@ -299,12 +299,6 @@ export const getDeviceSceneConfig = (
   scene: AppleMusicNextScene,
 ): AppleMusicNextSceneConfig => DEVICE_PROFILES[deviceId].scenes[scene];
 
-/** 获取场景对应的 UI 等效暗化梯度（三台机型固件数值一致） */
-export const getSceneScrim = (
-  scene: AppleMusicNextScene,
-): AppleMusicNextSceneConfig["sceneScrim"] =>
-  DEVICE_PROFILES["iPhone19,7"].scenes[scene].sceneScrim;
-
 /**
  * 宿主四状态场景判定：沉浸封面在横竖屏均生效，非沉浸且有歌词时进入歌词页
  * @param hasLyric - 当前曲目是否有可显示歌词
