@@ -1,4 +1,19 @@
 import type { TrackFee } from "@shared/types/player";
+import { OS_MAP } from "./config";
+
+/** NCBL 结束原因：自然播完 / 切歌 / 主动停止中断 */
+export type NcblEndReason = "playend" | "ui" | "interrupt";
+
+/** 从统一桌面配置 OS_MAP.pc.appver 拆分默认版本号与构建号，保证与 interfacepc 完全一致 */
+const splitAppVer = (appver: string): { version: string; versionCode: string } => {
+  const parts = appver.split(".");
+  if (parts.length >= 4) {
+    return { version: parts.slice(0, 3).join("."), versionCode: parts[3] };
+  }
+  return { version: appver || "3.1.29", versionCode: "205117" };
+};
+
+const DEFAULT_PC_VER = splitAppVer(OS_MAP.pc.appver);
 
 interface PlaybackLogContext {
   app: {
@@ -43,18 +58,19 @@ export const parseCookie = (cookie: unknown): Record<string, string> => {
   return obj;
 };
 
-export const createPlaybackLogContext = (
-  cookieObj: Record<string, string>,
-): PlaybackLogContext => ({
-  app: {
-    channel: cookieObj.channel || "netease",
-    version: cookieObj.appver || "3.1.37",
-    versionCode: cookieObj.versioncode || "205354",
-  },
-  auth: {
-    vipType: cookieObj.vipType || "",
-  },
-});
+export const createPlaybackLogContext = (cookieObj: Record<string, string>): PlaybackLogContext => {
+  const parsedVer = cookieObj.appver ? splitAppVer(cookieObj.appver) : DEFAULT_PC_VER;
+  return {
+    app: {
+      channel: cookieObj.channel || OS_MAP.pc.channel,
+      version: parsedVer.version,
+      versionCode: cookieObj.versioncode || parsedVer.versionCode,
+    },
+    auth: {
+      vipType: cookieObj.vipType || "",
+    },
+  };
+};
 
 export const toNcblSourceType = (resourceType: "song" | "dj", sourceType: string): string => {
   if (resourceType === "dj") return "djradio";
@@ -84,7 +100,7 @@ export const buildPlv = (
   resource_ratio: "",
   resource_time: resource.time,
   musiceffect_id: "",
-  app_mode: 2,
+  app_mode: 1,
   bitrate_level: resource.level,
   vipType: ctx.auth.vipType,
   fee: resource.fee,
@@ -102,6 +118,7 @@ export const buildPld = (
   resource: PlaybackLogResource,
   source: PlaybackLogSource,
   played: number,
+  end: NcblEndReason = "playend",
 ): Record<string, unknown> => ({
   mode: "circulation",
   download: 0,
@@ -119,7 +136,7 @@ export const buildPld = (
   realtime: played,
   resource_ratio: "",
   resource_time: resource.time,
-  musiceffect_id: "1001",
+  musiceffect_id: "",
   app_mode: 1,
   lyriceffect: "default",
   displayMode: "classic",
@@ -131,7 +148,7 @@ export const buildPld = (
   rightSource: 0,
   sourceId: source.id,
   sourcetype: source.type,
-  end: "interrupt",
+  end,
   libra_abt: "",
   channel: ctx.app.channel,
   curStartChannel: "",

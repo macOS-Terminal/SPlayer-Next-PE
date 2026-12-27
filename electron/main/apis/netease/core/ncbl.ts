@@ -1,8 +1,12 @@
 import { randomBytes, randomUUID as cryptoRandomUUID } from "node:crypto";
 import * as zlib from "node:zlib";
-import { CLIENT_LOG3_DOMAIN } from "./config";
+import { CLIENT_LOG3_DOMAIN, OS_MAP } from "./config";
 import { createPlaybackLogContext } from "./playLog";
+import { getClientIdentityCookies } from "./request";
 import { fetchWithProxy } from "@main/utils/proxy";
+
+/** 进程级固定进程号，避免每首歌随机漂移 processId 触发风控 */
+const PROCESS_ID = process.pid || Math.floor(Math.random() * 90000) + 10000;
 
 interface NeteaseLogRecord {
   time: number;
@@ -206,43 +210,50 @@ const buildRecord = ({ time, action, data }: NeteaseLogRecord): string => {
   return [time, action, json].join(FIELD_SEP);
 };
 
+/** 按行拼接 NCBL 记录，避免多条日志粘连破坏服务端解析 */
 export const buildRecords = (records: NeteaseLogRecord[]): string =>
-  records.map(buildRecord).join("");
+  records.map(buildRecord).join("\n");
 
+/**
+ * 提取并补齐 NCBL 会话上下文，复用 request.ts 的进程级客户端指纹
+ * @param cookieObj - 调用方传入的原始 Cookie 对象
+ * @returns 与常规取歌请求指纹一致的 NCBL 上下文
+ */
 export const extractContext = (cookieObj: Record<string, string>): NcblContext => {
-  const playbackLog = createPlaybackLogContext(cookieObj);
+  const normalized = getClientIdentityCookies(cookieObj, "pc");
+  const playbackLog = createPlaybackLogContext(normalized);
   return {
     app: {
-      id: cookieObj.appid || "",
+      id: normalized.appid || "",
       urs: "",
       pid: "",
-      nsm: cookieObj.WEVNSM || "1.0.0",
-      cid: cookieObj.WNMCID || `${randomBytes(3).toString("hex")}.${Date.now()}.01.0`,
+      nsm: normalized.WEVNSM || "1.0.0",
+      cid: normalized.WNMCID,
       channel: playbackLog.app.channel,
       version: playbackLog.app.version,
       versionCode: playbackLog.app.versionCode,
-      buildCode: cookieObj.buildver || "",
+      buildCode: normalized.buildver || "",
       buildType: "release",
       packageId: "",
     },
     device: {
-      id: cookieObj.deviceId || cookieObj.sDeviceId || "",
-      ti: cookieObj.NMTID || "",
-      sign: cookieObj.clientSign || "",
-      model: cookieObj.mode || cookieObj.mobilename || "",
-      nnid: cookieObj._ntes_nnid || ",",
-      nuid: cookieObj._ntes_nuid || "",
-      csrf: cookieObj.__csrf || "",
-      systemType: cookieObj.os || "pc",
-      systemVersion: cookieObj.osver || "Microsoft-Windows-10-Professional-build-19045-64bit",
+      id: normalized.deviceId,
+      ti: normalized.NMTID || "",
+      sign: normalized.clientSign || "",
+      model: normalized.mode || normalized.mobilename || "",
+      nnid: normalized._ntes_nnid,
+      nuid: normalized._ntes_nuid,
+      csrf: normalized.__csrf || "",
+      systemType: normalized.os || OS_MAP.pc.os,
+      systemVersion: normalized.osver || OS_MAP.pc.osver,
     },
     auth: {
-      token: cookieObj.MUSIC_U || "",
-      sessionId: cookieObj["JSESSIONID-WYYY"] || "",
+      token: normalized.MUSIC_U || "",
+      sessionId: normalized["JSESSIONID-WYYY"] || "",
       vipType: playbackLog.auth.vipType,
     },
     startTime: Date.now(),
-    processId: Math.floor(Math.random() * 90000) + 10000,
+    processId: PROCESS_ID,
   };
 };
 
@@ -271,54 +282,73 @@ export const buildMultipart = (
   };
 };
 
-export const buildCookieStr = (ctx: NcblContext): string =>
-  [
-    `JSESSIONID-WYYY=${ctx.auth.sessionId}`,
-    `MUSIC_U=${ctx.auth.token}`,
-    `NMTID=${ctx.device.ti}`,
-    `WEVNSM=${ctx.app.nsm}`,
-    `WNMCID=${ctx.app.cid}`,
-    `__csrf=${ctx.device.csrf}`,
-    "__remember_me=true",
-    "_iuqxldmzr_=33",
-    `_ntes_nnid=${ctx.device.nnid}`,
-    `_ntes_nuid=${ctx.device.nuid}`,
-    `appver=${ctx.app.version}.${ctx.app.versionCode}`,
-    `channel=${ctx.app.channel}`,
-    `clientSign=${ctx.device.sign}`,
-    `deviceId=${ctx.device.id}`,
-    `mode=${ctx.device.model}`,
-    "ntes_kaola_ad=1",
-    `os=${ctx.device.systemType}`,
-    `osver=${ctx.device.systemVersion}`,
-  ].join("; ");
+/** 构造 NCBL 请求 Cookie 字符串，过滤空的可选字段避免与常规请求头产生特征冲突 */
+export const buildCookieStr = (ctx: NcblContext): string => {
+  const pairs: Array<[string, string]> = [
+    ["JSESSIONID-WYYY", ctx.auth.sessionId],
+    ["MUSIC_U", ctx.auth.token],
+    ["NMTID", ctx.device.ti],
+    ["WEVNSM", ctx.app.nsm],
+    ["WNMCID", ctx.app.cid],
+    ["__csrf", ctx.device.csrf],
+    ["__remember_me", "true"],
+    ["_iuqxldmzr_", "33"],
+    ["_ntes_nnid", ctx.device.nnid],
+    ["_ntes_nuid", ctx.device.nuid],
+    ["appver", `${ctx.app.version}.${ctx.app.versionCode}`],
+    ["channel", ctx.app.channel],
+    ["clientSign", ctx.device.sign],
+    ["deviceId", ctx.device.id],
+    ["mode", ctx.device.model],
+    ["ntes_kaola_ad", "1"],
+    ["os", ctx.device.systemType],
+    ["osver", ctx.device.systemVersion],
+  ];
+  return pairs
+    .filter(([, val]) => val !== "")
+    .map(([key, val]) => `${key}=${val}`)
+    .join("; ");
+};
 
-export const buildMetaJson = (ctx: NcblContext): string =>
-  JSON.stringify({
-    "JSESSIONID-WYYY": ctx.auth.sessionId,
+/** 构造 NCBL 元数据头 JSON，与 Cookie 保持字段一致 */
+export const buildMetaJson = (ctx: NcblContext): string => {
+  const meta: Record<string, string> = {
     MUSIC_U: ctx.auth.token,
-    NMTID: ctx.device.ti,
     WEVNSM: ctx.app.nsm,
     WNMCID: ctx.app.cid,
-    __csrf: ctx.device.csrf,
     _iuqxldmzr_: "33",
     _ntes_nnid: ctx.device.nnid,
     _ntes_nuid: ctx.device.nuid,
     appver: `${ctx.app.version}.${ctx.app.versionCode}`,
     channel: ctx.app.channel,
-    clientSign: ctx.device.sign,
     deviceId: ctx.device.id,
-    mode: ctx.device.model,
     ntes_kaola_ad: "1",
     os: ctx.device.systemType,
     osver: ctx.device.systemVersion,
-  });
+  };
+  if (ctx.auth.sessionId) meta["JSESSIONID-WYYY"] = ctx.auth.sessionId;
+  if (ctx.device.ti) meta.NMTID = ctx.device.ti;
+  if (ctx.device.csrf) meta.__csrf = ctx.device.csrf;
+  if (ctx.device.sign) meta.clientSign = ctx.device.sign;
+  if (ctx.device.model) meta.mode = ctx.device.model;
+  return JSON.stringify(meta);
+};
 
+/**
+ * 加密并上传单批 NCBL 日志，支持透传与取歌请求一致的 realIP 头部
+ * @param ctx - 进程级 NCBL 上下文
+ * @param metaJson - 元数据 JSON
+ * @param body - 换行分隔的明文记录
+ * @param cookieStr - 序列化后的请求 Cookie
+ * @param realIP - 可选的真实 IP（与 request.ts 一致写入 X-Real-IP / X-Forwarded-For）
+ * @returns 服务端上传回执与负载摘要
+ */
 export const doUpload = async (
   ctx: NcblContext,
   metaJson: string,
   body: string,
   cookieStr: string,
+  realIP?: string,
 ): Promise<UploadResult> => {
   const payload = encryptNCBL(metaJson, body);
   const multipart = buildMultipart(payload);
@@ -326,20 +356,26 @@ export const doUpload = async (
   let resp: Response | null = null;
   let lastErr: unknown = null;
 
+  const headers: Record<string, string> = {
+    "Content-Type": `multipart/form-data; boundary=${multipart.boundary}`,
+    Referer: "https://music.163.com/di",
+    "User-Agent": `Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/${ctx.app.version}.${ctx.app.versionCode}`,
+    "Accept-Encoding": "gzip,deflate",
+    "Accept-Language": "zh-CN,zh;q=0.8",
+    Cookie: cookieStr,
+  };
+  if (realIP) {
+    headers["X-Real-IP"] = realIP;
+    headers["X-Forwarded-For"] = realIP;
+  }
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       resp = await fetchWithProxy(
         `${CLIENT_LOG3_DOMAIN}/api/clientlog/encrypt/upload?multiupload=true`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": `multipart/form-data; boundary=${multipart.boundary}`,
-            Referer: "https://music.163.com/di",
-            "User-Agent": `Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/${ctx.app.version}`,
-            "Accept-Encoding": "gzip,deflate",
-            "Accept-Language": "zh-CN,zh;q=0.8",
-            Cookie: cookieStr,
-          },
+          headers,
           body: new Uint8Array(multipart.body),
           signal: AbortSignal.timeout(15000),
         },

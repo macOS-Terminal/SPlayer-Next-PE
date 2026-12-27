@@ -74,45 +74,76 @@ const generateRequestId = (): string => {
   return `${Date.now()}_${rand}`;
 };
 
+/** 进程级兜底 _ntes_nuid 与 _ntes_nnid，确保常规取歌请求与 NCBL 上报指纹完全一致 */
+const FALLBACK_NTES_NUID = randomBytes(16).toString("hex");
+const FALLBACK_NTES_NNID = `${FALLBACK_NTES_NUID},${Date.now()}`;
 /** 缓存的服务端下发的合法 NMTID */
 let cachedNmtid = "";
+/** 进程级兜底 NMTID（未下发前在常规接口与 NCBL 之间保持稳定） */
+let fallbackNmtid = "";
 /** 未携带 NMTID 的探测重试次数（服务端仅在未携带 NMTID 的 eapi 请求下发 Set-Cookie: NMTID=...） */
 let nmtidRetriesLeft = 3;
+
+/**
+ * 补齐并统一客户端身份指纹 Cookie（deviceId / WNMCID / _ntes_nuid / _ntes_nnid / NMTID / os / appver）
+ * 供常规接口与 NCBL 日志上报共享同一套进程级会话指纹，防止 T+1 风控判为异机伪造
+ * @param cookie - 原始 Cookie 对象
+ * @param osOverride - 可选的强制平台标识（如 NCBL 桌面端传 "pc"）
+ * @param allowNmtidProbe - 是否在 eapi 首次探测时留空 NMTID 以便服务端下发
+ * @returns 补全后的新 Cookie 对象（不修改入参）
+ */
+export const getClientIdentityCookies = (
+  cookie: Record<string, string>,
+  osOverride?: keyof typeof OS_MAP,
+  allowNmtidProbe = false,
+): Record<string, string> => {
+  const osKey = osOverride || (cookie.os as keyof typeof OS_MAP) || HOST_OS_KEY;
+  const os = OS_MAP[osKey] || OS_MAP[HOST_OS_KEY];
+  const explicitOs = Boolean(osOverride || cookie.os);
+  const osver = cookie.osver || (explicitOs ? os.osver : HOST_OS_VERSION);
+  const ntesNuid = cookie._ntes_nuid || FALLBACK_NTES_NUID;
+  const ntesNnid =
+    cookie._ntes_nnid && cookie._ntes_nnid !== ","
+      ? cookie._ntes_nnid
+      : cookie._ntes_nuid
+        ? `${ntesNuid},${Date.now()}`
+        : FALLBACK_NTES_NNID;
+
+  const processed: Record<string, string> = {
+    ...cookie,
+    __remember_me: "true",
+    ntes_kaola_ad: "1",
+    _ntes_nuid: ntesNuid,
+    _ntes_nnid: ntesNnid,
+    WNMCID: cookie.WNMCID || WNMCID,
+    WEVNSM: cookie.WEVNSM || "1.0.0",
+    osver,
+    deviceId: cookie.deviceId || cookie.sDeviceId || getDeviceId(),
+    os: osOverride ? os.os : cookie.os || os.os,
+    channel: cookie.channel || os.channel,
+    appver: cookie.appver || os.appver,
+  };
+
+  if (cookie.NMTID) {
+    processed.NMTID = cookie.NMTID;
+  } else if (cachedNmtid) {
+    processed.NMTID = cachedNmtid;
+  } else if (!allowNmtidProbe || nmtidRetriesLeft <= 0) {
+    if (!fallbackNmtid) {
+      fallbackNmtid = "00O" + randomBytes(19).toString("hex").slice(0, 38);
+    }
+    processed.NMTID = fallbackNmtid;
+  }
+
+  return processed;
+};
 
 /** 补齐 cookie：注入 _ntes_nuid/_ntes_nnid/WNMCID/deviceId/appver 等客户端必备字段 */
 const processCookieObject = (
   cookie: Record<string, string>,
   crypto: CryptoMode | "",
 ): Record<string, string> => {
-  const ntesNuid = cookie._ntes_nuid || randomBytes(16).toString("hex");
-  /** 未显式指定 os 时跟随宿主平台，系统版本取本机真实值 */
-  const osKey = (cookie.os as keyof typeof OS_MAP) || HOST_OS_KEY;
-  const os = OS_MAP[osKey] || OS_MAP[HOST_OS_KEY];
-  const osver = cookie.osver || (cookie.os ? os.osver : HOST_OS_VERSION);
-
-  const processed: Record<string, string> = {
-    ...cookie,
-    __remember_me: "true",
-    ntes_kaola_ad: "1",
-    _ntes_nuid: cookie._ntes_nuid || ntesNuid,
-    _ntes_nnid: cookie._ntes_nnid || `${ntesNuid},${Date.now()}`,
-    WNMCID: cookie.WNMCID || WNMCID,
-    WEVNSM: cookie.WEVNSM || "1.0.0",
-    osver,
-    deviceId: cookie.deviceId || getDeviceId(),
-    os: cookie.os || os.os,
-    channel: cookie.channel || os.channel,
-    appver: cookie.appver || os.appver,
-  };
-
-  /** 服务端下发条件为不带 NMTID 请求任意 eapi 接口 */
-  if (cookie.NMTID) {
-    processed.NMTID = cookie.NMTID;
-  } else if (cachedNmtid) {
-    processed.NMTID = cachedNmtid;
-  } else if (nmtidRetriesLeft <= 0 || crypto !== "eapi") {
-    processed.NMTID = "00O" + randomBytes(19).toString("hex").slice(0, 38);
-  }
+  const processed = getClientIdentityCookies(cookie, undefined, crypto === "eapi");
 
   if (!processed.MUSIC_U) {
     processed.MUSIC_A = processed.MUSIC_A || getAnonymousToken();

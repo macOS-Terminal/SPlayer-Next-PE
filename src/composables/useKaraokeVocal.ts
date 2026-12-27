@@ -64,6 +64,8 @@ export const useKaraokeVocal = () => {
   const syncFromSnapshot = (snapshot: VocalBalanceState): void => {
     vocalState.value = snapshot;
     if (ipcInFlight) return;
+    // 主进程切歌自动归零时同步已下发键，防止再次开启 K歌被去重逻辑吞掉
+    lastSentKey = snapshot.balance.toFixed(4);
     if (snapshot.balance < -0.005) {
       enabled.value = true;
       const nextSlider = Math.max(MIN_VOCAL_LEVEL, Math.min(1, 1 + snapshot.balance));
@@ -103,7 +105,9 @@ export const useKaraokeVocal = () => {
         const next = pendingBalance;
         pendingBalance = null;
         const key = next.toFixed(4);
-        if (key === lastSentKey) continue;
+        const mainAligned =
+          vocalState.value !== null && Math.abs(vocalState.value.balance - next) <= 0.0005;
+        if (key === lastSentKey && mainAligned) continue;
         try {
           lastIpcAt = performance.now();
           await api.setBalance(next);
@@ -196,6 +200,7 @@ export const useKaraokeVocal = () => {
     if (clamped < 0.985) lastGuideSlider = clamped;
     sliderValue.value = clamped;
     enabled.value = true;
+    lastSentKey = "";
     await queueBalance(mapKaraokeSliderToBalance(true, clamped), true);
   };
 
@@ -226,6 +231,7 @@ export const useKaraokeVocal = () => {
   /** 关闭人声分离并恢复原曲 */
   const disable = (): void => {
     enabled.value = false;
+    lastSentKey = "";
     void queueBalance(0, true);
   };
 

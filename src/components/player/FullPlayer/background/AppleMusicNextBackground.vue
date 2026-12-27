@@ -9,6 +9,7 @@ import {
   type AppleMusicNextDetailLevel,
 } from "@/modules/apple-music-next";
 import { createHostAudioSource } from "@/modules/apple-music-next/host-audio";
+import { acquireFft, releaseFft } from "@/services/fftCapture";
 
 const props = defineProps<{
   album: string;
@@ -38,7 +39,24 @@ const props = defineProps<{
 const wrapper = ref<HTMLDivElement | null>(null);
 let renderer: AppleMusicNextInstance | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let fftAcquired = false;
 const landscape = ref(window.innerWidth > window.innerHeight);
+
+/**
+ * 按需持有 Rust FFT 推送：Next 背景激活时其余背景组件不挂载，
+ * 主动通过引用计数申请 FFT 频谱，确保节拍缩放与色流响应实时生效
+ */
+const syncFftCapture = (): void => {
+  const needsFft =
+    Boolean(renderer) && props.beatEnabled && props.visible && props.playing && props.audioPlaying;
+  if (needsFft && !fftAcquired) {
+    acquireFft();
+    fftAcquired = true;
+  } else if (!needsFft && fftAcquired) {
+    releaseFft();
+    fftAcquired = false;
+  }
+};
 
 const updateOrientation = (): void => {
   const el = wrapper.value;
@@ -77,8 +95,13 @@ const artworkScrimStyle = computed(() => {
   let background = "";
   if (scene === "landscapeLyrics") {
     if (!props.immersive) return null;
-    background =
-      "linear-gradient(90deg, rgba(10, 10, 14, 0.06) 0%, rgba(10, 10, 14, 0.24) 55%, rgba(10, 10, 14, 0.66) 100%)";
+    // 横屏沉浸封面+歌词：右半屏自 x=42% 起平滑压暗消除 x=44%–75% 独立亮斑与右下半浊雾，
+    // 底部与左右底角叠压为醇厚深邃底色（暖色封面呈深咖啡/暗琥珀棕、冷色封面保原色深调），
+    // 双层叠加在底角收敛至 ~0.78–0.82，衬托中轴暖金反射光柱且不发死黑
+    background = [
+      "linear-gradient(180deg, rgba(12, 8, 6, 0.02) 0%, rgba(12, 8, 6, 0.06) 48%, rgba(12, 8, 6, 0.34) 68%, rgba(12, 8, 6, 0.58) 84%, rgba(12, 8, 6, 0.68) 100%)",
+      "linear-gradient(90deg, rgba(12, 8, 6, 0.04) 0%, rgba(12, 8, 6, 0.10) 38%, rgba(12, 8, 6, 0.36) 50%, rgba(12, 8, 6, 0.54) 72%, rgba(12, 8, 6, 0.64) 100%)",
+    ].join(", ");
   } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {
@@ -121,7 +144,10 @@ watch(currentScene, (scene) => {
 watch(buildParams, () => {
   renderer?.updateParams(buildParams());
   renderer?.setPlaying(props.playing || !props.freezeOnPause, props.audioPlaying);
+  syncFftCapture();
 });
+
+watch(() => [props.visible, props.playing, props.audioPlaying, props.beatEnabled], syncFftCapture);
 
 watch(
   () => props.album,
@@ -153,6 +179,7 @@ onMounted(() => {
   });
   renderer.setCover(props.album, false);
   renderer.setPlaying(props.playing || !props.freezeOnPause, props.audioPlaying);
+  syncFftCapture();
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => {
       updateOrientation();
@@ -165,6 +192,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   resizeObserver = null;
+  if (fftAcquired) {
+    releaseFft();
+    fftAcquired = false;
+  }
   renderer?.dispose();
   renderer = null;
 });

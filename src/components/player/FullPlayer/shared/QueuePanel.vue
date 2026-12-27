@@ -15,8 +15,10 @@ const props = withDefaults(
   defineProps<{
     /** 竖屏紧凑模式，减少右侧留白 */
     compact?: boolean;
+    /** 外层容器已统一预留右侧工具栏安全区，内部不再额外叠加固定 pr-18 */
+    managedRightInset?: boolean;
   }>(),
-  { compact: false },
+  { compact: false, managedRightInset: false },
 );
 
 defineEmits<{ close: [] }>();
@@ -110,7 +112,9 @@ const repeatLabel = computed(() =>
       :class="
         props.compact
           ? 'px-0 pt-[clamp(6px,1.2vh,14px)] pb-[clamp(4px,0.8vh,10px)] gap-[clamp(12px,2.2vh,20px)]'
-          : 'gap-3 pb-2 pl-2 pr-18'
+          : props.managedRightInset
+            ? 'gap-3 pb-2 pl-2 pr-0'
+            : 'gap-3 pb-2 pl-2 pr-18'
       "
     >
       <div v-if="!props.compact" class="flex items-center justify-between gap-3">
@@ -264,12 +268,19 @@ const repeatLabel = computed(() =>
         :get-item-key="(item: Track) => item.id"
       >
         <template #default="{ item, index }: { item: Track; index: number }">
-          <div class="relative py-0.5" :class="props.compact ? 'px-0' : 'pl-1 pr-18'">
+          <div
+            class="relative py-0.5"
+            :class="props.compact ? 'px-0' : props.managedRightInset ? 'pl-1 pr-0' : 'pl-1 pr-18'"
+          >
             <div
               v-if="isDragging && dropIndicator.index === index"
               :class="[
                 'absolute h-0.5 rounded-full z-10 pointer-events-none bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.6)]',
-                props.compact ? 'left-0 right-0' : 'left-2 right-19',
+                props.compact
+                  ? 'left-0 right-0'
+                  : props.managedRightInset
+                    ? 'left-2 right-1'
+                    : 'left-2 right-19',
                 dropIndicator.position === 'top' ? 'top-0' : 'bottom-0',
               ]"
             />

@@ -3,6 +3,7 @@ import type { NeteaseScrobbleMode } from "@shared/types/settings";
 import { toNeteaseScrobbleTrack, type NeteaseScrobbleTrack } from "@shared/utils/neteaseScrobble";
 import { store } from "@main/store";
 import { callNetease, getNeteaseCookies } from "@main/apis/netease";
+import type { NcblEndReason } from "@main/apis/netease/core/playLog";
 import { neteaseLog } from "@main/utils/logger";
 import { createPlayProgress } from "@main/services/playProgress";
 
@@ -11,6 +12,7 @@ interface PlaybackRound {
   account: string;
   mode: NeteaseScrobbleMode;
   started: boolean;
+  endReason: NcblEndReason;
 }
 
 const MAX_PENDING_REPORTS = 16;
@@ -19,26 +21,33 @@ let current: PlaybackRound | null = null;
 let isPlaying = false;
 
 /**
- * 轮次固定使用开始时选择的协议，网页发送两个动作，NCBL 在结算时上传
+ * 轮次固定使用开始时选择的协议；网页与 NCBL 均在起播发开始日志、结算发结束日志，保留真实收听时间跨度
  * @param round - 本轮轻量曲目信息与所属账号
  * @param action - 本轮开始或结束动作
  * @param playedMs - 结束时累计的实际播放毫秒数
  */
 const report = (round: PlaybackRound, action: "startPlay" | "play", playedMs = 0): void => {
-  if (round.mode === "ncbl" && action === "startPlay") return;
   if (pendingReports >= MAX_PENDING_REPORTS) {
     neteaseLog.warn("播放日志任务过多，本次上报已跳过");
     return;
   }
+  const playedSec = Math.round(playedMs / 1000);
+  if (action === "play" && (!round.started || playedSec <= 0)) return;
   pendingReports++;
   void callNetease(round.mode === "ncbl" ? "scrobble_v1" : "scrobble", {
     id: round.track.id,
     resourceType: round.track.resourceType,
+    action,
     ...(round.mode === "ncbl"
-      ? { ...round.track.ncbl, name: round.track.title, total: round.track.durationSec }
-      : { action }),
+      ? {
+          ...round.track.ncbl,
+          name: round.track.title,
+          total: round.track.durationSec,
+          ...(action === "play" ? { end: round.endReason } : {}),
+        }
+      : {}),
     cookie: { ...getNeteaseCookies() },
-    ...(action === "play" ? { time: Math.round(playedMs / 1000) } : {}),
+    ...(action === "play" ? { time: playedSec } : {}),
   })
     .then((response) => {
       if (Number(response.body?.code) !== 200 && response.body?.data !== "success")
@@ -94,7 +103,13 @@ export const onTrackLoaded = (
     store.get("system.neteaseScrobbleMode") === "ncbl" ? "ncbl" : "legacy";
   const meta = toNeteaseScrobbleTrack(track, context, durationMs, mode);
   current = meta
-    ? { track: meta, account: getNeteaseCookies().MUSIC_U || "", mode, started: false }
+    ? {
+        track: meta,
+        account: getNeteaseCookies().MUSIC_U || "",
+        mode,
+        started: false,
+        endReason: "ui",
+      }
     : null;
   isPlaying = autoPlay;
   progress.load(meta?.durationSec ?? 0, current, autoPlay);
@@ -119,9 +134,10 @@ export const onPosition = (_positionMs: number): void => {
   if (isPlaying) begin();
 };
 
-/** 自然结束先结算，保留一份轻量元数据供明确的单曲重播通知使用 */
+/** 自然结束先标记为 playend 再结算，保留一份轻量元数据供明确的单曲重播通知使用 */
 export const onEnded = (): void => {
   isPlaying = false;
+  if (current) current.endReason = "playend";
   progress.end();
 };
 
@@ -129,13 +145,14 @@ export const onEnded = (): void => {
 export const onRepeatOneRestart = (): void => {
   isPlaying = false;
   if (!current) return;
-  current = { ...current, started: false };
+  current = { ...current, started: false, endReason: "ui" };
   progress.load(current.track.durationSec, current, false);
 };
 
-/** 主动停止结算后释放曲目信息，后续状态通知不能恢复旧轮次 */
+/** 主动停止标记为 interrupt 结算后释放曲目信息，后续状态通知不能恢复旧轮次 */
 export const onStopped = (): void => {
   isPlaying = false;
+  if (current) current.endReason = "interrupt";
   progress.end();
   current = null;
 };

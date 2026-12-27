@@ -452,7 +452,9 @@ export class AppleMusicNext implements AppleMusicNextInstance {
   } {
     const cssW = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const cssH = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
-    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const rawDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    // 大半径模糊流体背景无高频细节，将输出 DPR 上限收敛在 1.25 避免高分屏 Pass 3 像素填充率翻倍掉帧
+    const dpr = Math.min(1.25, rawDpr);
     const scaleFactor = this.params.renderScale;
     const drawableW = Math.max(1, Math.round(cssW * dpr * scaleFactor));
     const drawableH = Math.max(1, Math.round(cssH * dpr * scaleFactor));

@@ -41,25 +41,25 @@ interface Run {
 }
 
 /** 前台缓冲充裕时的最小冷却间隔（ms） */
-const ACTIVE_COOLDOWN_MIN_MS = 160;
-/** 前台缓冲充裕时的冷却上限（ms），在保障不掉队的前提下平摊 CPU 峰值，稳定界面高帧率 */
-const ACTIVE_COOLDOWN_MAX_MS = 650;
-/** 触发前台冷却休眠的最低缓冲余量（ms），低于该阈值时全速连续推理防止掉队 */
-const ACTIVE_COOLDOWN_BUFFER_MS = 4500;
-/** 触发前台降低子进程优先级的最低缓冲余量（ms，约 2 完整分片） */
-const ACTIVE_LOW_PRIORITY_BUFFER_MS = 7400;
+const ACTIVE_COOLDOWN_MIN_MS = 120;
+/** 前台缓冲充裕时的冷却上限（ms），在保障充裕前瞻的前提下平摊 CPU 峰值，稳定界面高帧率 */
+const ACTIVE_COOLDOWN_MAX_MS = 420;
+/** 触发前台冷却休眠的最低缓冲余量（ms，约 2 完整分片），低于该阈值时全速连续推理防止掉队 */
+const ACTIVE_COOLDOWN_BUFFER_MS = 8200;
+/** 触发前台降低子进程优先级的最低缓冲余量（ms，约 2.6 完整分片） */
+const ACTIVE_LOW_PRIORITY_BUFFER_MS = 10500;
 /** 后台预计算最小间隔（ms），把后台占空比压低至 ~30% 以内做到无感运行 */
 const PRECOMPUTE_COOLDOWN_MIN_MS = 320;
 /** 后台预计算间隔上限（ms） */
 const PRECOMPUTE_COOLDOWN_MAX_MS = 1500;
 /** 下一首预载片段间的柔和节流间隔（ms） */
 const INTRO_YIELD_MS = 140;
-/** 下一首预载片数（约 7.43 秒），足够平滑切歌 */
+/** 下一首预载片数（约 8.17 秒），足够平滑切歌 */
 const INTRO_SEGMENTS = 2;
 /** 空闲后保留热推理进程的时间（ms），3 分钟内切歌/跳播/开关零冷启开销 */
 const WORKER_IDLE_MS = 180_000;
-/** 活跃分离前瞻覆盖片数（3 片 ≈ 11.15 秒，兼顾流畅不掉队与平滑功耗） */
-const ACTIVE_LOOKAHEAD_SEGMENTS = 3;
+/** 活跃分离前瞻覆盖片数（4 片 ≈ 16.35 秒，杜绝瞬时负载波动导致追不上播放进度） */
+const ACTIVE_LOOKAHEAD_SEGMENTS = 4;
 /** 数字近静音检测阈值（-80 dBFS，纯静音片段跳过模型推理） */
 const SILENCE_PEAK_THRESHOLD = 1e-4;
 
@@ -413,18 +413,18 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
         }
         active.next = missingStart;
       } else if (active.playing && active.publishedUntil < 0) {
-        // 前台首次启动先查对齐缓存：命中则零延迟生效；未命中时拆为两个 80 Ki 半片以缩短 CPU 首次出声延迟
+        // 前台首次启动先查对齐缓存：命中则零延迟生效；CPU/GPU 均使用固定 256 步静态图，不再拆半片翻倍计算，
+        // 若当前对齐分片剩余时长不足以覆盖首次推理，则按实际推理耗时顺延起点以对齐首片出声
         const alignedStart = active.next;
         const hit = cache.get(alignedStart, SEGMENT_FRAMES);
         if (!hit) {
-          splitFirstSegment = true;
           const speed = Math.max(0.25, player.getSpeed());
           const oneCost = (inferenceMs * SAMPLE_RATE * speed) / 1000;
           const remaining = alignedStart + SEGMENT_FRAMES - active.frame;
-          if (remaining < Math.min(SEGMENT_FRAMES * 0.92, 1.5 * oneCost)) {
+          if (remaining < Math.min(SEGMENT_FRAMES * 0.92, 1.35 * oneCost)) {
             const leadStart = Math.min(
               active.endFrame,
-              Math.max(alignedStart, active.frame + Math.round(oneCost * 0.8)),
+              Math.max(alignedStart, active.frame + Math.round(oneCost * 0.85)),
             );
             const nextAligned = alignedStart + SEGMENT_FRAMES;
             // 若下一对齐边界距 leadStart 仅差 0.45s 内，直接贴齐边界以便复用和写入对齐缓存

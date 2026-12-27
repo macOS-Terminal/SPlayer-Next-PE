@@ -32,10 +32,8 @@ const props = withDefaults(
     extendMist?: boolean;
     /** 延展迷雾模式下上方清晰封面的视口高度占比（0~1，用于像素级对齐交界线） */
     coverHeightRatio?: number;
-    /** 横屏沉浸双向延展模式：向四周/底部/右侧无缝镜像延展并输出单 pass 渐进柔焦或深漫射层 */
+    /** 横屏沉浸双向延展模式：单画布同步输出右彩窗漫射光晕、歌名区暖柔焦与下半屏中轴暖金反射 */
     landscapeExtend?: boolean;
-    /** 横屏双向延展层级的色彩微调模式（mid 承接歌名与边缘中度柔焦，deep 负责底部与右侧大范围光影漫射） */
-    landscapeTier?: "mid" | "deep";
     /** 横屏双向延展模式下清晰封面占本画布宽度的默认兜底比例（0~1） */
     coverWidthRatio?: number;
   }>(),
@@ -48,7 +46,6 @@ const props = withDefaults(
     extendMist: false,
     coverHeightRatio: 0.65,
     landscapeExtend: false,
-    landscapeTier: "deep",
     coverWidthRatio: 0.62,
   },
 );
@@ -68,6 +65,8 @@ let scratchCanvas: HTMLCanvasElement | null = null;
 let scratchCtx: CanvasRenderingContext2D | null = null;
 let deepCanvas: HTMLCanvasElement | null = null;
 let deepCtx: CanvasRenderingContext2D | null = null;
+let maskCanvas: HTMLCanvasElement | null = null;
+let maskCtx: CanvasRenderingContext2D | null = null;
 let loadedImage: HTMLImageElement | null = null;
 let loadedSrc = "";
 let loadToken = 0;
@@ -180,10 +179,16 @@ const computeCoverCrop = (
  * 确保离屏复用画布存在且尺寸与主画布同步（零每帧分配）
  * @param width - 目标宽度
  * @param height - 目标高度
- * @param needDeep - 是否需要第二离屏缓冲（仅竖屏双段迷雾需要）
+ * @param needDeep - 是否需要第二离屏缓冲（竖屏双段迷雾与横屏合一双层合成需要）
+ * @param needMask - 是否需要第三离屏蒙版缓冲（横屏合一双层 alpha 整形需要）
  * @returns 离屏上下文是否就绪
  */
-const ensureOffscreen = (width: number, height: number, needDeep: boolean): boolean => {
+const ensureOffscreen = (
+  width: number,
+  height: number,
+  needDeep: boolean,
+  needMask = false,
+): boolean => {
   if (!scratchCanvas) {
     scratchCanvas = document.createElement("canvas");
     scratchCtx = scratchCanvas.getContext("2d", { alpha: false });
@@ -202,6 +207,17 @@ const ensureOffscreen = (width: number, height: number, needDeep: boolean): bool
     if (deepCanvas.width !== width || deepCanvas.height !== height) {
       deepCanvas.width = width;
       deepCanvas.height = height;
+    }
+  }
+  if (needMask) {
+    if (!maskCanvas) {
+      maskCanvas = document.createElement("canvas");
+      maskCtx = maskCanvas.getContext("2d");
+    }
+    if (!maskCtx) return false;
+    if (maskCanvas.width !== width || maskCanvas.height !== height) {
+      maskCanvas.width = width;
+      maskCanvas.height = height;
     }
   }
   return true;
@@ -306,9 +322,12 @@ const drawExtendedMistFrame = (source: CanvasImageSource, srcW: number, srcH: nu
 };
 
 /**
- * 横屏沉浸单 pass 延展绘制（分 mid 中度柔焦与 deep 深模糊漫射两层协同）：
- * 依据清晰封面真实坐标完成左/右/下三向无缝镜像延展，随后单次施加指定半径高斯模糊，
- * 避免全分辨率滤镜开销并保证清晰→中度模糊→深度模糊三层像素严格对齐
+ * 横屏沉浸单一合成画布绘制（将中层柔焦与深层光晕反射合二为一，彻底消除双全屏 CSS mask-composite 合成开销）：
+ * 1) 按清晰封面真实像素边界做四周/底部/右侧无缝镜像延展；
+ * 2) 深模糊反射层（等效 42–55px）：贴紧封面右彩窗单调向右衰减至透明（绝无暗沟或突变亮斑），
+ *    同时沿封面中轴向下椭圆形漫射暖金走廊光至播控键与音量条背后，左右底角保持透明露出深邃暗底；
+ * 3) 中度暖柔焦层（等效 18–26px，高饱和不通闷）：平滑承接歌名/歌手重叠区（y: 52%→72%）与右缘羽化（x: 41%→56%），
+ *    无水平截断边、无发灰暗带，单次 GPU 双线性拉伸合成即可呈现完整四区层次
  * @param source - 图片或视频元素
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
@@ -321,12 +340,22 @@ const drawLandscapeExtendedFrame = (
   const canvas = canvasRef.value;
   if (!canvas || srcW <= 0 || srcH <= 0) return;
   syncCanvasSize();
-  ctx ??= canvas.getContext("2d", { alpha: false });
+  ctx ??= canvas.getContext("2d", { alpha: true });
   if (!ctx) return;
 
   const cw = canvas.width;
   const ch = canvas.height;
-  if (!ensureOffscreen(cw, ch, false) || !scratchCanvas || !scratchCtx) return;
+  if (
+    !ensureOffscreen(cw, ch, true, true) ||
+    !scratchCanvas ||
+    !scratchCtx ||
+    !deepCanvas ||
+    !deepCtx ||
+    !maskCanvas ||
+    !maskCtx
+  ) {
+    return;
+  }
 
   const coverX = Math.max(0, Math.round(cw * coverRelLeft));
   const coverY = Math.max(0, Math.round(ch * coverRelTop));
@@ -366,9 +395,9 @@ const drawLandscapeExtendedFrame = (
     scratchCtx.restore();
   }
 
-  // 4) 左侧缩进窄带水平镜像延展左缘深色，杜绝左羽化露出黑边或浅雾
+  // 4) 左侧极窄缩进带水平镜像补齐，保证左缘饱满温暖无黑边或发灰空隙
   if (coverX > 0) {
-    const leftSampleW = Math.max(2, Math.round(coverW * 0.28));
+    const leftSampleW = Math.max(2, Math.round(coverW * 0.26));
     scratchCtx.save();
     scratchCtx.translate(coverX, 0);
     scratchCtx.scale(-1, 1);
@@ -397,17 +426,145 @@ const drawLandscapeExtendedFrame = (
   }
   scratchCtx.restore();
 
-  // 单 pass 高斯模糊输出，保留边缘外扩防止画布四边采样发黑
-  const isDeep = props.landscapeTier === "deep";
-  const blur = Math.max(1.2, props.blurPx);
-  const bleed = Math.ceil(blur * 2.1) + 2;
+  const leftRatio = Math.min(0.2, Math.max(0, coverX / cw));
+  const rightRatio = Math.min(0.92, Math.max(0.3, rightX / cw));
+  const bottomRatio = Math.min(0.92, Math.max(0.45, bottomY / ch));
+  const coverCenterX = coverX + coverW * 0.5;
+
+  // ========== 阶段 A：深模糊反射层（等效 45–56px CSS：右彩窗单调向外衰减光晕 + 下半屏中轴暖金走廊光柱） ==========
+  const deepBlur = Math.max(3.4, props.blurPx);
+  const deepBleed = Math.ceil(deepBlur * 2.1) + 2;
+  deepCtx.save();
+  deepCtx.globalCompositeOperation = "source-over";
+  deepCtx.clearRect(0, 0, cw, ch);
+  deepCtx.imageSmoothingEnabled = true;
+  deepCtx.imageSmoothingQuality = "medium";
+  deepCtx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.14) brightness(0.96)`;
+  deepCtx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    cw,
+    ch,
+    -deepBleed,
+    -deepBleed,
+    cw + deepBleed * 2,
+    ch + deepBleed * 2,
+  );
+  deepCtx.restore();
+
+  // 构造深模糊层透明蒙版：右上半从右彩窗平滑向右单调归零（不渗入右下形成浊雾），中轴椭圆暖光向下伸展至播控与音量条背后
+  maskCtx.save();
+  maskCtx.globalCompositeOperation = "source-over";
+  maskCtx.clearRect(0, 0, cw, ch);
+  const rightGlowH = maskCtx.createLinearGradient(0, 0, cw, 0);
+  rightGlowH.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+  rightGlowH.addColorStop(Math.min(0.14, leftRatio + 0.04), "rgba(255, 255, 255, 0.90)");
+  rightGlowH.addColorStop(rightRatio, "rgba(255, 255, 255, 0.86)");
+  rightGlowH.addColorStop(
+    Math.min(1, rightRatio + (1 - rightRatio) * 0.24),
+    "rgba(255, 255, 255, 0.56)",
+  );
+  rightGlowH.addColorStop(
+    Math.min(1, rightRatio + (1 - rightRatio) * 0.5),
+    "rgba(255, 255, 255, 0.24)",
+  );
+  rightGlowH.addColorStop(
+    Math.min(1, rightRatio + (1 - rightRatio) * 0.76),
+    "rgba(255, 255, 255, 0.06)",
+  );
+  rightGlowH.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = rightGlowH;
+  maskCtx.fillRect(0, 0, cw, ch);
+
+  maskCtx.globalCompositeOperation = "destination-in";
+  const rightGlowV = maskCtx.createLinearGradient(0, 0, 0, ch);
+  rightGlowV.addColorStop(0, "rgba(255, 255, 255, 0.94)");
+  rightGlowV.addColorStop(bottomRatio * 0.82, "rgba(255, 255, 255, 1)");
+  rightGlowV.addColorStop(Math.min(1, bottomRatio * 1.04), "rgba(255, 255, 255, 0.36)");
+  rightGlowV.addColorStop(Math.min(1, bottomRatio * 1.24), "rgba(255, 255, 255, 0.06)");
+  rightGlowV.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = rightGlowV;
+  maskCtx.fillRect(0, 0, cw, ch);
+
+  // 中轴向下延伸的暖金走廊光柱（仅柔和照亮播控键与音量条背后，左右底角留给深邃暗琥珀底色）
+  maskCtx.globalCompositeOperation = "source-over";
+  const aisleCy = bottomY + extBottom * 0.2;
+  const aisleRx = Math.max(8, coverW * 0.52);
+  const aisleRy = Math.max(10, ch * 0.44);
+  maskCtx.save();
+  maskCtx.translate(coverCenterX, aisleCy);
+  maskCtx.scale(aisleRx, aisleRy);
+  const aisleGrad = maskCtx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  aisleGrad.addColorStop(0, "rgba(255, 255, 255, 0.56)");
+  aisleGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.34)");
+  aisleGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.10)");
+  aisleGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+  maskCtx.fillStyle = aisleGrad;
+  maskCtx.fillRect(-1, -1, 2, 2);
+  maskCtx.restore();
+  maskCtx.restore();
+
+  deepCtx.save();
+  deepCtx.globalCompositeOperation = "destination-in";
+  deepCtx.drawImage(maskCanvas, 0, 0);
+  deepCtx.restore();
+
   ctx.save();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "medium";
-  ctx.filter = isDeep
-    ? `blur(${blur.toFixed(2)}px) saturate(1.06) brightness(0.9)`
-    : `blur(${blur.toFixed(2)}px) saturate(1.02) brightness(0.96)`;
-  ctx.drawImage(scratchCanvas, 0, 0, cw, ch, -bleed, -bleed, cw + bleed * 2, ch + bleed * 2);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.drawImage(deepCanvas, 0, 0);
+  ctx.restore();
+
+  // ========== 阶段 B：中度暖柔焦重叠层（等效 20–24px CSS：承接歌名/歌手 y: 52%→72% 与右彩窗羽化 x: 41%→56%，高饱和通透不发灰） ==========
+  const midBlur = 1.6;
+  const midBleed = Math.ceil(midBlur * 2.2) + 2;
+  deepCtx.save();
+  deepCtx.globalCompositeOperation = "source-over";
+  deepCtx.clearRect(0, 0, cw, ch);
+  deepCtx.imageSmoothingEnabled = true;
+  deepCtx.imageSmoothingQuality = "medium";
+  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.08) brightness(0.99)`;
+  deepCtx.drawImage(
+    scratchCanvas,
+    0,
+    0,
+    cw,
+    ch,
+    -midBleed,
+    -midBleed,
+    cw + midBleed * 2,
+    ch + midBleed * 2,
+  );
+  deepCtx.filter = "none";
+  deepCtx.globalCompositeOperation = "destination-in";
+
+  const midMaskH = deepCtx.createLinearGradient(0, 0, cw, 0);
+  midMaskH.addColorStop(0, "rgba(255, 255, 255, 0.56)");
+  midMaskH.addColorStop(Math.min(0.14, leftRatio + 0.04), "rgba(255, 255, 255, 1)");
+  midMaskH.addColorStop(Math.max(0.2, rightRatio * 0.94), "rgba(255, 255, 255, 1)");
+  midMaskH.addColorStop(Math.min(1, rightRatio + 0.05), "rgba(255, 255, 255, 0.80)");
+  midMaskH.addColorStop(Math.min(1, rightRatio + 0.12), "rgba(255, 255, 255, 0.44)");
+  midMaskH.addColorStop(Math.min(1, rightRatio + 0.19), "rgba(255, 255, 255, 0.14)");
+  midMaskH.addColorStop(Math.min(1, rightRatio + 0.25), "rgba(255, 255, 255, 0)");
+  midMaskH.addColorStop(1, "rgba(255, 255, 255, 0)");
+  deepCtx.fillStyle = midMaskH;
+  deepCtx.fillRect(0, 0, cw, ch);
+
+  const midMaskV = deepCtx.createLinearGradient(0, 0, 0, ch);
+  midMaskV.addColorStop(0, "rgba(255, 255, 255, 0.92)");
+  midMaskV.addColorStop(bottomRatio * 0.9, "rgba(255, 255, 255, 1)");
+  midMaskV.addColorStop(Math.min(1, bottomRatio * 1.02), "rgba(255, 255, 255, 0.56)");
+  midMaskV.addColorStop(Math.min(1, bottomRatio * 1.13), "rgba(255, 255, 255, 0.16)");
+  midMaskV.addColorStop(Math.min(1, bottomRatio * 1.24), "rgba(255, 255, 255, 0)");
+  midMaskV.addColorStop(1, "rgba(255, 255, 255, 0)");
+  deepCtx.fillStyle = midMaskV;
+  deepCtx.fillRect(0, 0, cw, ch);
+  deepCtx.restore();
+
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+  ctx.drawImage(deepCanvas, 0, 0);
   ctx.restore();
 };
 
@@ -548,7 +705,6 @@ watch(
     props.extendMist,
     props.coverHeightRatio,
     props.landscapeExtend,
-    props.landscapeTier,
     props.coverWidthRatio,
     visibility.value,
   ],
@@ -607,6 +763,12 @@ onBeforeUnmount(() => {
     deepCanvas.height = 0;
     deepCanvas = null;
     deepCtx = null;
+  }
+  if (maskCanvas) {
+    maskCanvas.width = 0;
+    maskCanvas.height = 0;
+    maskCanvas = null;
+    maskCtx = null;
   }
   ctx = null;
 });

@@ -434,25 +434,24 @@
   color: var(--lg-accent, rgb(var(--s-primary))) !important;
 }
 
-/* 类 FlClash 分段药丸栏收紧高度与内边距（同步双层基轨与透镜层高度） */
+/* 类 FlClash 分段药丸栏收紧高度与内边距（34px 外高减 2px 边框与上下各 3px 内边距后基轨与静止滑块精确为 26px，杜绝滑块纵向溢出） */
 .lg-pad-tabs-host .lg-flseg-track {
   height: 34px;
   padding: 3px;
   border-radius: 17px;
 }
 
-.lg-pad-tabs-host .lg-flseg-base,
-.lg-pad-tabs-host .lg-flseg-lens-labels {
-  height: 28px;
+.lg-pad-tabs-host .lg-flseg-base {
+  height: 26px;
 }
 
 .lg-pad-tabs-host .lg-flseg-thumb {
-  height: 28px;
-  border-radius: 14px;
+  height: 26px;
+  border-radius: 13px;
 }
 
 .lg-pad-tabs-host .lg-flseg-seg {
-  height: 28px;
+  height: 26px;
   padding: 0 13px;
   font-size: 13px;
 }

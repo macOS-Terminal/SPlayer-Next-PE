@@ -3894,11 +3894,15 @@
 
       const glassLift = clamp(lift, 0, 1);
       const st = clamp(stretch, 0.7, 1.6);
-      const pw = Math.max(THUMB_H, (wCur + 2 * LIFT_X * lift) * st);
-      const ph = Math.max(THUMB_H * 0.78, (THUMB_H + 2 * LIFT_Y * lift) / Math.pow(st, STRETCH_AREA));
+      const trackH = track.clientHeight || TRACK_H;
+      const baseThumbH = Math.max(20, trackH - INSET * 2);
+      const scaleY = baseThumbH / THUMB_H;
+      const liftX = LIFT_X * scaleY;
+      const liftY = LIFT_Y * scaleY;
+      const pw = Math.max(baseThumbH, (wCur + 2 * liftX * lift) * st);
+      const ph = Math.max(baseThumbH * 0.78, (baseThumbH + 2 * liftY * lift) / Math.pow(st, STRETCH_AREA));
       curLensW = pw;
 
-      const trackH = track.clientHeight || TRACK_H;
       const pl = x - pw * 0.5;
       const pt = trackH * 0.5 - ph * 0.5;
       const pr = Math.min(pw, ph) * 0.5;

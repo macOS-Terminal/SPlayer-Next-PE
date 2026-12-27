@@ -32,8 +32,15 @@ const f32 = Math.fround;
  * 输出 spectrumPower 为经过四样本加权、峰值保持衰减、每帧插值与五次 smootherstep 后的 float4
  */
 export class SpectrumAnalysisState {
-  /** 原生 intensity 字段（歌词背景 1.0，封面沉浸默认 0.2） */
+  /** 原生 intensity 字段（歌词背景 1.0，封面沉浸默认 0.2），供 BackdropStateModel 环境状态选择使用 */
   intensity = 0.2;
+
+  /**
+   * 频谱采样增益：原生实现把 intensity=0.2 直接乘进采样后再过峰值保持与五次 smootherstep，
+   * 会把输出压到 ~0.005（封面态几乎不跳）；这里将采样包络与场景环境选择解耦，
+   * 默认 1.0 让歌词页与沉浸封面页都保留完整的原生频谱包络律动，强度由 beatIntensity 统一控制。
+   */
+  analysisGain = 1.0;
 
   private smoothing = 0.5;
 
@@ -66,10 +73,10 @@ export class SpectrumAnalysisState {
     const scale = f32(f32(dB / 120) * sensitivity);
     const raw: Vec4 = [f32(bands[0] * scale), f32(bands[1] * scale), f32(bands[2] * scale), dB];
     const sample: Vec4 = [
-      f32(clamp01nm(raw[0]) * this.intensity),
-      f32(clamp01nm(raw[1]) * this.intensity),
-      f32(clamp01nm(raw[2]) * this.intensity),
-      f32(clamp01nm(raw[3]) * this.intensity),
+      f32(clamp01nm(raw[0]) * this.analysisGain),
+      f32(clamp01nm(raw[1]) * this.analysisGain),
+      f32(clamp01nm(raw[2]) * this.analysisGain),
+      f32(clamp01nm(raw[3]) * this.analysisGain),
     ];
     this.recentSamples.shift();
     this.recentSamples.push(sample);

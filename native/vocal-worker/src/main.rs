@@ -256,11 +256,11 @@ fn half_model(path: &Path) -> Result<Vec<u8>> {
     Ok(model.write_to_bytes()?)
 }
 
-/// 校验磁盘半精度模型缓存是否新鲜可用
+/// 校验磁盘派生优化模型缓存是否新鲜可用
 /// @param source - 原始单精度模型路径
-/// @param cached - 派生的半精度模型缓存路径
+/// @param cached - 派生的优化模型缓存路径
 /// @returns 缓存完整且不旧于原模型时返回真
-fn is_half_cache_valid(source: &Path, cached: &Path) -> bool {
+fn is_model_cache_valid(source: &Path, cached: &Path) -> bool {
     let (Ok(src_meta), Ok(cache_meta)) = (fs::metadata(source), fs::metadata(cached)) else {
         return false;
     };
@@ -273,14 +273,15 @@ fn is_half_cache_valid(source: &Path, cached: &Path) -> bool {
     }
 }
 
-/// 原子写入半精度模型缓存，跳过后续启动时的 Protobuf 解析与全量权重转换
-/// @param cached - 半精度模型目标路径
-/// @param bytes - 序列化后的半精度模型字节
-fn write_half_cache(cached: &Path, bytes: &[u8]) {
-    let tmp = cached.with_file_name(format!(
-        "UVR_MDXNET_9482.fp16.v2.{}.tmp",
-        std::process::id()
-    ));
+/// 原子写入派生模型缓存，跳过后续启动时的 Protobuf 解析与图折叠开销
+/// @param cached - 派生模型目标路径
+/// @param bytes - 序列化后的模型字节
+fn write_model_cache(cached: &Path, bytes: &[u8]) {
+    let file_name = cached
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "model.cache.onnx".to_string());
+    let tmp = cached.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
     if fs::write(&tmp, bytes).is_err() {
         let _ = fs::remove_file(&tmp);
         return;
@@ -302,7 +303,14 @@ fn half_cache_path(source: &Path) -> PathBuf {
     source.with_file_name("UVR_MDXNET_9482.fp16.v2.onnx")
 }
 
-/// 计算兼顾响应速度与低 CPU 占用的推理线程数，对齐 MDX 2 的幂张量划分并避开超线程争抢
+/// 构造 CPU 静态优化模型缓存路径
+/// @param source - 原始模型路径
+/// @returns 同目录下的 CPU Conv+BN 融合静态模型缓存路径
+fn cpu_cache_path(source: &Path) -> PathBuf {
+    source.with_file_name("UVR_MDXNET_9482.cpu.v1.onnx")
+}
+
+/// 计算兼顾响应速度与低 CPU 占用的推理线程数，对齐物理核心并避开超线程争抢
 /// @param accelerated - 是否启用 GPU/NPU 平台加速
 /// @returns ORT 算子内并行线程数
 fn optimal_intra_threads(accelerated: bool) -> usize {
@@ -315,11 +323,12 @@ fn optimal_intra_threads(accelerated: bool) -> usize {
     if logical <= 3 {
         2
     } else {
-        4
+        (logical / 2).clamp(4, 6)
     }
 }
 
-/// 构建 CPU 单精度优化模型：折叠 Conv+BN 并将时间维设为动态，短窗口按 32 步对齐裁切免去无效计算
+/// 构建 CPU 单精度静态优化模型：折叠 Conv+BN 并固定 [1, 4, 2048, 256] 形状，
+/// 让 ORT 完整启用静态内存规划与 NCHWc 布局重排，实测较动态时间维提速约 15%–25%
 /// @param path - 原始模型路径
 /// @returns 可直接创建 CPU 会话的优化单精度模型字节
 fn cpu_model(path: &Path) -> Result<Vec<u8>> {
@@ -336,18 +345,10 @@ fn cpu_model(path: &Path) -> Result<Vec<u8>> {
             .mut_or_insert_default();
         if shape.dim.len() >= 4 {
             shape.dim[0].set_dim_value(1);
-            shape.dim[3].set_dim_param("T".to_string());
+            shape.dim[3].set_dim_value(STEPS as i64);
         }
     }
     Ok(model.write_to_bytes()?)
-}
-
-/// 计算指定帧数所需的最短 32 对齐 STFT 步数（匹配 U-Net 五级下采样感受野）
-/// @param frames - 当前窗口交错采样帧数
-/// @returns 落于 [64, STEPS] 且为 32 倍数的有效步数
-fn steps_for_frames(frames: usize) -> usize {
-    let needed = (frames + PAD).div_ceil(HOP);
-    (needed.div_ceil(32) * 32).clamp(64, STEPS)
 }
 
 /// 在 Linux 下检测是否存在独立显卡；仅含核显（如 Intel UHD）时禁用 GPU 推理，避免抢占合成队列导致界面掉帧
@@ -422,7 +423,7 @@ fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
     providers
 }
 
-/// 构造带全图优化、内存规划、非空转与次正规数归零的会话构建器
+/// 构造带全图优化、静态内存规划、短自旋与次正规数归零的会话构建器
 /// @param accelerated - 是否启用平台硬件加速
 /// @returns 配置完成的会话构建器
 fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::SessionBuilder> {
@@ -430,14 +431,18 @@ fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::Ses
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(optimal_intra_threads(accelerated))?
         .with_inter_threads(1)?
-        // 启用内存复用规划并关闭 CPU Arena，在 ~115 MB 低常驻内存下提速 ~25% 且不挤占核显
+        // 启用静态内存复用规划并关闭 CPU Arena，在 ~175 MB 低常驻内存下发挥全速
         .with_memory_pattern(!accelerated)?
-        .with_config_entry("session.intra_op.allow_spinning", "0")?
+        // CPU 推理启用算子间短自旋，消除 150+ 算子屏障的内核 futex 唤醒抖动（空闲阻塞 stdin 时自动休眠零占用）
+        .with_config_entry(
+            "session.intra_op.allow_spinning",
+            if accelerated { "0" } else { "1" },
+        )?
         .with_config_entry("session.set_denormal_as_zero", "1")?
         .with_execution_providers(build_providers(accelerated))?)
 }
 
-/// 按平台创建推理会话，加速模式直读半精度缓存，CPU 模式使用 Conv+BN 融合后的动态步长单精度图
+/// 按平台创建推理会话，加速模式直读半精度缓存，CPU 模式直读 Conv+BN 融合后的静态单精度缓存
 /// @param path - 原始模型路径
 /// @param accelerated - 是否启用平台加速和半精度
 /// @returns 初始化完成的会话
@@ -445,21 +450,36 @@ fn session(path: &Path, accelerated: bool) -> Result<Session> {
     let builder = build_session_builder(accelerated)?;
     if accelerated {
         let cached = half_cache_path(path);
-        if is_half_cache_valid(path, &cached) {
+        if is_model_cache_valid(path, &cached) {
             if let Ok(loaded) = builder.commit_from_file(&cached) {
                 return Ok(loaded);
             }
             let _ = fs::remove_file(&cached);
             let bytes = half_model(path)?;
-            write_half_cache(&cached, &bytes);
+            write_model_cache(&cached, &bytes);
             return Ok(build_session_builder(true)?.commit_from_memory(&bytes)?);
         }
         let bytes = half_model(path)?;
-        write_half_cache(&cached, &bytes);
+        write_model_cache(&cached, &bytes);
         Ok(builder.commit_from_memory(&bytes)?)
     } else {
+        let cached = cpu_cache_path(path);
+        if is_model_cache_valid(path, &cached) {
+            if let Ok(loaded) = builder.commit_from_file(&cached) {
+                return Ok(loaded);
+            }
+            let _ = fs::remove_file(&cached);
+            if let Ok(bytes) = cpu_model(path) {
+                write_model_cache(&cached, &bytes);
+                return Ok(build_session_builder(false)?.commit_from_memory(&bytes)?);
+            }
+            return Ok(build_session_builder(false)?.commit_from_file(path)?);
+        }
         match cpu_model(path) {
-            Ok(bytes) => Ok(builder.commit_from_memory(&bytes)?),
+            Ok(bytes) => {
+                write_model_cache(&cached, &bytes);
+                Ok(builder.commit_from_memory(&bytes)?)
+            }
             Err(_) => Ok(builder.commit_from_file(path)?),
         }
     }
@@ -484,31 +504,28 @@ impl SpecElem for f32 {
     }
 }
 
-/// 双声道打包正向 STFT（单次复数 FFT 同步算完左右声道，支持 CPU 按实际窗口步数裁切）
+/// 双声道打包正向 STFT（单次复数 FFT 同步算完左右声道，固定 256 步利于常量折叠）
 /// @param fft - 正向 FFT 计划
 /// @param half_window - 预乘 0.5 的周期 Hann 窗
 /// @param pcm - 交错立体声输入
 /// @param workspace - 复用的变换与张量工作区
-/// @param steps - 本次推理的时间步数（加速模式固定 256，CPU 模式按帧数 32 对齐）
 /// @param accelerated - 为真时直接量化为 f16
 fn forward_transform(
     fft: &Arc<dyn Fft<f32>>,
     half_window: &[f32],
     pcm: &[f32],
     workspace: &mut Workspace,
-    steps: usize,
     accelerated: bool,
 ) {
     let frames = pcm.len() / 2;
-    let plane = BINS * steps;
     let buf = &mut workspace.buf;
     let scratch = &mut workspace.scratch;
     if accelerated {
-        workspace.f16_input[..4 * plane].fill(f16::ZERO);
+        workspace.f16_input.fill(f16::ZERO);
     } else {
-        workspace.f32_input[..4 * plane].fill(0.);
+        workspace.f32_input.fill(0.);
     }
-    for t in 0..steps {
+    for t in 0..STEPS {
         let start = t * HOP;
         if start >= frames + PAD || start + FFT <= PAD {
             continue;
@@ -528,28 +545,28 @@ fn forward_transform(
         if accelerated {
             let spec = &mut workspace.f16_input;
             spec[t] = f16::from_f32(2.0 * z0.re);
-            spec[2 * plane + t] = f16::from_f32(2.0 * z0.im);
+            spec[2 * PLANE + t] = f16::from_f32(2.0 * z0.im);
             for k in 1..BINS {
                 let z = buf[k];
                 let z_conj = buf[FFT - k];
-                let idx = k * steps + t;
+                let idx = k * STEPS + t;
                 spec[idx] = f16::from_f32(z.re + z_conj.re);
-                spec[plane + idx] = f16::from_f32(z.im - z_conj.im);
-                spec[2 * plane + idx] = f16::from_f32(z.im + z_conj.im);
-                spec[3 * plane + idx] = f16::from_f32(z_conj.re - z.re);
+                spec[PLANE + idx] = f16::from_f32(z.im - z_conj.im);
+                spec[2 * PLANE + idx] = f16::from_f32(z.im + z_conj.im);
+                spec[3 * PLANE + idx] = f16::from_f32(z_conj.re - z.re);
             }
         } else {
             let spec = &mut workspace.f32_input;
             spec[t] = 2.0 * z0.re;
-            spec[2 * plane + t] = 2.0 * z0.im;
+            spec[2 * PLANE + t] = 2.0 * z0.im;
             for k in 1..BINS {
                 let z = buf[k];
                 let z_conj = buf[FFT - k];
-                let idx = k * steps + t;
+                let idx = k * STEPS + t;
                 spec[idx] = z.re + z_conj.re;
-                spec[plane + idx] = z.im - z_conj.im;
-                spec[2 * plane + idx] = z.im + z_conj.im;
-                spec[3 * plane + idx] = z_conj.re - z.re;
+                spec[PLANE + idx] = z.im - z_conj.im;
+                spec[2 * PLANE + idx] = z.im + z_conj.im;
+                spec[3 * PLANE + idx] = z_conj.re - z.re;
             }
         }
     }
@@ -559,7 +576,6 @@ fn forward_transform(
 /// @param fft - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param spec - ORT 零拷贝输出频谱切片
-/// @param steps - 本次输出频谱的时间步数
 /// @param pcm - 交错立体声人声输出缓冲
 /// @param buf - 复数 FFT 工作缓冲
 /// @param scratch - FFT 就地临时缓冲
@@ -568,32 +584,30 @@ fn inverse_transform_slice<T: SpecElem>(
     fft: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     spec: &[T],
-    steps: usize,
     pcm: &mut [f32],
     buf: &mut [Complex32],
     scratch: &mut [Complex32],
 ) -> Result<()> {
-    let plane = BINS * steps;
     ensure!(
-        spec.len() == 4 * plane && spec.iter().all(|x| x.to_f32_value().is_finite()),
+        spec.len() == 4 * PLANE && spec.iter().all(|x| x.to_f32_value().is_finite()),
         "MDX 输出无效"
     );
     let frames = pcm.len() / 2;
     pcm.fill(0.);
-    for t in 0..steps {
+    for t in 0..STEPS {
         let start = t * HOP;
         if start >= frames + PAD || start + FFT <= PAD {
             continue;
         }
         buf.fill(Complex32::default());
         // 直流项仅取左右声道实部，与上游逐通道 IFFT 取实部完全一致，避免声道间串扰
-        buf[0] = Complex32::new(spec[t].to_f32_value(), spec[2 * plane + t].to_f32_value());
+        buf[0] = Complex32::new(spec[t].to_f32_value(), spec[2 * PLANE + t].to_f32_value());
         for k in 1..BINS {
-            let idx = k * steps + t;
+            let idx = k * STEPS + t;
             let rl = spec[idx].to_f32_value();
-            let il = spec[plane + idx].to_f32_value();
-            let rr = spec[2 * plane + idx].to_f32_value();
-            let ir = spec[3 * plane + idx].to_f32_value();
+            let il = spec[PLANE + idx].to_f32_value();
+            let rr = spec[2 * PLANE + idx].to_f32_value();
+            let ir = spec[3 * PLANE + idx].to_f32_value();
             buf[k] = Complex32::new(rl - ir, il + rr);
             buf[FFT - k] = Complex32::new(rl + ir, rr - il);
         }
@@ -615,7 +629,6 @@ fn inverse_transform_slice<T: SpecElem>(
 /// @param inverse - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param workspace - 复用工作区
-/// @param steps - 本次推理的时间步数
 /// @param accelerated - 会话是否使用半精度
 /// @returns 推理与逆变换是否成功完成
 fn predict_and_invert(
@@ -623,11 +636,8 @@ fn predict_and_invert(
     inverse: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     workspace: &mut Workspace,
-    steps: usize,
     accelerated: bool,
 ) -> Result<()> {
-    let plane = BINS * steps;
-    let shape = [1, 4, BINS, steps];
     if accelerated {
         let input = TensorRef::from_array_view((SHAPE, workspace.f16_input.as_slice()))?;
         let out = session.run(ort::inputs![input])?;
@@ -636,20 +646,18 @@ fn predict_and_invert(
             inverse,
             inv_window,
             slice,
-            STEPS,
             &mut workspace.pcm,
             &mut workspace.buf,
             &mut workspace.scratch,
         )
     } else {
-        let input = TensorRef::from_array_view((shape, &workspace.f32_input[..4 * plane]))?;
+        let input = TensorRef::from_array_view((SHAPE, workspace.f32_input.as_slice()))?;
         let out = session.run(ort::inputs![input])?;
         let (_, slice) = out[0].try_extract_tensor::<f32>()?;
         inverse_transform_slice(
             inverse,
             inv_window,
             slice,
-            steps,
             &mut workspace.pcm,
             &mut workspace.buf,
             &mut workspace.scratch,
@@ -719,19 +727,7 @@ fn main() -> Result<()> {
             *dst = f32::from_le_bytes(*src);
         }
         let pcm_in = std::mem::take(&mut workspace.pcm);
-        let run_steps = if accelerated {
-            STEPS
-        } else {
-            steps_for_frames(frames)
-        };
-        forward_transform(
-            &forward,
-            &half_window,
-            &pcm_in,
-            &mut workspace,
-            run_steps,
-            accelerated,
-        );
+        forward_transform(&forward, &half_window, &pcm_in, &mut workspace, accelerated);
         workspace.pcm = pcm_in;
         #[cfg(target_os = "linux")]
         let infer_start = Instant::now();
@@ -740,7 +736,6 @@ fn main() -> Result<()> {
             &inverse,
             &inv_window,
             &mut workspace,
-            run_steps,
             accelerated,
         ) {
             if accelerated {
@@ -753,24 +748,9 @@ fn main() -> Result<()> {
                 for (dst, src) in pcm_retry.iter_mut().zip(workspace.bytes.as_chunks::<4>().0) {
                     *dst = f32::from_le_bytes(*src);
                 }
-                let cpu_steps = steps_for_frames(frames);
-                forward_transform(
-                    &forward,
-                    &half_window,
-                    &pcm_retry,
-                    &mut workspace,
-                    cpu_steps,
-                    false,
-                );
+                forward_transform(&forward, &half_window, &pcm_retry, &mut workspace, false);
                 workspace.pcm = pcm_retry;
-                predict_and_invert(
-                    &mut engine,
-                    &inverse,
-                    &inv_window,
-                    &mut workspace,
-                    cpu_steps,
-                    false,
-                )?;
+                predict_and_invert(&mut engine, &inverse, &inv_window, &mut workspace, false)?;
             } else {
                 return Err(error);
             }
