@@ -192,13 +192,13 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
   );
 
   /**
-   * 横屏沉浸景深遮罩亮度自适应系数（Apple Music Next v11 实机标定）：
-   * 深暗封面（<= 90）保持满浓度 1.00，浅粉/纯白封面（>= 195）平滑降至 0.34，跨域无法采样取折中 0.55
+   * 横屏沉浸景深遮罩亮度自适应系数（结合 v11 实机标定与带亮拱门深棕封面校正）：
+   * 深暗/中暗封面（<= 122）保持满浓度 1.00，浅粉/纯白封面（>= 198）平滑降至 0.34，跨域无法采样取折中 0.55
    */
   const landscapeScrimFactor = computed(() => {
     const lum = overallLuminance255.value;
     if (lum === null) return 0.55;
-    const t = Math.min(1, Math.max(0, (lum - 90) / 105));
+    const t = Math.min(1, Math.max(0, (lum - 122) / 76));
     return Math.max(0.34, 1 - 0.66 * t);
   });
 

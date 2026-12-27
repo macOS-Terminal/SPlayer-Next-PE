@@ -85,8 +85,8 @@ const sliderVibrancyVars = computed(() => {
   const b = brightCoverFactor.value;
   return {
     "--apple-slider-track-alpha": (0.16 - 0.03 * b).toFixed(3),
-    "--apple-slider-fill-alpha": (0.31 - 0.08 * b).toFixed(3),
-    "--apple-slider-fill-active-alpha": (0.4 - 0.09 * b).toFixed(3),
+    "--apple-slider-fill-alpha": (0.3 - 0.08 * b).toFixed(3),
+    "--apple-slider-fill-active-alpha": (0.39 - 0.09 * b).toFixed(3),
     "--apple-slider-aux-alpha": (0.44 - 0.06 * b).toFixed(3),
   };
 });
@@ -442,7 +442,7 @@ const {
           ? !props.controlsOnly
             ? 'mt-[clamp(20px,3.2vh,34px)]'
             : ''
-          : 'mt-[clamp(14px,2.8vh,28px)]'
+          : 'mt-[clamp(12px,2.0vh,21px)]'
       "
     >
       <SSlider
@@ -451,8 +451,8 @@ const {
         :min="0"
         :max="duration"
         :step="100"
-        :track-height="props.portrait ? 7 : 6"
-        :hover-track-height="props.portrait ? 10 : 9"
+        :track-height="props.portrait ? 7.5 : 7.5"
+        :hover-track-height="props.portrait ? 10 : 10"
         class="apple-cover-slider apple-cover-slider--progress -my-[4px]"
         hide-thumb
         cover
@@ -613,7 +613,7 @@ const {
     <!-- 横屏播放控制（收紧切歌 SVG 纵向空白，按正版 iPadOS 实测比例精确对齐 5 键尺寸与上下间距） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(8px,1.5vh,16px)] px-[clamp(4px,1.0vw,14px)] flex items-center justify-between text-white"
+      class="mt-[clamp(13px,2.45vh,25px)] px-[clamp(4px,1.0vw,14px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"
@@ -706,7 +706,7 @@ const {
       </SButton>
     </div>
 
-    <!-- 音量（外框与上方进度条 100% 等宽齐平，增大喇叭与轨道间距使横屏轨道约占进度条宽 85%，左右喇叭锁定原生纵横比） -->
+    <!-- 音量（外框与上方进度条 100% 等宽齐平，两侧间隙对称，横屏轨道约占进度条宽 84%，纵向对齐 y≈85%–85.5%） -->
     <div
       v-if="!props.headerOnly"
       class="w-full flex items-center"
@@ -716,7 +716,7 @@ const {
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
               'gap-[clamp(13px,3.6vw,18px)]',
             ]
-          : 'mt-[clamp(16px,3.3vh,34px)] gap-[clamp(14px,1.9vw,26px)]'
+          : 'mt-[clamp(24px,4.8vh,46px)] gap-[clamp(14px,1.70vw,23px)]'
       "
     >
       <IconSpAmSpeaker
@@ -728,8 +728,8 @@ const {
         :min="0"
         :max="1"
         :step="0.01"
-        :track-height="props.portrait ? 7 : 6"
-        :hover-track-height="props.portrait ? 10 : 9"
+        :track-height="props.portrait ? 7 : 6.8"
+        :hover-track-height="props.portrait ? 9.5 : 9"
         class="apple-cover-slider apple-cover-slider--volume flex-1 min-w-0"
         hide-thumb
         cover
@@ -784,7 +784,7 @@ const {
 }
 
 .apple-cover-slider.s-slider .s-slider-fill {
-  background-color: rgba(255, 255, 255, var(--apple-slider-fill-alpha, 0.31)) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-alpha, 0.3)) !important;
   mix-blend-mode: plus-lighter;
   transition:
     height 280ms ease-out,
@@ -793,7 +793,7 @@ const {
 
 .apple-cover-slider.s-slider:hover .s-slider-fill,
 .apple-cover-slider.s-slider:active .s-slider-fill {
-  background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.4)) !important;
+  background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.39)) !important;
 }
 
 .apple-vibrant-badge,
@@ -872,25 +872,25 @@ const {
   }
 }
 
-/* 左右喇叭严格锁定 SVG 原生宽高比（0.75:1 / 1.3125:1），消除竖屏小喇叭横向压扁并共享辅助透色 */
+/* 左右喇叭锁定新版饱满 SVG 原生宽高比（13:16 = 0.8125 / 24:16 = 1.5），清晰呈现 3 道声波并共享辅助透色 */
 .apple-speaker--landscape {
-  --spk-h: clamp(12px, 1.55vh, 14px);
+  --spk-h: clamp(14.5px, 1.82vh, 17px);
 }
 
 .apple-speaker--portrait {
-  --spk-h: clamp(14px, min(3.7vw, 1.7vh), 16px);
+  --spk-h: clamp(14.5px, min(3.9vw, 1.8vh), 17px);
 }
 
 .apple-speaker-low {
   height: var(--spk-h);
-  width: calc(var(--spk-h) * 0.75);
+  width: calc(var(--spk-h) * 0.8125);
   color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
   transition: color 380ms ease;
 }
 
 .apple-speaker-high {
   height: var(--spk-h);
-  width: calc(var(--spk-h) * 1.3125);
+  width: calc(var(--spk-h) * 1.5);
   color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
   transition: color 380ms ease;
 }

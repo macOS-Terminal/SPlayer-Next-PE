@@ -103,15 +103,30 @@ const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover 
 const { brightCoverFactor, landscapeScrimFactor, darkTintRgb } =
   useCoverBottomLuminance(blurCoverSrc);
 
-/** 横屏全屏无裁切景深压暗层样式（合入 v11 封面亮度自适应标定：深暗封面保深邃，浅粉/纯白封面降至 0.34 还原实机亮度，同时保留封面派生主暗色相） */
+/** 横屏全屏无裁切景深压暗层样式（合入 v11 封面亮度自适应标定：深暗封面保深邃暗咖啡，浅粉/纯白封面降至 0.34 保持通透，保留封面主暗色相） */
 const landscapeDepthScrimStyle = computed(() => {
   const rgb = darkTintRgb.value;
   const k = landscapeScrimFactor.value;
   return {
     background: [
-      `linear-gradient(to right, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 38%, rgba(${rgb}, ${(0.24 * k).toFixed(4)}) 52%, rgba(${rgb}, ${(0.44 * k).toFixed(4)}) 72%, rgba(${rgb}, ${(0.54 * k).toFixed(4)}) 100%)`,
-      `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 50%, rgba(${rgb}, ${(0.12 * k).toFixed(4)}) 62%, rgba(${rgb}, ${(0.26 * k).toFixed(4)}) 76%, rgba(${rgb}, ${(0.42 * k).toFixed(4)}) 100%)`,
+      `linear-gradient(to right, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 42%, rgba(${rgb}, ${(0.22 * k).toFixed(4)}) 56%, rgba(${rgb}, ${(0.44 * k).toFixed(4)}) 76%, rgba(${rgb}, ${(0.56 * k).toFixed(4)}) 100%)`,
+      `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 52%, rgba(${rgb}, ${(0.12 * k).toFixed(4)}) 62%, rgba(${rgb}, ${(0.32 * k).toFixed(4)}) 74%, rgba(${rgb}, ${(0.48 * k).toFixed(4)}) 100%)`,
     ].join(", "),
+  };
+});
+
+/** 歌名/进度条下半区全屏柔化收敛压暗层（叠于封面与柔焦之上、控件之下，全屏 inset: 0 无局部盒边界） */
+const landscapeBottomToneScrimStyle = computed(() => {
+  const rgb = darkTintRgb.value;
+  const k = landscapeScrimFactor.value;
+  const bright = brightCoverFactor.value;
+  // 从 y=54%（歌名上缘附近）开始平滑压暗，保留歌名背后通透暖金毛玻璃光晕，在进度条处（y=68%）无缝沉入深琥珀底
+  const a60 = (0.16 * k + 0.08 * bright).toFixed(4);
+  const a66 = (0.38 * k + 0.14 * bright).toFixed(4);
+  const a72 = (0.54 * k + 0.2 * bright).toFixed(4);
+  const a100 = (0.46 * k + 0.24 * bright).toFixed(4);
+  return {
+    background: `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 54%, rgba(${rgb}, ${a60}) 60%, rgba(${rgb}, ${a66}) 65.5%, rgba(${rgb}, ${a72}) 71.5%, rgba(${rgb}, ${a100}) 100%)`,
   };
 });
 
@@ -132,7 +147,7 @@ const landscapeVars = computed(() => ({
   "--apple-col-w": landscapeImmersive.value
     ? "min(41.4vw, 68vh)"
     : "min(46vh, 36vw, max(160px, calc(100vh - var(--apple-controls-h) - 140px)))",
-  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 210}px`,
+  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 275}px`,
 }));
 
 onBeforeUnmount(() => {
@@ -404,14 +419,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 浅亮封面全屏（inset: 0）轻柔同源色底区文字可读性补暗层（与 v11 浅色亮度标定配合，仅温和托住白字与滑条而不压暗右侧歌词区） -->
+      <!-- 全屏（inset: 0）下半区同源色柔化收敛层（y=50%→100% 长缓动无硬边，既护住歌名与浅亮封面对比度又让进度条底色温润深沉） -->
       <div
         v-if="landscapeImmersive"
-        class="pointer-events-none absolute inset-0 transition-opacity duration-500"
-        :style="{
-          opacity: brightCoverFactor,
-          background: `linear-gradient(to bottom, rgba(${darkTintRgb}, 0) 0%, rgba(${darkTintRgb}, 0) 48%, rgba(${darkTintRgb}, 0.08) 62%, rgba(${darkTintRgb}, 0.16) 78%, rgba(${darkTintRgb}, 0.2) 100%)`,
-        }"
+        class="pointer-events-none absolute inset-0 transition-[background] duration-500"
+        :style="landscapeBottomToneScrimStyle"
         aria-hidden="true"
       />
 
@@ -600,12 +612,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面保持居中比例与顶部拱顶构图，容器底边留出归零余量彻底杜绝底缘硬切 */
+/* 横屏沉浸封面保持居中比例与顶部拱顶构图，底边落至进度条上方与光学毛玻璃层无缝衔接 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
   width: var(--apple-imm-w);
-  height: min(69vh, calc(var(--apple-imm-w) * 1.18));
+  height: min(69.5vh, calc(var(--apple-imm-w) * 1.22));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -627,73 +639,70 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 /* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩：
-   - 左 0%→11%（~5vw）从 0 平滑升起，彻底消除亮色封面 x≈3.8% 左缘硬竖杠；
-   - 右 75%→99.5%（~11.5vw）提前宽缓衰减并早于容器右缘归零，无缝衔接底层双级柔焦消除 x≈46.5% 卡片硬边；
-   - 底 68%→97%（y≈47%→64%）早于歌手名与容器底缘完全归零，彻底化开木椅竖条与衬衫褶皱 */
+   - 顶 0%→73%（y≈0%→50.7vh）全程保持 100% 锐利饱和，保留完整拱顶、人物大衣与中段长椅清晰度；
+   - 左 0%→13.5% 平滑缓动衔接全局流体底，x≈0%→3.5% 纯净无模糊外溢；
+   - 右 58%→96% 十段宽缓柔出，在触达容器右缘前平滑归零，配合底层光学柔焦自然融入 AMLL 背景；
+   - 底 73%→89%（y≈50.7vh→61.9vh）紧贴歌名上缘平滑切入底层 17px 光学毛玻璃，彻底化开木椅竖条与衣褶且不提前发糊 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.04) 1.6%,
-      rgba(0, 0, 0, 0.16) 3.4%,
-      rgba(0, 0, 0, 0.38) 5.2%,
-      rgba(0, 0, 0, 0.66) 7%,
-      rgba(0, 0, 0, 0.88) 8.6%,
-      rgba(0, 0, 0, 0.97) 9.8%,
-      rgba(0, 0, 0, 1) 11%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.94) 79.5%,
-      rgba(0, 0, 0, 0.8) 84%,
-      rgba(0, 0, 0, 0.58) 88.2%,
-      rgba(0, 0, 0, 0.34) 92%,
-      rgba(0, 0, 0, 0.15) 95.2%,
-      rgba(0, 0, 0, 0.04) 97.8%,
-      rgba(0, 0, 0, 0) 99.5%
+      rgba(0, 0, 0, 0.03) 2%,
+      rgba(0, 0, 0, 0.12) 4%,
+      rgba(0, 0, 0, 0.28) 6%,
+      rgba(0, 0, 0, 0.5) 8%,
+      rgba(0, 0, 0, 0.74) 10%,
+      rgba(0, 0, 0, 0.91) 11.8%,
+      rgba(0, 0, 0, 1) 13.5%,
+      rgba(0, 0, 0, 1) 58%,
+      rgba(0, 0, 0, 0.94) 65%,
+      rgba(0, 0, 0, 0.8) 72%,
+      rgba(0, 0, 0, 0.56) 78.5%,
+      rgba(0, 0, 0, 0.32) 84%,
+      rgba(0, 0, 0, 0.13) 89%,
+      rgba(0, 0, 0, 0.03) 93%,
+      rgba(0, 0, 0, 0) 96%
     ),
     linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0.94) 0%,
-      rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 68%,
-      rgba(0, 0, 0, 0.88) 73.5%,
-      rgba(0, 0, 0, 0.66) 79%,
-      rgba(0, 0, 0, 0.4) 84.5%,
-      rgba(0, 0, 0, 0.18) 89.5%,
-      rgba(0, 0, 0, 0.05) 93.5%,
-      rgba(0, 0, 0, 0) 97%
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 73%,
+      rgba(0, 0, 0, 0.86) 77%,
+      rgba(0, 0, 0, 0.56) 80.5%,
+      rgba(0, 0, 0, 0.24) 84%,
+      rgba(0, 0, 0, 0.06) 87%,
+      rgba(0, 0, 0, 0) 89%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.04) 1.6%,
-      rgba(0, 0, 0, 0.16) 3.4%,
-      rgba(0, 0, 0, 0.38) 5.2%,
-      rgba(0, 0, 0, 0.66) 7%,
-      rgba(0, 0, 0, 0.88) 8.6%,
-      rgba(0, 0, 0, 0.97) 9.8%,
-      rgba(0, 0, 0, 1) 11%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.94) 79.5%,
-      rgba(0, 0, 0, 0.8) 84%,
-      rgba(0, 0, 0, 0.58) 88.2%,
-      rgba(0, 0, 0, 0.34) 92%,
-      rgba(0, 0, 0, 0.15) 95.2%,
-      rgba(0, 0, 0, 0.04) 97.8%,
-      rgba(0, 0, 0, 0) 99.5%
+      rgba(0, 0, 0, 0.03) 2%,
+      rgba(0, 0, 0, 0.12) 4%,
+      rgba(0, 0, 0, 0.28) 6%,
+      rgba(0, 0, 0, 0.5) 8%,
+      rgba(0, 0, 0, 0.74) 10%,
+      rgba(0, 0, 0, 0.91) 11.8%,
+      rgba(0, 0, 0, 1) 13.5%,
+      rgba(0, 0, 0, 1) 58%,
+      rgba(0, 0, 0, 0.94) 65%,
+      rgba(0, 0, 0, 0.8) 72%,
+      rgba(0, 0, 0, 0.56) 78.5%,
+      rgba(0, 0, 0, 0.32) 84%,
+      rgba(0, 0, 0, 0.13) 89%,
+      rgba(0, 0, 0, 0.03) 93%,
+      rgba(0, 0, 0, 0) 96%
     ),
     linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0.94) 0%,
-      rgba(0, 0, 0, 1) 2.5%,
-      rgba(0, 0, 0, 1) 68%,
-      rgba(0, 0, 0, 0.88) 73.5%,
-      rgba(0, 0, 0, 0.66) 79%,
-      rgba(0, 0, 0, 0.4) 84.5%,
-      rgba(0, 0, 0, 0.18) 89.5%,
-      rgba(0, 0, 0, 0.05) 93.5%,
-      rgba(0, 0, 0, 0) 97%
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 73%,
+      rgba(0, 0, 0, 0.86) 77%,
+      rgba(0, 0, 0, 0.56) 80.5%,
+      rgba(0, 0, 0, 0.24) 84%,
+      rgba(0, 0, 0, 0.06) 87%,
+      rgba(0, 0, 0, 0) 89%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
@@ -715,9 +724,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   left: calc(50vw - var(--apple-col-w) / 2);
 }
 
-/* 上提左栏播控重心对齐正版 iPadOS（歌名 ~59.5%–61.5%、歌手 ~62.5%–64.5%、进度条 ~67.5%–68%、播控 ~76.5%、音量 ~84.5%） */
+/* 严格对齐正版 iPadOS 左栏播控纵坐标（歌名 59.4%..61.6%、歌手 62.7%..65.0%、进度条 68.2%、播控 76.8%、音量 85.2%） */
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(88px, 14.8vh, 150px) - var(--apple-controls-h));
+  top: calc(100vh - clamp(66px, 11.4vh, 115px) - var(--apple-controls-h));
 }
 
 [data-reduced-motion="true"] {
