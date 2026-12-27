@@ -2,15 +2,19 @@ import type { MaybeRefOrGetter } from "vue";
 
 /** 有界封面底区采样缓存上限，防止模块级 Map 随切歌无限增长 */
 const MAX_LUMINANCE_CACHE = 32;
-/** 采样离屏画布尺寸（仅 24px 复用，切歌一次性计算） */
-const SAMPLE_SIZE = 24;
+/** 采样离屏画布尺寸（32px 复用，切歌一次性计算，与 v11 标定口径一致） */
+const SAMPLE_SIZE = 32;
 /** 默认回退底区亮度（常规暗/中饱和度封面） */
 const DEFAULT_LUMINANCE = 0.3;
 /** 默认回退暗调色相（深暖暗棕） */
 const DEFAULT_DARK_TINT_RGB = "18, 12, 10";
 
 interface CoverToneSample {
+  /** 底部 42% 控制区平均相对亮度（0~1） */
   luminance: number;
+  /** 全图平均感知亮度（0~255），跨域无法采样时为 null */
+  overallLuminance255: number | null;
+  /** 从封面彩度加权派生的深暗基底色（r, g, b） */
   darkTintRgb: string;
 }
 
@@ -57,9 +61,9 @@ const deriveDarkTintRgb = (avgR: number, avgG: number, avgB: number): string => 
 };
 
 /**
- * 从已解码封面缩略图一次采样底区 42% 相对感知亮度与全图主暗色相
+ * 从已解码封面缩略图一次采样底区 42% 相对感知亮度、全图平均亮度（0~255）与主暗色相
  * @param image - 已解码的封面图像元素
- * @returns 底区感知亮度与派生暗调 RGB 字符串
+ * @returns 底区感知亮度、全图平均亮度及派生暗调 RGB 字符串
  */
 const measureCoverTone = (image: HTMLImageElement): CoverToneSample => {
   if (!sampleCanvas) {
@@ -69,7 +73,11 @@ const measureCoverTone = (image: HTMLImageElement): CoverToneSample => {
     sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
   }
   if (!sampleCtx) {
-    return { luminance: DEFAULT_LUMINANCE, darkTintRgb: DEFAULT_DARK_TINT_RGB };
+    return {
+      luminance: DEFAULT_LUMINANCE,
+      overallLuminance255: null,
+      darkTintRgb: DEFAULT_DARK_TINT_RGB,
+    };
   }
   try {
     sampleCtx.clearRect(0, 0, SAMPLE_SIZE, SAMPLE_SIZE);
@@ -78,6 +86,8 @@ const measureCoverTone = (image: HTMLImageElement): CoverToneSample => {
     const bottomStartRow = Math.floor(SAMPLE_SIZE * 0.58);
     let bottomLumSum = 0;
     let bottomCount = 0;
+    let fullLum255Sum = 0;
+    let fullCount = 0;
     let tintRSum = 0;
     let tintGSum = 0;
     let tintBSum = 0;
@@ -86,12 +96,15 @@ const measureCoverTone = (image: HTMLImageElement): CoverToneSample => {
     for (let y = 0; y < SAMPLE_SIZE; y++) {
       for (let x = 0; x < SAMPLE_SIZE; x++) {
         const idx = (y * SAMPLE_SIZE + x) * 4;
+        if (data[idx + 3] < 16) continue;
         const r = data[idx];
         const g = data[idx + 1];
         const b = data[idx + 2];
-        const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const lum255 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        fullLum255Sum += lum255;
+        fullCount++;
         if (y >= bottomStartRow) {
-          bottomLumSum += lum;
+          bottomLumSum += lum255 / 255;
           bottomCount++;
         }
         // 给有彩度像素更高权重，避免大面积白底拉灰主暗色相
@@ -105,24 +118,30 @@ const measureCoverTone = (image: HTMLImageElement): CoverToneSample => {
     }
 
     const luminance = bottomCount > 0 ? bottomLumSum / bottomCount : DEFAULT_LUMINANCE;
+    const overallLuminance255 = fullCount > 0 ? fullLum255Sum / fullCount : null;
     const darkTintRgb =
       tintWeight > 0
         ? deriveDarkTintRgb(tintRSum / tintWeight, tintGSum / tintWeight, tintBSum / tintWeight)
         : DEFAULT_DARK_TINT_RGB;
-    return { luminance, darkTintRgb };
+    return { luminance, overallLuminance255, darkTintRgb };
   } catch {
-    return { luminance: DEFAULT_LUMINANCE, darkTintRgb: DEFAULT_DARK_TINT_RGB };
+    return {
+      luminance: DEFAULT_LUMINANCE,
+      overallLuminance255: null,
+      darkTintRgb: DEFAULT_DARK_TINT_RGB,
+    };
   }
 };
 
 /**
- * 采样当前曲目 300px 封面缩略图的底区感知亮度与派生主暗色相，
- * 供进度/音量条浅色自适应及全屏景深压暗层保持封面色相一致
+ * 采样当前曲目 300px 封面缩略图的底区亮度、全图亮度与派生主暗色相，
+ * 供横屏景深遮罩按 v11 标定自适应浓度及滑条/托底在浅亮封面上平滑兜底
  * @param coverSrc - 封面缩略图地址（响应式引用或 getter）
- * @returns 底区感知亮度、浅色封面兜底系数（0~1）与派生暗调 RGB 字符串
+ * @returns 底区感知亮度、浅色兜底系数、v11 横屏景深遮罩系数与派生暗调 RGB
  */
 export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
   const luminance = ref(DEFAULT_LUMINANCE);
+  const overallLuminance255 = ref<number | null>(null);
   const darkTintRgb = ref(DEFAULT_DARK_TINT_RGB);
   let requestToken = 0;
 
@@ -132,6 +151,7 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
       const token = ++requestToken;
       if (!src) {
         luminance.value = DEFAULT_LUMINANCE;
+        overallLuminance255.value = null;
         darkTintRgb.value = DEFAULT_DARK_TINT_RGB;
         return;
       }
@@ -140,6 +160,7 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
         sampleCache.delete(src);
         sampleCache.set(src, cached);
         luminance.value = cached.luminance;
+        overallLuminance255.value = cached.overallLuminance255;
         darkTintRgb.value = cached.darkTintRgb;
         return;
       }
@@ -151,11 +172,13 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
         const measured = measureCoverTone(img);
         cacheSample(src, measured);
         luminance.value = measured.luminance;
+        overallLuminance255.value = measured.overallLuminance255;
         darkTintRgb.value = measured.darkTintRgb;
       };
       img.onerror = () => {
         if (token !== requestToken) return;
         luminance.value = DEFAULT_LUMINANCE;
+        overallLuminance255.value = null;
         darkTintRgb.value = DEFAULT_DARK_TINT_RGB;
       };
       img.src = src;
@@ -168,5 +191,16 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
     Math.max(0, Math.min(1, (luminance.value - 0.54) / 0.28)),
   );
 
-  return { luminance, brightCoverFactor, darkTintRgb };
+  /**
+   * 横屏沉浸景深遮罩亮度自适应系数（Apple Music Next v11 实机标定）：
+   * 深暗封面（<= 90）保持满浓度 1.00，浅粉/纯白封面（>= 195）平滑降至 0.34，跨域无法采样取折中 0.55
+   */
+  const landscapeScrimFactor = computed(() => {
+    const lum = overallLuminance255.value;
+    if (lum === null) return 0.55;
+    const t = Math.min(1, Math.max(0, (lum - 90) / 105));
+    return Math.max(0.34, 1 - 0.66 * t);
+  });
+
+  return { luminance, brightCoverFactor, landscapeScrimFactor, darkTintRgb };
 };

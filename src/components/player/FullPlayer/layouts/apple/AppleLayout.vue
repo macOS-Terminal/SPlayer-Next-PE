@@ -100,19 +100,18 @@ const getLandscapeControls = (): HTMLElement | null => landscapeControlsRef.valu
 
 /** 沉浸封面渐进模糊层所用的 300px 缩略图 */
 const blurCoverSrc = computed(() => (media.track ?? status.currentTrack)?.cover ?? "");
-const { brightCoverFactor, darkTintRgb } = useCoverBottomLuminance(blurCoverSrc);
+const { brightCoverFactor, landscapeScrimFactor, darkTintRgb } =
+  useCoverBottomLuminance(blurCoverSrc);
 
-/** 横屏全屏无裁切景深压暗层样式（使用当前封面派生的主暗色相，浅亮封面温润压暗且不发死灰） */
+/** 横屏全屏无裁切景深压暗层样式（合入 v11 封面亮度自适应标定：深暗封面保深邃，浅粉/纯白封面降至 0.34 还原实机亮度，同时保留封面派生主暗色相） */
 const landscapeDepthScrimStyle = computed(() => {
   const rgb = darkTintRgb.value;
-  const bright = brightCoverFactor.value;
-  // 右半屏保留封面色相：浅亮封面减轻压暗避免左亮粉右死灰，深色封面维持深邃暗棕
-  const rightMid = (0.14 - 0.04 * bright).toFixed(3);
-  const rightFar = (0.34 - 0.09 * bright).toFixed(3);
-  const rightEdge = (0.44 - 0.1 * bright).toFixed(3);
-  // 下半区（y: 44%→100% 全宽贯通无硬边）：保持平稳暗场，浅亮封面文字对比度由上层同源色托底单独负责防重复叠暗
+  const k = landscapeScrimFactor.value;
   return {
-    background: `linear-gradient(to right, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 40%, rgba(${rgb}, ${rightMid}) 56%, rgba(${rgb}, ${rightFar}) 76%, rgba(${rgb}, ${rightEdge}) 100%), linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 44%, rgba(${rgb}, 0.05) 54%, rgba(${rgb}, 0.14) 65%, rgba(${rgb}, 0.25) 78%, rgba(${rgb}, 0.35) 100%)`,
+    background: [
+      `linear-gradient(to right, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 38%, rgba(${rgb}, ${(0.24 * k).toFixed(4)}) 52%, rgba(${rgb}, ${(0.44 * k).toFixed(4)}) 72%, rgba(${rgb}, ${(0.54 * k).toFixed(4)}) 100%)`,
+      `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 50%, rgba(${rgb}, ${(0.12 * k).toFixed(4)}) 62%, rgba(${rgb}, ${(0.26 * k).toFixed(4)}) 76%, rgba(${rgb}, ${(0.42 * k).toFixed(4)}) 100%)`,
+    ].join(", "),
   };
 });
 
@@ -405,13 +404,13 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 浅亮封面全屏（inset: 0）柔化同源色底区文字可读性补暗层（仅浅亮封面平滑介入，绝无 54%/56% 盒边界或发灰横条） -->
+      <!-- 浅亮封面全屏（inset: 0）轻柔同源色底区文字可读性补暗层（与 v11 浅色亮度标定配合，仅温和托住白字与滑条而不压暗右侧歌词区） -->
       <div
         v-if="landscapeImmersive"
         class="pointer-events-none absolute inset-0 transition-opacity duration-500"
         :style="{
           opacity: brightCoverFactor,
-          background: `linear-gradient(to bottom, rgba(${darkTintRgb}, 0) 0%, rgba(${darkTintRgb}, 0) 44%, rgba(${darkTintRgb}, 0.12) 58%, rgba(${darkTintRgb}, 0.24) 74%, rgba(${darkTintRgb}, 0.28) 100%)`,
+          background: `linear-gradient(to bottom, rgba(${darkTintRgb}, 0) 0%, rgba(${darkTintRgb}, 0) 48%, rgba(${darkTintRgb}, 0.08) 62%, rgba(${darkTintRgb}, 0.16) 78%, rgba(${darkTintRgb}, 0.2) 100%)`,
         }"
         aria-hidden="true"
       />
