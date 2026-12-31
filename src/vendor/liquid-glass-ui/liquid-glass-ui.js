@@ -222,9 +222,8 @@
     return out;
   }
 
-  // Glasmio iOS 27 QuartzCore NativeGlassRefraction + NativeGlassEdges optical transfer:
-  // - Displacement: nativeGlassDisplacement(sd, 1/h, amount) = amount * (1 - sqrt(u * (2 - u)))
-  // - Specular rim: nativeHighlightStrip + nativeHighlightAngular + nativeHighlightBias(0.5) + nativeGaussianTail ring
+  // Glasmio iOS 27 QuartzCore Optical Engine (1-to-1 port of GlassSdf.kt, NativeGlassRefraction.kt,
+  // NavigationGlassGeometry.kt, NativeGlassEdges.kt, HighlightStyle.kt, NativeVibrantColorMatrix.kt)
   function nativeGaussianTail(val) {
     const x = clamp(val, -2.0, 2.0);
     const q = x * x;
@@ -233,8 +232,81 @@
   function nativeHighlightBias(cov, bias) {
     return cov / Math.max(1.0 + bias * (1.0 - cov), 0.000001);
   }
+  function nativeGlassDisplacement(sd, invH, signedAmt) {
+    if (invH <= 0.0 || signedAmt === 0.0) return 0.0;
+    const u = clamp(-sd * invH, 0.0, 1.0);
+    return signedAmt * (1.0 - clamp(Math.sqrt(Math.max(0.0, u * (2.0 - u))), 0.0, 1.0));
+  }
+  function nativeGlassRefractionWeight(sd, t0, t1, op) {
+    const w = t1 - t0;
+    const prog = w !== 0.0 ? clamp((sd - t0) / w, 0.0, 1.0) : (sd >= t1 ? 1.0 : 0.0);
+    return op * prog;
+  }
+  // GlassSdf.kt (iOS 27 AIR supercircle_sdf)
+  function glasmioBoundaryField(px, py, w, h, radius) {
+    const hx = w * 0.5, hy = h * 0.5;
+    const lx = px - hx, ly = py - hy;
+    const r = clamp(radius, 0.001, Math.min(hx, hy));
+    const expandedR = r * 1.5286649465560913;
+    const curvX = clamp(2.8915570351735034 - 1.4457785175867517 * (hx * 2.0) / expandedR, 0.0, 1.0);
+    const curvY = clamp(2.8915570351735034 - 1.4457785175867517 * (hy * 2.0) / expandedR, 0.0, 1.0);
+    const maxCurv = Math.max(curvX, curvY);
+    const baseR = expandedR + (r - expandedR) * maxCurv;
+    const ex = Math.abs(lx) - hx, ey = Math.abs(ly) - hy;
+    const cx = ex + baseR, cy = ey + baseR;
+    const interior = Math.min(Math.max(cx, cy), 0.0);
+    const zx = Math.max((ex + expandedR) / expandedR, 0.0);
+    const zy = Math.max((ey + expandedR) / expandedR, 0.0);
+    const largest = Math.max(zx, zy);
+    const t = largest > 0.0 ? clamp(Math.min(zx, zy) / largest, 0.0, 1.0) : 0.0;
+    const d = Math.hypot(zx, zy);
+    const poly = ((((-0.926054 * t + 3.15601) * t - 3.64122) * t + 1.26803) * t + 0.268531) * t * t;
+    const raw = d + 1.0 - 1.0 / (1.0 - poly * clamp(d, 0.0, 1.0));
+    const ax = Math.max(1.5286649465560913 * zx - 0.528665, 0.0);
+    const ay = Math.max(1.5286649465560913 * zy - 0.528665, 0.0);
+    const alt = 0.3458344340324402 + 0.6541655659675598 * Math.hypot(ax, ay);
+    const weight = clamp((zy > zx ? 1.0 : -1.0) * (t - 1.0) + 0.5, 0.0, 1.0);
+    const rx = raw + (alt - raw) * curvX;
+    const ry = raw + (alt - raw) * curvY;
+    const corrected = rx + (ry - rx) * weight;
+    const sd = interior + expandedR * (corrected - 1.0);
+    let pnx = Math.max(cx, 0.0), pny = Math.max(cy, 0.0);
+    const pnLen = Math.hypot(pnx, pny);
+    if (pnLen > 1e-6) { pnx /= pnLen; pny /= pnLen; }
+    else if (cx > cy) { pnx = 1.0; pny = 0.0; }
+    else { pnx = 0.0; pny = 1.0; }
+    const nx = pnx * (lx < 0.0 ? -1.0 : 1.0);
+    const ny = pny * (ly < 0.0 ? -1.0 : 1.0);
+    const nLen = Math.max(Math.hypot(nx, ny), 1e-6);
+    return [sd, nx / nLen, ny / nLen];
+  }
+  function nativeCasdfHighlight(sd, nx, ny, angle, scale) {
+    const depth = -sd;
+    if (depth < -1.5 || depth > 9.5 * scale) return 0.0;
+    const aa = Math.max(0.5, (Math.abs(nx) + Math.abs(ny)) * 0.65);
+    const align = nx * Math.sin(angle) - ny * Math.cos(angle);
+    const hDirect = Math.max(1.2, 1.25 * scale);
+    const hDiffuse = Math.max(4.0, 8.0 * scale);
+    const uD = clamp(depth / hDirect, 0.0, 1.0);
+    const direct = (uD < 1.0 ? (1.0 - 0.75 * uD) : 0.0) * clamp(depth / aa + 0.5, 0.0, 1.0) * clamp((hDirect - depth) / aa + 0.5, 0.0, 1.0);
+    const uF = clamp(depth / hDiffuse, 0.0, 1.0);
+    const diffuse = (1.0 - uF) * clamp(depth / aa + 0.5, 0.0, 1.0) * clamp((hDiffuse - depth) / aa + 0.5, 0.0, 1.0);
+    const spread = Math.cos(1.3962634015954636);
+    const diffSpread = Math.cos(1.3962634015954636 * 0.65);
+    const ang = (a, th) => clamp((a - th) / Math.max(1.0 - th, 1e-6), 0.0, 1.0);
+    const key = direct * ang(align, spread);
+    const fill = direct * ang(-align, spread);
+    const dKey = diffuse * ang(align, diffSpread);
+    const dFill = diffuse * ang(-align, diffSpread);
+    return key + fill + nativeHighlightBias(dKey, 11.333333333333334) + nativeHighlightBias(dFill, 11.333333333333334);
+  }
+
+  // Glasmio NativeVibrantColorMatrix.kt (4x5 CAColorMatrix for Regular & Clear specular rims)
+  const GLASMIO_REGULAR_VIBRANT = '1.1202 -0.1894 -0.0190 0 0.1471 -0.0563 0.9871 -0.0191 0 0.1471 -0.0563 -0.1893 1.1574 0 0.1471 0 0 0 1 0';
+  const GLASMIO_CLEAR_VIBRANT   = '1.3192 -0.0478 -0.0047 0 0.2000 -0.0142 1.2856 -0.0048 0 0.2000 -0.0142 -0.0476 1.3285 0 0.2000 0 0 0 1 0';
+
   function buildMaps(w, h, r, bezel, thick, ior, surfName, specOp, specAngle = Math.PI / 3, polarVertical = false, chromatic = false) {
-    const cacheKey = `gm27e|${w}|${h}|${r}|${bezel}|${thick}|${ior}|${specOp}|${specAngle.toFixed(3)}|${polarVertical ? 'V' : 'A'}|${chromatic ? 'C' : 'N'}`;
+    const cacheKey = `gm27q|${w}|${h}|${r}|${bezel}|${thick}|${ior}|${surfName}|${specOp}|${specAngle.toFixed(3)}|${polarVertical ? 'V' : 'A'}|${chromatic ? 'C' : 'N'}`;
     const cached = mapCache.get(cacheKey);
     if (cached) return cached;
     const maxDim = 256;
@@ -242,55 +314,61 @@
     const scale = Math.min(baseScale, maxDim / Math.max(1, w, h));
     const mw = Math.max(24, Math.min(maxDim, Math.round(w * scale)));
     const mh = Math.max(20, Math.min(maxDim, Math.round(h * scale)));
-    const mr = r * scale, mBezel = Math.max(1.0, bezel * scale);
-    const maxD = chromatic ? Math.max(14.0, bezel * 1.4) : Math.max(6.0, bezel * 0.92 * (ior / 1.52));
+    const mr = Math.min(r * scale, Math.min(mw, mh) * 0.5);
+    const minExtent = Math.max(12, Math.min(w, h));
+    const isClearSurf = surfName === 'clear' || chromatic;
+    // Glasmio NavigationGlassGeometry.kt dual-ray refraction profile
+    const innerH = (isClearSurf ? 18.0 : Math.min(minExtent * 0.25, 20.0)) * scale;
+    const innerA = isClearSurf ? 32.5 : Math.min(minExtent * 0.5, 60.0);
+    const outerH = (isClearSurf ? 6.25 : Math.max(16.0, minExtent * 0.2)) * scale;
+    const outerA = isClearSurf ? 10.0 : Math.max(16.0, minExtent * 0.25);
+    const outerOp = isClearSurf ? 0.0 : 0.6;
+    const maxD = Math.max(8.0, Math.min(48.0, (bezel * 0.95 + innerA * 0.26) * (ior / 1.52)));
+    const invInnerH = 1.0 / Math.max(1.0, innerH);
+    const invOuterH = 1.0 / Math.max(1.0, outerH);
 
     const dispCv = document.createElement('canvas'); dispCv.width = mw; dispCv.height = mh;
     const dCtx = dispCv.getContext('2d'), dImg = dCtx.createImageData(mw, mh), d = dImg.data;
     const specCv = document.createElement('canvas'); specCv.width = mw; specCv.height = mh;
     const sCtx = specCv.getContext('2d'), sImg = sCtx.createImageData(mw, mh), s = sImg.data;
 
-    const r2 = mr * mr, rp1_2 = (mr + 1) ** 2, rmb_2 = Math.max(0, mr - mBezel) ** 2;
+    const mBezel = Math.max(1.0, bezel * scale);
     const specH = Math.max(1.8, 2.2 * scale);
-    const wMid = mw - mr * 2, hMid = mh - mr * 2;
-    const svx = Math.cos(specAngle), svy = Math.sin(specAngle);
-    const angThresh = Math.cos(1.3089969389957472);
 
     for (let y1 = 0; y1 < mh; y1++) {
-      const y = y1 < mr ? y1 - mr : (y1 >= mh - mr ? y1 - mr - hMid : 0);
       for (let x1 = 0; x1 < mw; x1++) {
         const idx = (y1 * mw + x1) * 4;
         d[idx] = 128; d[idx + 1] = 128; d[idx + 2] = 0; d[idx + 3] = 255;
-        const x = x1 < mr ? x1 - mr : (x1 >= mw - mr ? x1 - mr - wMid : 0);
-        const dist2 = x * x + y * y;
-        if (dist2 > rp1_2) continue;
-        const dist = Math.sqrt(dist2);
-        const op = dist2 < r2 ? 1 : Math.max(0, 1 - (dist - mr));
-        const dSide = Math.max(0, mr - dist);
-        const nx = dist > 0 ? x / dist : 0, ny = dist > 0 ? y / dist : 0;
+        const [sd, nx, ny] = glasmioBoundaryField(x1 + 0.5, y1 + 0.5, mw, mh, mr);
+        if (sd > 1.2) continue;
+        const op = sd < 0 ? 1.0 : Math.max(0.0, 1.0 - sd / 1.2);
+        const dSide = Math.max(0.0, -sd);
 
-        // Continuous full-surface convex-dome optical refraction + Glasmio meniscus rim
+        // Glasmio dual-ray refraction (inner concave meniscus + outer edge + full-surface lens dome)
+        let dispAmt = nativeGlassDisplacement(sd, invInnerH, -innerA);
+        if (outerOp > 0.0) {
+          const ow = nativeGlassRefractionWeight(sd, -1.0 * scale, 0.0, outerOp);
+          if (ow > 0.001) {
+            const outerDisp = nativeGlassDisplacement(sd, invOuterH, outerA);
+            dispAmt = dispAmt * (1.0 - ow) + outerDisp * ow;
+          }
+        }
+        const normDisp = clamp(dispAmt / Math.max(innerA, 1.0), -1.0, 1.0);
         const rx = (x1 + 0.5 - mw * 0.5) / Math.max(1, mw * 0.5);
         const ry = (y1 + 0.5 - mh * 0.5) / Math.max(1, mh * 0.5);
         const rLen = Math.hypot(rx, ry);
         const rClamped = Math.min(1.0, rLen);
-        const domeMag = 0.14 * rClamped * (1.0 - 0.25 * rClamped);
+        const domeMag = 0.18 * rClamped * (1.0 - 0.22 * rClamped);
         const domeX = rLen > 1e-4 ? (rx / rLen) * domeMag : 0;
         const domeY = rLen > 1e-4 ? (ry / rLen) * domeMag : 0;
-        let rimX = 0, rimY = 0, rimMag = 0;
-        if (dist2 >= rmb_2) {
-          const u = clamp(dSide / mBezel, 0, 1);
-          rimMag = 1.0 - Math.sqrt(Math.max(0, u * (2.0 - u)));
-          rimX = nx * rimMag;
-          rimY = ny * rimMag;
-        }
-        const domeBlend = 1.0 - Math.min(1.0, rimMag * 0.85);
-        const vecX = clamp(rimX + domeX * domeBlend, -1.0, 1.0);
-        const vecY = clamp(rimY + domeY * domeBlend, -1.0, 1.0);
+        const rimBlend = 1.0 - Math.min(1.0, Math.abs(normDisp) * 0.78);
+        const vecX = clamp(-nx * normDisp + domeX * rimBlend, -1.0, 1.0);
+        const vecY = clamp(-ny * normDisp + domeY * rimBlend, -1.0, 1.0);
         d[idx] = clamp(Math.round(128 - vecX * 127 * op), 0, 255);
         d[idx + 1] = clamp(Math.round(128 - vecY * 127 * op), 0, 255);
 
         if (polarVertical) {
+          // Lyric tools (GlassKaraokeButton / GlassTranslateButton): pure white polar vertical crescent, zero background color pickup
           const absSin = Math.abs(ny);
           const rimW = Math.max(2.4, specH * 1.15);
           if (dSide <= mBezel * 0.44 && absSin > 0.56) {
@@ -300,28 +378,25 @@
             const a = clamp(Math.round(255 * Math.min(1, (rimCore + innerSheen) * Math.min(1.38, specOp)) * vert * op), 0, 255);
             s[idx] = 255; s[idx + 1] = 255; s[idx + 2] = 255; s[idx + 3] = a;
           }
-        } else if (dSide <= specH * 2.2) {
-          const uStrip = clamp(dSide / specH, 0, 1);
-          const stripProf = uStrip < 1.0 ? (1.0 - 0.75 * uStrip) : 0.0;
-          const align = nx * svx - ny * svy;
-          const keyA = clamp((align - angThresh) / Math.max(1.0 - angThresh, 0.001), 0, 1);
-          const fillA = clamp((-align - angThresh) / Math.max(1.0 - angThresh, 0.001), 0, 1);
-          const keyFill = nativeHighlightBias(stripProf * (0.34 + 0.66 * keyA), 0.5)
-                        + nativeHighlightBias(stripProf * (0.24 + 0.56 * fillA), 0.5);
-          const ga = (-dSide / (5.0 * scale)) * 0.70710678;
-          const gb = ((-dSide + 4.0 * scale) / (5.0 * scale)) * 0.70710678;
-          const ring = clamp(nativeGaussianTail(ga) - nativeGaussianTail(gb), 0, 1) * 0.14;
-          const coeff = clamp(keyFill + ring, 0, 1.25);
-          if (chromatic && dSide <= specH * 1.4) {
-            const cx = ((x1 / mw) * 2 - 1) * ((y1 / mh) * 2 - 1);
-            s[idx] = clamp(Math.round(255 * coeff * (1 + cx * 0.22)), 0, 255);
-            s[idx + 1] = clamp(Math.round(255 * coeff), 0, 255);
-            s[idx + 2] = clamp(Math.round(255 * coeff * (1 - cx * 0.22)), 0, 255);
-          } else {
-            const col = clamp(Math.round(255 * coeff), 0, 255);
-            s[idx] = col; s[idx + 1] = col; s[idx + 2] = col;
+        } else {
+          // Glasmio HighlightStyle.kt + NativeGlassEdges.kt CASDF direct + diffuse rim + Gaussian ring
+          const hlCov = nativeCasdfHighlight(sd, nx, ny, specAngle, scale);
+          const ga = (-dSide / (5.0 * scale)) * 0.7071067811865476;
+          const gb = ((-dSide + 4.0 * scale) / (5.0 * scale)) * 0.7071067811865476;
+          const ring = clamp(nativeGaussianTail(ga) - nativeGaussianTail(gb), 0, 1) * (isClearSurf ? 0.04 : 0.14);
+          const coeff = clamp(hlCov + ring, 0, 1.35);
+          if (coeff > 0.002) {
+            if (chromatic && dSide <= specH * 1.6) {
+              const cx = ((x1 / mw) * 2 - 1) * ((y1 / mh) * 2 - 1);
+              s[idx] = clamp(Math.round(255 * coeff * (1 + cx * 0.22)), 0, 255);
+              s[idx + 1] = clamp(Math.round(255 * coeff), 0, 255);
+              s[idx + 2] = clamp(Math.round(255 * coeff * (1 - cx * 0.22)), 0, 255);
+            } else {
+              const col = clamp(Math.round(255 * Math.min(1.0, coeff)), 0, 255);
+              s[idx] = col; s[idx + 1] = col; s[idx + 2] = col;
+            }
+            s[idx + 3] = clamp(Math.round(255 * Math.min(1.0, coeff * op * specOp * 1.18)), 0, 255);
           }
-          s[idx + 3] = clamp(Math.round(255 * coeff * op * specOp * 1.15), 0, 255);
         }
       }
     }
@@ -371,20 +446,18 @@
       <feComponentTransfer in="sp" result="rim_fixed"><feFuncA type="linear" slope="${baseRimSlope.toFixed(3)}"/></feComponentTransfer>
       <feBlend in="rim_fixed" in2="disp" mode="screen"/>`;
     } else {
-      const g = rimBoost * clamp(rimBrightness, 0.2, 2.0);
-      const s = sat, is = 1 - s;
-      const lr = 0.2126 * is, lg = 0.7152 * is, lb = 0.0722 * is;
-      const m = [
-        (lr + s) * g, lg * g, lb * g, 0, 0.02,
-        lr * g, (lg + s) * g, lb * g, 0, 0.02,
-        lr * g, lg * g, (lb + s) * g, 0, 0.02,
-        0, 0, 0, 1, 0,
-      ].map((n) => n.toFixed(3)).join(' ');
-      rimChain = `<feColorMatrix in="disp" type="matrix" values="${m}" result="bright"/>
+      // Exact Glasmio NavigationMaterialRenderer face matrix + NativeVibrantColorMatrix.kt specular rim
+      const isClr = surf === 'clear' || chromatic;
+      const faceMatrix = isClr
+        ? '1.055 -0.043 -0.004 0 0.032 -0.013 1.025 -0.004 0 0.032 -0.013 -0.043 1.064 0 0.032 0 0 0 1 0'
+        : '1.148 -0.128 -0.013 0 0.042 -0.038 1.058 -0.013 0 0.042 -0.038 -0.128 1.173 0 0.042 0 0 0 1 0';
+      const vibMatrix = isClr ? GLASMIO_CLEAR_VIBRANT : GLASMIO_REGULAR_VIBRANT;
+      rimChain = `<feColorMatrix in="disp" type="matrix" values="${faceMatrix}" result="face"/>
+      <feColorMatrix in="face" type="matrix" values="${vibMatrix}" result="bright"/>
       <feImage href="${maps.specUrl}" preserveAspectRatio="none" result="sp"/>
-      <feComponentTransfer in="sp" result="sp_a"><feFuncA type="linear" slope="1.000"/></feComponentTransfer>
+      <feComponentTransfer in="sp" result="sp_a"><feFuncA type="linear" slope="${clamp(rimBrightness, 0.2, 2.0).toFixed(3)}"/></feComponentTransfer>
       <feComposite in="bright" in2="sp_a" operator="in" result="rim_live"/>
-      <feBlend in="rim_live" in2="disp" mode="normal"/>`;
+      <feBlend in="rim_live" in2="face" mode="normal"/>`;
     }
     f.innerHTML = `
       ${blurNode}
@@ -1612,10 +1685,10 @@
       lgSlider: { w: 60, h: 36, r: 18, bezel: 10, thick: 68, ior: 1.50, blur: 0, sat: 4.2, specOp: 0.46, refr: 1.0, chromatic: true, tier: 'fixed' },
       lgSliderCompact: { w: 38, h: 24, r: 12, bezel: 9, thick: 54, ior: 1.5, blur: 0, sat: 4.0, specOp: 0.38, refr: 1.08, tier: 'fixed' },
       lgSliderVert: { w: 14, h: 32, r: 7, bezel: 6, thick: 52, ior: 1.5, blur: 0, sat: 4.2, specOp: 0.42, refr: 1.12, tier: 'fixed' },
-      lgPadPill: { w: 380, h: 48, r: 24, bezel: 22, thick: 132, ior: 1.56, blur: 0, sat: 4.8, specOp: 0.44, refr: 1.52, rimBoost: 1.22, tier: 'regular' },
+      lgPadPill: { w: 380, h: 48, r: 24, bezel: 22, thick: 132, ior: 1.56, blur: 0, sat: 4.8, specOp: 0.84, refr: 1.52, rimBoost: 1.22, tier: 'regular' },
       lgPadLens: { w: 86, h: 40, r: 20, bezel: 9.5, thick: 78, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.44, refr: 1.16, rimBoost: 1.20, tier: 'fixed' },
-      lgAlert: { w: 312, h: 204, r: 32, bezel: 34, thick: 148, ior: 1.56, blur: 0, sat: 4.8, specOp: 0.46, refr: 1.56, rimBoost: 1.22, tier: 'fixed' },
-      lgDockCtx: { w: 214, h: 196, r: 24, bezel: 24, thick: 116, ior: 1.52, blur: 0, sat: 3.8, specOp: 0.38, refr: 1.24, tier: 'regular' },
+      lgAlert: { w: 312, h: 204, r: 32, bezel: 34, thick: 148, ior: 1.56, blur: 4.5, sat: 4.8, specOp: 0.88, refr: 1.52, rimBoost: 1.22, tier: 'regular' },
+      lgDockCtx: { w: 214, h: 196, r: 24, bezel: 26, thick: 124, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.86, refr: 1.44, tier: 'regular' },
       lgSwitch: { w: 146, h: 92, r: 46, bezel: 19, thick: 47, ior: 1.5, surf: 'lip', blur: 0, sat: 4.0, specOp: 0.38, refr: 1.0, tier: 'fixed' },
       lgMag: { w: 200, h: 140, r: 70, bezel: 30, thick: 150, ior: 1.52, blur: 0, sat: 5.5, specOp: 0.44, refr: 1.28, tier: 'fixed' },
       lgYzrtCircle: { w: 100, h: 100, r: 50, bezel: 24, thick: 112, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.32, refr: 1.15, rimBoost: 1.12, tier: 'regular' },
@@ -1624,10 +1697,10 @@
       lgMiniPill: { w: 86, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.28, refr: 1.02, rimBoost: 1.10, tier: 'regular' },
       lgRow: { w: 274, h: 54, r: 27, bezel: 16, thick: 78, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.28, refr: 0.95, rimBoost: 1.08, tier: 'regular' },
       lgSearch: { w: 420, h: 56, r: 28, bezel: 22, thick: 90, ior: 1.52, blur: 0, sat: 3.4, specOp: 0.36, refr: 1.1, tier: 'regular' },
-      lgDock: { w: 303, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockMerged: { w: 362, h: 52, r: 26, bezel: 22, thick: 126, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockOrb: { w: 52, h: 52, r: 26, bezel: 20, thick: 122, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgDockSearch: { w: 302, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgDock: { w: 303, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
+      lgDockMerged: { w: 362, h: 52, r: 26, bezel: 22, thick: 126, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
+      lgDockOrb: { w: 52, h: 52, r: 26, bezel: 20, thick: 122, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgDockSearch: { w: 302, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
       lgDockLens: { w: 82, h: 46, r: 23, bezel: 10, thick: 84, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.50, refr: 1.05, rimBoost: 1.22, chromatic: true, tier: 'fixed' },
       lgMiniFull: { w: 362, h: 50, r: 25, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
       lgMiniCompact: { w: 280, h: 58, r: 29, bezel: 24, thick: 134, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.50, rimBoost: 1.20, tier: 'dock' },
@@ -2354,7 +2427,7 @@
       subCard.style.right = `${-overflowLeft}px`;
       // Register crystal-clear blur=0 optical filter for exact submenu dimensions
       const sfId = `lgSub_${sfW}x${subFullH}`;
-      if (!filters[sfId]) registerFilter(sfId, { w: sfW, h: subFullH, r: 26, bezel: 30, thick: 132, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.42, refr: 1.44, rimBoost: 1.18 });
+      if (!filters[sfId]) registerFilter(sfId, { w: sfW, h: subFullH, r: 26, bezel: 30, thick: 132, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.86, refr: 1.48, rimBoost: 1.22, tier: 'regular' });
       applyGlass(subCard, sfId, { fixed: true, initiallyHidden: false });
     }
 
@@ -2452,7 +2525,7 @@
         const mfId = `lgMenu_${fullW}x${fullH}`;
         curMfId = mfId;
         if (!filters[mfId]) {
-          registerFilter(mfId, { w: fullW, h: fullH, r: 34, bezel: 30, thick: 136, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.46, refr: 1.42, rimBoost: 1.20, tier: 'regular' });
+          registerFilter(mfId, { w: fullW, h: fullH, r: 34, bezel: 30, thick: 136, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.86, refr: 1.48, rimBoost: 1.22, tier: 'regular' });
         }
         matBlendS.snap(0);
         setFilterBlend(mfId, 0);
@@ -4402,330 +4475,52 @@
   }
 
   /* =========================================================================
-   *  12. iOS 26/27 Liquid Glass Volume / Karaoke Capsule Slider (GlassVolumeSlider)
-   *  - Adjustable thickness, length, orientation (vertical/horizontal), label, icon, hideIcon
-   *  - Authentic iOS 26/27 rubber-band overscroll stretch (anchor-flipped volume-preserving squash)
-   *  - Touch-active plump swell + 4-stage reactive Apple speaker / rotating sun / karaoke icon
+   *  12. Glasmio iOS 27 Material Blocks (GlassMaterial)
+   *  RegularLarge / Clear / RegularMedium / RegularSmall / Glass / Prominent
    * ========================================================================= */
-  function buildVolumeIconSvg(level) {
-    const w1 = level > 0.02 ? 'opacity="1"' : 'opacity="0"';
-    const w2 = level >= 0.34 ? 'opacity="1"' : 'opacity="0.18"';
-    const w3 = level >= 0.68 ? 'opacity="1"' : 'opacity="0.18"';
-    const slash = level <= 0.02 ? '<path d="M16 9l5 6m0-6l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' : '';
-    return `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M4.5 9.5H8L12.6 5.6C13.2 5.1 14 5.5 14 6.3V17.7C14 18.5 13.2 18.9 12.6 18.4L8 14.5H4.5C3.7 14.5 3 13.8 3 13V11C3 10.2 3.7 9.5 4.5 9.5Z" fill="currentColor"/>
-      ${level > 0.02 ? `<path ${w1} d="M16.2 9.4C17.1 10.2 17.6 11.1 17.6 12C17.6 12.9 17.1 13.8 16.2 14.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-      <path ${w2} d="M18.4 7.3C19.8 8.6 20.6 10.2 20.6 12C20.6 13.8 19.8 15.4 18.4 16.7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-      <path ${w3} d="M20.6 5.2C22.5 7 23.5 9.4 23.5 12C23.5 14.6 22.5 17 20.6 18.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>` : slash}
-    </svg>`;
-  }
-
-  function buildBrightnessIconSvg(level) {
-    const deg = (level * 60).toFixed(1);
-    return `<svg viewBox="0 0 24 24" fill="none" style="transform:rotate(${deg}deg);transition:transform 0.12s ease-out">
-      <circle cx="12" cy="12" r="4.2" fill="currentColor"/>
-      <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-        <line x1="12" y1="2.8" x2="12" y2="5.1"/><line x1="12" y1="18.9" x2="12" y2="21.2"/>
-        <line x1="2.8" y1="12" x2="5.1" y2="12"/><line x1="18.9" y1="12" x2="21.2" y2="12"/>
-        <line x1="5.5" y1="5.5" x2="7.1" y2="7.1"/><line x1="16.9" y1="16.9" x2="18.5" y2="18.5"/>
-        <line x1="18.5" y1="5.5" x2="16.9" y2="7.1"/><line x1="7.1" y1="16.9" x2="5.5" y2="18.5"/>
-      </g>
-    </svg>`;
-  }
-
-
-  function GlassVolumeSlider(opts = {}) {
+  function GlassMaterial(opts = {}, ...children) {
     ensureInit();
-    const binding = isState(opts.binding) ? opts.binding : null;
-    let orientation = opts.orientation === 'horizontal' ? 'horizontal' : 'vertical';
-    let thickness = clamp(Number(opts.thickness ?? opts.width ?? 56), 22, 96);
-    let slimThickness = clamp(Number(opts.slimThickness ?? 12), 8, 22);
-    let length = clamp(Number(opts.length ?? opts.height ?? 160), 72, 320);
-    let radius = opts.radius != null ? Number(opts.radius) : Math.round(thickness * 0.5);
-    let showIcon = opts.hideIcon === true ? false : (opts.showIcon !== false);
-    let iconMode = opts.icon ?? 'volume';
-    let customIconSize = opts.iconSize ? Number(opts.iconSize) : 0;
-    let value = clamp(binding ? Number(binding.value) : Number(opts.value ?? 0.64), 0, 1);
-    let expanded = opts.expanded !== false; // true = full capsule, false = iOS slim collapsed bar
-    let visible = opts.visible !== false;   // true = popped out, false = retracted/hidden HUD
-
-    const host = document.createElement('div');
-    host.className = `lg-vol-host ${orientation === 'horizontal' ? 'horizontal' : 'vertical'}`;
-    const root = document.createElement('div');
-    root.className = `lg-vol-slider ${orientation === 'horizontal' ? 'horizontal' : 'vertical'}`;
-    root.setAttribute('role', 'slider');
-    root.setAttribute('tabindex', '0');
-    root.setAttribute('aria-label', opts.ariaLabel || 'Volume');
-    root.setAttribute('aria-orientation', orientation);
-    root.setAttribute('aria-valuemin', '0');
-    root.setAttribute('aria-valuemax', '100');
-    root.setAttribute('aria-valuenow', String(Math.round(value * 100)));
-
-    const fill = document.createElement('div');
-    fill.className = 'lg-vol-fill';
-
-    const content = document.createElement('div');
-    content.className = 'lg-vol-content';
-
-    const iconWrap = document.createElement('div');
-    iconWrap.className = 'lg-vol-icon';
-
-    content.appendChild(iconWrap);
-    root.append(fill, content);
-    host.appendChild(root);
-
-    const valS = new Spring(value, 460, 32);
-    const plumpS = new Spring(1, 440, 26);
-    const stretchS = new Spring(1, 360, 22);
-    const expS = new Spring(expanded ? 1 : 0, 380, 26);  // iOS 26/27 slim <-> expanded capsule spring
-    const visS = new Spring(visible ? 1 : 0, 340, 25);   // iOS 26/27 HUD pop-out <-> retract spring
-    let stretchAnchor = 0; // +1 = stretched past 100%, -1 = stretched past 0%, 0 = neutral
-    let dragging = false, startCoord = 0, startVal = value, lastBucket = -1, lastKey = '';
-    let glassSyncTid = 0;
-
-    function syncGlassFilter() {
-      clearTimeout(glassSyncTid);
-      glassSyncTid = setTimeout(() => {
-        if (!expanded || !visible) {
-          clearExactGlass(root);
-          return;
-        }
-        const curThick = thickness;
-        const r = opts.radius != null ? radius : Math.round(curThick * 0.5);
-        applyExactGlass(root, 'volCap', {
-          maxRadius: r,
-          rimStyle: opts.rimStyle || 'vertical',
-          blur: opts.blur ?? 14,
-          sat: opts.sat ?? 1.9,
-          specOp: opts.specOp ?? 1.15,
-          refr: opts.refr ?? 1.85,
-          fixed: opts.fixed !== false,
-        });
-      }, 240);
+    const variant = opts.variant || 'regular-large';
+    const el = document.createElement('div');
+    el.className = `lg-material-card lg-material-${variant}${opts.className ? ' ' + opts.className : ''}`;
+    if (opts.style) Object.assign(el.style, opts.style);
+    const presetMap = {
+      'regular-large':  { blur: 5.0, tier: 'regular', surf: 'regular', specOp: 0.88, refr: 1.35 },
+      'clear':          { blur: 0.75, tier: 'fixed',  surf: 'clear',   specOp: 1.00, refr: 1.45, chromatic: true },
+      'regular-medium': { blur: 4.5, tier: 'regular', surf: 'regular', specOp: 0.85, refr: 1.28 },
+      'regular-small':  { blur: 3.5, tier: 'regular', surf: 'regular', specOp: 0.82, refr: 1.20 },
+      'glass':          { blur: 3.8, tier: 'regular', surf: 'regular', specOp: 0.85, refr: 1.22 },
+      'prominent':      { blur: 4.0, tier: 'regular', surf: 'regular', specOp: 0.55, refr: 1.18 },
+    };
+    const p = presetMap[variant] || presetMap['regular-large'];
+    if (opts.title) {
+      const t = document.createElement('div');
+      t.className = 'lg-material-title';
+      t.textContent = opts.title;
+      el.appendChild(t);
     }
-
-    function applyStaticAttrs() {
-      host.className = `lg-vol-host ${orientation === 'horizontal' ? 'horizontal' : 'vertical'}`;
-      host.style.width = `${orientation === 'vertical' ? thickness : length}px`;
-      host.style.height = `${orientation === 'vertical' ? length : thickness}px`;
-      root.className = `lg-vol-slider ${orientation === 'horizontal' ? 'horizontal' : 'vertical'}${dragging ? ' dragging' : ''}${!expanded ? ' collapsed' : ''}`;
-      root.setAttribute('aria-orientation', orientation);
-      const icSz = customIconSize > 0 ? customIconSize : Math.round(clamp(thickness * 0.48, 16, 34));
-      iconWrap.style.width = `${icSz}px`;
-      iconWrap.style.height = `${icSz}px`;
-      iconWrap.style.display = showIcon ? 'inline-flex' : 'none';
-      syncGlassFilter();
+    if (opts.subtitle) {
+      const s = document.createElement('div');
+      s.className = 'lg-material-sub';
+      s.textContent = opts.subtitle;
+      el.appendChild(s);
     }
-
-    function renderIconContent(v) {
-      if (!showIcon) return;
-      if (iconMode === 'volume') {
-        const b = v <= 0.02 ? 0 : v < 0.34 ? 1 : v < 0.68 ? 2 : 3;
-        if (b !== lastBucket) {
-          lastBucket = b;
-          iconWrap.innerHTML = buildVolumeIconSvg(v);
-          iconWrap.classList.remove('pop');
-          void iconWrap.offsetWidth;
-          iconWrap.classList.add('pop');
-        }
-      } else if (iconMode === 'brightness') {
-        iconWrap.innerHTML = buildBrightnessIconSvg(v);
-      } else {
-        if (lastBucket !== 100) { lastBucket = 100; iconWrap.innerHTML = renderIcon(String(iconMode)); }
-      }
-    }
-
-    const tickUpdater = () => {
-      const v = clamp(valS.v, 0, 1);
-      const pl = clamp(plumpS.v, 0.94, 1.09);
-      const st = clamp(stretchS.v, 0.92, 1.14);
-      const ex = clamp(expS.v, 0, 1.06);
-      const exC = clamp(ex, 0, 1);
-      const vi = clamp(visS.v, 0, 1.06);
-      const viC = clamp(vi, 0, 1);
-      const k = `${v.toFixed(4)}|${pl.toFixed(4)}|${st.toFixed(4)}|${ex.toFixed(4)}|${vi.toFixed(4)}|${stretchAnchor}|${orientation}|${showIcon?1:0}|${thickness}|${length}`;
-      if (k === lastKey) return;
-      lastKey = k;
-
-      const curThick = lerp(slimThickness, thickness, Math.max(0, ex));
-      const curLen = lerp(length * 0.88, length, Math.max(0, exC));
-      const w = orientation === 'vertical' ? curThick : curLen;
-      const h = orientation === 'vertical' ? curLen : curThick;
-      const r = opts.radius != null ? Math.min(radius, Math.min(w, h) * 0.5) : Math.min(w, h) * 0.5;
-      root.style.width = `${w.toFixed(2)}px`;
-      root.style.height = `${h.toFixed(2)}px`;
-      root.style.borderRadius = `${r.toFixed(2)}px`;
-
-      // iOS 26/27 HUD edge pop-in / retract slide + fade + scale
-      const hudScale = lerp(0.76, 1.0, Math.max(0, vi));
-      const hudSlide = lerp(-26, 0, Math.max(0, vi));
-      root.style.opacity = clamp(viC * 1.15, 0, 1).toFixed(3);
-      root.style.pointerEvents = viC > 0.15 ? 'auto' : 'none';
-
-      const pct = (v * 100).toFixed(2);
-      if (orientation === 'vertical') {
-        fill.style.width = '100%';
-        fill.style.height = `${pct}%`;
-        const sx = pl * hudScale / Math.sqrt(st);
-        const sy = pl * hudScale * st;
-        root.style.transformOrigin = stretchAnchor > 0 ? 'left bottom' : stretchAnchor < 0 ? 'left top' : 'left center';
-        root.style.transform = `translate3d(${hudSlide.toFixed(2)}px, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-      } else {
-        fill.style.height = '100%';
-        fill.style.width = `${pct}%`;
-        const sx = pl * hudScale * st;
-        const sy = pl * hudScale / Math.sqrt(st);
-        root.style.transformOrigin = stretchAnchor > 0 ? 'left top' : stretchAnchor < 0 ? 'right top' : 'left top';
-        root.style.transform = `translate3d(0, ${hudSlide.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-      }
-
-      // Icon stays anchored at bottom (vertical) / left (horizontal) and fades cleanly when collapsed to slim bar
-      const iconOp = clamp((exC - 0.35) / 0.65, 0, 1);
-      const iconSc = lerp(0.55, 1.0, iconOp);
-      iconWrap.style.opacity = iconOp.toFixed(3);
-      iconWrap.style.transform = `scale(${iconSc.toFixed(3)})`;
-      iconWrap.style.color = v >= 0.22 ? 'var(--lg-vol-active-ink, #2c2520)' : '#ffffff';
-      renderIconContent(v);
-    };
-    updaters.add(tickUpdater);
-
-    function setValueInternal(next, emit = false) {
-      value = clamp(Number(next), 0, 1);
-      root.setAttribute('aria-valuenow', String(Math.round(value * 100)));
-      valS.set(value);
-      wake();
-      if (emit) {
-        if (binding) binding.value = value;
-        if (opts.onChange) opts.onChange(value);
-      }
-    }
-
-    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const evOpts = ac ? { signal: ac.signal } : undefined;
-
-    root.addEventListener('pointerdown', (ev) => {
-      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-      ev.preventDefault();
-      // Tapping a collapsed slim iOS volume bar pops it open immediately!
-      if (!expanded) {
-        expanded = true;
-        expS.set(1);
-        applyStaticAttrs();
-      }
-      dragging = true;
-      root.classList.add('dragging');
-      startCoord = orientation === 'vertical' ? ev.clientY : ev.clientX;
-      startVal = value;
-      plumpS.set(1.045);
-      stretchAnchor = 0;
-      stretchS.set(1);
-      try { root.setPointerCapture(ev.pointerId); } catch (_) {}
-      if (opts.tapToSeek !== false) {
-        const rect = root.getBoundingClientRect();
-        if (orientation === 'vertical' && rect.height > 0) {
-          const tapped = clamp(1 - (ev.clientY - rect.top) / rect.height, 0, 1);
-          startVal = tapped;
-          setValueInternal(tapped, true);
-        } else if (orientation === 'horizontal' && rect.width > 0) {
-          const tapped = clamp((ev.clientX - rect.left) / rect.width, 0, 1);
-          startVal = tapped;
-          setValueInternal(tapped, true);
-        }
-      }
-      wake();
-    }, evOpts);
-
-    root.addEventListener('pointermove', (ev) => {
-      if (!dragging) return;
-      const rect = root.getBoundingClientRect();
-      const span = Math.max(36, orientation === 'vertical' ? rect.height : rect.width);
-      const delta = orientation === 'vertical' ? (startCoord - ev.clientY) : (ev.clientX - startCoord);
-      const raw = startVal + delta / span;
-      if (raw > 1) {
-        const over = raw - 1;
-        stretchAnchor = 1;
-        stretchS.set(1 + Math.min(0.12, over * 0.24));
-      } else if (raw < 0) {
-        const over = -raw;
-        stretchAnchor = -1;
-        stretchS.set(1 + Math.min(0.12, over * 0.24));
-      } else {
-        stretchAnchor = 0;
-        stretchS.set(1);
-      }
-      const clamped = clamp(raw, 0, 1);
-      if (Math.abs(clamped - value) > 0.001) setValueInternal(clamped, true);
-      else wake();
-    }, evOpts);
-
-    const endDrag = (ev) => {
-      if (!dragging) return;
-      dragging = false;
-      root.classList.remove('dragging');
-      plumpS.set(1);
-      stretchS.set(1);
-      stretchAnchor = 0;
-      try { if (ev && root.hasPointerCapture?.(ev.pointerId)) root.releasePointerCapture(ev.pointerId); } catch (_) {}
-      wake();
-    };
-    root.addEventListener('pointerup', endDrag, evOpts);
-    root.addEventListener('pointercancel', endDrag, evOpts);
-
-    root.addEventListener('keydown', (ev) => {
-      const step = ev.shiftKey ? 0.1 : 0.05;
-      if (ev.key === 'ArrowUp' || ev.key === 'ArrowRight') { ev.preventDefault(); setValueInternal(value + step, true); }
-      else if (ev.key === 'ArrowDown' || ev.key === 'ArrowLeft') { ev.preventDefault(); setValueInternal(value - step, true); }
-    }, evOpts);
-
-    const unsub = binding ? binding.subscribe((v) => {
-      const next = clamp(Number(v), 0, 1);
-      if (Math.abs(next - value) > 0.001) setValueInternal(next, false);
-    }) : null;
-
-    applyStaticAttrs();
-    renderIconContent(value);
-    wake();
-
-    const view = new View(host);
-    view.sliderEl = root;
-    view.setValue = (v) => { setValueInternal(v, false); return view; };
-    view.getValue = () => value;
-    view.setThickness = (px) => { thickness = clamp(Number(px), 22, 96); applyStaticAttrs(); lastKey = ''; wake(); return view; };
-    view.setLength = (px) => { length = clamp(Number(px), 72, 320); applyStaticAttrs(); lastKey = ''; wake(); return view; };
-    view.setOrientation = (dir) => { orientation = dir === 'horizontal' ? 'horizontal' : 'vertical'; applyStaticAttrs(); lastKey = ''; wake(); return view; };
-    view.setShowIcon = (flag) => { showIcon = !!flag; lastBucket = -1; applyStaticAttrs(); lastKey = ''; wake(); return view; };
-    view.setHideIcon = (flag) => view.setShowIcon(!flag);
-    view.setIcon = (ic) => { iconMode = ic; lastBucket = -1; renderIconContent(value); lastKey = ''; wake(); return view; };
-    view.setExpanded = (flag) => {
-      expanded = !!flag;
-      expS.set(expanded ? 1 : 0);
-      applyStaticAttrs();
-      lastKey = '';
-      wake();
-      return view;
-    };
-    view.getExpanded = () => expanded;
-    view.toggleExpanded = () => view.setExpanded(!expanded);
-    view.setVisible = (flag) => {
-      visible = !!flag;
-      visS.set(visible ? 1 : 0);
-      syncGlassFilter();
-      lastKey = '';
-      wake();
-      return view;
-    };
-    view.getVisible = () => visible;
-    view.show = () => view.setVisible(true);
-    view.hide = () => view.setVisible(false);
-    view.destroy = () => {
-      clearTimeout(glassSyncTid);
-      ac?.abort();
-      unsub?.();
-      updaters.delete(tickUpdater);
-      valS.destroy(); plumpS.destroy(); stretchS.destroy(); expS.destroy(); visS.destroy();
-      clearExactGlass(root);
-    };
-    return view;
+    children.flat(Infinity).forEach((ch) => {
+      if (!ch) return;
+      el.appendChild(ch instanceof Node ? ch : (ch.el || document.createTextNode(String(ch))));
+    });
+    requestAnimationFrame(() => {
+      applyExactGlass(el, `mat_${variant}`, {
+        blur: p.blur,
+        tier: p.tier,
+        surf: p.surf,
+        chromatic: p.chromatic,
+        specOp: p.specOp,
+        refr: p.refr,
+        maxRadius: opts.radius ?? (variant === 'glass' || variant === 'prominent' ? 999 : 28),
+      });
+    });
+    return { el, variant };
   }
 
   function setAnimating(flag) {
@@ -4766,14 +4561,16 @@
     const rimStyle = opts.rimStyle ?? 'default';
     const blurVal = opts.blur ?? 0;
     const tier = opts.tier ?? (blurVal > 0 ? 'fixed' : 'regular');
+    const surf = opts.surf ?? 'convex_squircle';
+    const chromatic = Boolean(opts.chromatic);
     const rimMode = rimStyle === 'vertical' ? 'vertical' : (opts.rimMode ?? 'adaptive');
     const rimAngle = opts.rimAngle ?? 60;
     const rimBrightness = opts.rimBrightness ?? 1.0;
     const specOp = opts.specOp ?? (rimStyle === 'vertical' ? 0.96 : 0.36);
     const refr = opts.refr ?? (rimStyle === 'vertical' ? 1.9 : 1.15);
 
-    const suffix = (blurVal > 0 || tier !== 'regular' || rimMode !== 'adaptive' || rimAngle !== 60 || rimBrightness !== 1.0)
-      ? `_b${blurVal}_t${tier}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}_s${Math.round(specOp * 100)}`
+    const suffix = (blurVal > 0 || tier !== 'regular' || surf !== 'convex_squircle' || chromatic || rimMode !== 'adaptive' || rimAngle !== 60 || rimBrightness !== 1.0)
+      ? `_b${blurVal}_t${tier}_sf${surf}_ch${chromatic ? 1 : 0}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}_s${Math.round(specOp * 100)}`
       : '';
     const filterId = `lgExact_${prefix}_${w}x${h}_r${r}${suffix}`;
 
@@ -4791,6 +4588,8 @@
         bezel: opts.bezel ?? Math.min(18, Math.max(8, Math.round(Math.min(w, h) * 0.3))),
         thick: opts.thick ?? 84,
         ior: opts.ior ?? 1.52,
+        surf,
+        chromatic,
         blur: blurVal,
         tier,
         sat: opts.sat ?? 3.4,
@@ -4971,7 +4770,7 @@
     VStack, HStack, ZStack, GlassCard, Text, Spacer, Divider,
     GlassSlider, GlassToggle, GlassButton, GlassSearchField, GlassMenu, GlassPicker,
     GlassTabBar, GlassPadTabBar, GlassSegmentedControl: GlassPadTabBar, GlassAlert, showAlert,
-    GlassKaraokeButton, GlassTranslateButton, GlassVolumeSlider, GlassCapsuleSlider: GlassVolumeSlider,
+    GlassKaraokeButton, GlassTranslateButton, GlassMaterial,
     mount,
   };
   return api;

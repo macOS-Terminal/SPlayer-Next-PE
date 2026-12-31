@@ -482,16 +482,18 @@ const drawLandscapeExtendedFrame = (
   ctx.filter = "none";
   ctx.globalCompositeOperation = "destination-in";
 
-  // 水平柔出：左缘保持高不透明度光学柔焦直抵 x=0（杜绝最左侧裸露流体背景，1:1 复刻正版周杰伦/Oasis 左缘暖晕），右缘紧凑缓出溶入背景
+  // 水平柔出：左缘彻底让出最左侧实时动态流体背景（x=0 仅留极轻暖晕衔接，清晰展现左侧流体流动感），右缘紧凑缓出溶入背景
   const deepH = ctx.createLinearGradient(0, 0, cw, 0);
-  deepH.addColorStop(0, "rgba(255, 255, 255, 0.96)");
-  deepH.addColorStop(Math.min(0.08, leftRel + 0.03), "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(Math.max(0.26, rightRel - 0.1), "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(Math.min(0.5, rightRel - 0.035), "rgba(255, 255, 255, 0.72)");
-  deepH.addColorStop(Math.min(0.545, rightRel + 0.015), "rgba(255, 255, 255, 0.34)");
-  deepH.addColorStop(Math.min(0.59, rightRel + 0.06), "rgba(255, 255, 255, 0.11)");
-  deepH.addColorStop(Math.min(0.64, rightRel + 0.105), "rgba(255, 255, 255, 0.02)");
-  deepH.addColorStop(Math.min(0.68, rightRel + 0.14), "rgba(255, 255, 255, 0)");
+  deepH.addColorStop(0, "rgba(255, 255, 255, 0.06)");
+  deepH.addColorStop(Math.max(0.016, leftRel * 0.65), "rgba(255, 255, 255, 0.32)");
+  deepH.addColorStop(Math.min(0.12, leftRel + 0.025), "rgba(255, 255, 255, 0.78)");
+  deepH.addColorStop(Math.min(0.16, leftRel + 0.065), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.max(0.28, rightRel - 0.1), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.min(0.51, rightRel - 0.035), "rgba(255, 255, 255, 0.72)");
+  deepH.addColorStop(Math.min(0.555, rightRel + 0.015), "rgba(255, 255, 255, 0.34)");
+  deepH.addColorStop(Math.min(0.6, rightRel + 0.06), "rgba(255, 255, 255, 0.11)");
+  deepH.addColorStop(Math.min(0.645, rightRel + 0.105), "rgba(255, 255, 255, 0.02)");
+  deepH.addColorStop(Math.min(0.685, rightRel + 0.14), "rgba(255, 255, 255, 0)");
   deepH.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepH;
   ctx.fillRect(0, 0, cw, ch);
@@ -508,11 +510,11 @@ const drawLandscapeExtendedFrame = (
   ctx.fillStyle = deepV;
   ctx.fillRect(0, 0, cw, ch);
 
-  // 柔和椭圆角部柔化：圆心略偏左上保护左缘满幅暖晕，同时消除右下角水平×垂直梯度相交的方角感
+  // 柔和椭圆角部柔化：居中对齐封面中轴，消除左右下角水平×垂直梯度相交的方角感
   ctx.save();
-  const ellCx = coverX + coverW * 0.34;
-  const ellCy = coverY + coverH * 0.34;
-  const ellRx = Math.max(coverW * 0.98, cw * 0.44);
+  const ellCx = coverX + coverW * 0.46;
+  const ellCy = coverY + coverH * 0.36;
+  const ellRx = Math.max(coverW * 0.94, cw * 0.42);
   const ellRy = Math.max(coverH * 0.92, ch * 0.62);
   ctx.translate(ellCx, ellCy);
   ctx.scale(ellRx, ellRy);
@@ -539,15 +541,17 @@ const drawLandscapeExtendedFrame = (
   deepCtx.filter = "none";
   deepCtx.globalCompositeOperation = "destination-in";
 
-  // 中度毛玻璃水平柔出：左缘保持 0.82→1.0 饱满光学柔焦紧贴 x=0，右缘平滑衔接至宽幅溶底层
+  // 中度毛玻璃水平柔出：左缘从 x=0 彻底归零露出实时流体背景，经封面左缘平滑渐强至饱满光学柔焦，右缘衔接宽幅溶底层
   const midH = deepCtx.createLinearGradient(0, 0, cw, 0);
-  midH.addColorStop(0, "rgba(255, 255, 255, 0.82)");
-  midH.addColorStop(Math.min(0.06, leftRel + 0.025), "rgba(255, 255, 255, 1)");
+  midH.addColorStop(0, "rgba(255, 255, 255, 0)");
+  midH.addColorStop(Math.max(0.008, leftRel * 0.55), "rgba(255, 255, 255, 0.16)");
+  midH.addColorStop(Math.min(0.1, leftRel + 0.018), "rgba(255, 255, 255, 0.64)");
+  midH.addColorStop(Math.min(0.14, leftRel + 0.058), "rgba(255, 255, 255, 1)");
   midH.addColorStop(Math.max(0.3, rightRel - 0.085), "rgba(255, 255, 255, 1)");
-  midH.addColorStop(Math.min(0.5, rightRel - 0.025), "rgba(255, 255, 255, 0.68)");
-  midH.addColorStop(Math.min(0.54, rightRel + 0.01), "rgba(255, 255, 255, 0.24)");
-  midH.addColorStop(Math.min(0.575, rightRel + 0.04), "rgba(255, 255, 255, 0.04)");
-  midH.addColorStop(Math.min(0.6, rightRel + 0.06), "rgba(255, 255, 255, 0)");
+  midH.addColorStop(Math.min(0.51, rightRel - 0.025), "rgba(255, 255, 255, 0.68)");
+  midH.addColorStop(Math.min(0.545, rightRel + 0.01), "rgba(255, 255, 255, 0.24)");
+  midH.addColorStop(Math.min(0.58, rightRel + 0.04), "rgba(255, 255, 255, 0.04)");
+  midH.addColorStop(Math.min(0.605, rightRel + 0.06), "rgba(255, 255, 255, 0)");
   midH.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midH;
   deepCtx.fillRect(0, 0, cw, ch);

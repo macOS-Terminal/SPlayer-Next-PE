@@ -19,6 +19,10 @@ export interface ExactGlassOptions {
   bezel?: number;
   thick?: number;
   ior?: number;
+  /** Glasmio 玻璃表面材质：clear 为通透晶莹材质，regular 为双射线内凹+外缘折射材质 */
+  surf?: "regular" | "clear" | "lip" | "convex_squircle";
+  /** 是否开启边缘色散 */
+  chromatic?: boolean;
   blur?: number;
   sat?: number;
   specOp?: number;
@@ -221,16 +225,20 @@ export const applyExactGlass = (
   }
 
   const tier = opts.tier ?? (blurVal > 0 ? "fixed" : "regular");
+  const surf = opts.surf ?? "convex_squircle";
+  const chromatic = Boolean(opts.chromatic);
   const rimMode = opts.rimMode ?? "adaptive";
   const rimAngle = opts.rimAngle ?? 60;
   const rimBrightness = opts.rimBrightness ?? 1.0;
   const rimSuffix =
     blurVal > 0 ||
     tier !== "regular" ||
+    surf !== "convex_squircle" ||
+    chromatic ||
     rimMode !== "adaptive" ||
     rimAngle !== 60 ||
     rimBrightness !== 1.0
-      ? `_b${blurVal}_t${tier}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}`
+      ? `_b${blurVal}_t${tier}_sf${surf}_ch${chromatic ? 1 : 0}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}`
       : "";
   const filterId = `lgExact_${prefix}_${w}x${h}_r${r}${rimSuffix}`;
   if (!registeredFilterKeys.has(filterId)) {
@@ -248,6 +256,8 @@ export const applyExactGlass = (
       bezel: opts.bezel ?? Math.min(18, Math.max(8, Math.round(Math.min(w, h) * 0.3))),
       thick: opts.thick ?? 84,
       ior: opts.ior ?? 1.52,
+      surf,
+      chromatic,
       blur: blurVal,
       tier,
       sat: opts.sat ?? 3.4,

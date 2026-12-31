@@ -90,6 +90,8 @@ export interface ExactGlassOptions {
   bezel?: number;
   thick?: number;
   ior?: number;
+  surf?: 'regular' | 'clear' | 'lip' | 'convex_squircle';
+  chromatic?: boolean;
   blur?: number;
   sat?: number;
   specOp?: number;
@@ -113,46 +115,14 @@ export interface ContextMenuAtOptions {
   onSelect?: (item: MenuItem) => void;
 }
 
-export interface VolumeSliderOptions {
-  value?: number;
-  binding?: State<number>;
-  orientation?: 'vertical' | 'horizontal';
-  thickness?: number;
-  length?: number;
+export type GlassMaterialVariant = 'regular-large' | 'clear' | 'regular-medium' | 'regular-small' | 'glass' | 'prominent';
+export interface GlassMaterialOptions {
+  variant?: GlassMaterialVariant;
+  title?: string;
+  subtitle?: string;
   radius?: number;
-  icon?: 'volume' | 'brightness' | 'karaoke' | string;
-  iconSize?: number;
-  showIcon?: boolean;
-  hideIcon?: boolean;
-  slimThickness?: number;
-  expanded?: boolean;
-  visible?: boolean;
-  rimStyle?: 'vertical' | 'default';
-  blur?: number;
-  specOp?: number;
-  refr?: number;
-  fixed?: boolean;
-  tapToSeek?: boolean;
-  ariaLabel?: string;
-  onChange?: (value: number) => void;
-}
-
-export interface VolumeSliderView extends View {
-  setValue(v: number): VolumeSliderView;
-  getValue(): number;
-  setThickness(px: number): VolumeSliderView;
-  setLength(px: number): VolumeSliderView;
-  setOrientation(dir: 'vertical' | 'horizontal'): VolumeSliderView;
-  setShowIcon(flag: boolean): VolumeSliderView;
-  setHideIcon(flag: boolean): VolumeSliderView;
-  setExpanded(flag: boolean): VolumeSliderView;
-  getExpanded(): boolean;
-  toggleExpanded(): VolumeSliderView;
-  setVisible(flag: boolean): VolumeSliderView;
-  getVisible(): boolean;
-  show(): VolumeSliderView;
-  hide(): VolumeSliderView;
-  setIcon(icon: 'volume' | 'brightness' | 'karaoke' | string): VolumeSliderView;
+  className?: string;
+  style?: Partial<CSSStyleDeclaration>;
 }
 
 export declare const LiquidGlassUI: {
@@ -346,8 +316,10 @@ export declare const LiquidGlassUI: {
     getActive(): boolean;
     destroy(): void;
   };
-  GlassVolumeSlider(opts?: VolumeSliderOptions): VolumeSliderView;
-  GlassCapsuleSlider(opts?: VolumeSliderOptions): VolumeSliderView;
+  GlassMaterial(
+    opts?: GlassMaterialOptions,
+    ...children: Array<View | Node | string | null | undefined>
+  ): View & { variant: GlassMaterialVariant };
   setAnimating(flag: boolean): void;
   bindGlass(el: HTMLElement | null, filterId?: string, opts?: { fixed?: boolean; initiallyHidden?: boolean }): () => void;
   applyExactGlass(el: HTMLElement | null, prefix?: string, opts?: ExactGlassOptions): void;

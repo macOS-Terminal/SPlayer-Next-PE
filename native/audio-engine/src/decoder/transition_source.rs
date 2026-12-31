@@ -222,8 +222,22 @@ impl TransitionControl {
                 None => ProBarLoop::new(sample_rate, ch, 500.0, 0, false),
             },
             pro_delay: match pro {
-                Some(cfg) => ProTempoDelay::new(sample_rate, ch, cfg.delay_ms, cfg.delay_wet > 0.0),
-                None => ProTempoDelay::new(sample_rate, ch, 250.0, false),
+                Some(cfg) => {
+                    let active_wet = cfg.outgoing_delay_wet.max(cfg.delay_wet);
+                    let delay_ms = if cfg.outgoing_delay_ms >= 110.0 {
+                        cfg.outgoing_delay_ms
+                    } else {
+                        cfg.delay_ms
+                    };
+                    ProTempoDelay::new(
+                        sample_rate,
+                        ch,
+                        delay_ms,
+                        cfg.outgoing_delay_feedback,
+                        active_wet > 0.0,
+                    )
+                }
+                None => ProTempoDelay::new(sample_rate, ch, 250.0, 0.32, false),
             },
             pro_stems_a: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
             pro_stems_b: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
@@ -699,19 +713,48 @@ impl TransitionSource {
                 } else {
                     transition.smoothed_gains = transition.gains;
                 }
-                // 人声包络不能连带改变已选伴奏的电平曲线；前奏效应窗期间保持 A 原电平，进入交接后再按交接进度过渡
-                let level_p = if lead_ratio > 0.0 && lead_ratio < 0.99 {
-                    ((progress_now - lead_ratio) / (1.0 - lead_ratio)).clamp(0.0, 1.0)
-                } else {
-                    progress_now
-                };
+                // 人声包络不能连带改变已选伴奏的电平曲线；前奏效应窗期间保持 A 原电平，重叠结束进入释放尾段后保持 1.0
+                let tail_ratio = transition
+                    .command
+                    .pro_dsp
+                    .map(|cfg| cfg.outgoing_tail_ratio.clamp(0.0, 0.35))
+                    .unwrap_or(0.0);
+                let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
+                let level_p = ((progress_now - lead_ratio) / (overlap_end - lead_ratio)).clamp(0.0, 1.0);
                 transition.levels = level_curve(transition.command.level_ratio, level_p);
             }
         }
-        let handover_p = if lead_ratio > 0.0 && lead_ratio < 0.99 {
-            ((progress_now - lead_ratio) / (1.0 - lead_ratio)).clamp(0.0, 1.0)
+        let (tail_ratio, handoff_ratio) = transition
+            .command
+            .pro_dsp
+            .map(|cfg| {
+                (
+                    cfg.outgoing_tail_ratio.clamp(0.0, 0.35),
+                    cfg.pre_roll_handoff_ratio.clamp(0.0, 0.15),
+                )
+            })
+            .unwrap_or((0.0, 0.0));
+        let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
+        let in_release_tail = tail_ratio > 0.005 && progress_now >= overlap_end;
+        let handover_p = ((progress_now - lead_ratio) / (overlap_end - lead_ratio)).clamp(0.0, 1.0);
+        // Section 6.2：重叠起点后 300ms 平滑淡出前导窗高频滚降与 B 空气层，消除高频跳变
+        let mut handoff_air = 0.0_f32;
+        let shaped_sample = if transition.command.real_audio
+            && !cancel_requested
+            && !in_release_tail
+            && lead_ratio > 0.0
+            && handoff_ratio > 0.001
+            && progress_now < lead_ratio + handoff_ratio
+        {
+            let hp = ((progress_now - lead_ratio) / handoff_ratio).clamp(0.0, 1.0);
+            let (sa, air) = transition
+                .command
+                .pro_preroll
+                .process_handoff(sample, b, channel_idx, hp);
+            handoff_air = air;
+            sa
         } else {
-            progress_now
+            sample
         };
         let g = &transition.smoothed_gains;
         let use_pro_stems = transition.command.real_audio
@@ -720,28 +763,30 @@ impl TransitionSource {
             && !cancel_requested;
         let mut active_stems_a = stems_a;
         let mut active_stems_b = stems_b;
-        let mut effective_a = sample;
+        let mut effective_a = shaped_sample;
         let mut mixed = if transition.command.real_audio && !cancel_requested {
             if use_pro_stems {
                 // AutoMix Pro Section 6 声部错开交接：先经人声安全微循环与预设扫频，再用零模型四声部分频器交由 8 包络与 150Hz KickSplit 混音
                 let looped_a = transition
                     .command
                     .pro_loop
-                    .process(sample, channel_idx, handover_p);
+                    .process(shaped_sample, channel_idx, handover_p);
                 if frame_start {
                     transition.command.pro_sweep.update(handover_p);
                 }
                 effective_a = transition.command.pro_sweep.process(looped_a, channel_idx);
                 active_stems_a = transition.command.pro_stems_a.split(effective_a, channel_idx);
                 active_stems_b = transition.command.pro_stems_b.split(b, channel_idx);
-                effective_a * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+                effective_a * g[0][3] * transition.levels[0]
+                    + b * g[1][3] * transition.levels[1]
+                    + handoff_air * transition.levels[1]
             } else if transition.command.envelopes.is_none() {
                 if let Some(pro) = transition.command.pro_dsp {
                     // AutoMix Pro 无包络兜底：ios27_pro 150Hz Sub-Bass Swap + 微循环，ios26/ios27 低通扫频
                     let looped_a = transition
                         .command
                         .pro_loop
-                        .process(sample, channel_idx, handover_p);
+                        .process(shaped_sample, channel_idx, handover_p);
                     if frame_start {
                         transition.command.pro_sweep.update(handover_p);
                     }
@@ -759,9 +804,11 @@ impl TransitionSource {
                         let low_b_gain = g[1][3] * (1.0 - depth) + swap_b * depth;
                         (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
                             + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+                            + handoff_air * transition.levels[1]
                     } else {
                         swept_a * g[0][3] * transition.levels[0]
                             + b * g[1][3] * transition.levels[1]
+                            + handoff_air * transition.levels[1]
                     }
                 } else {
                     // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
@@ -790,11 +837,12 @@ impl TransitionSource {
                 * transition.levels[1];
         }
         if transition.command.real_audio && !gapless && !cancel_requested {
-            // AutoMix Pro 按预设精确控制混响与节拍延迟湿声，其余路径沿用原扩散尾音
-            let send_gain = ((handover_p - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
-            let tail_fade = 1.0 - ((handover_p - 0.72) / 0.28).clamp(0.0, 1.0);
+            // Section 6.2：重叠段从预淡出 mid 层送入 280Hz 扩散尾音与拍同步回声；进入释放尾段后停止新干声送入并沿 1 小节尾段平滑衰减至零
             let (wet_scale, delay_scale) = if let Some(pro) = transition.command.pro_dsp {
-                (pro.reverb_wet.clamp(0.0, 0.5), pro.delay_wet.clamp(0.0, 0.5))
+                (
+                    pro.reverb_wet.max(0.08).clamp(0.0, 0.5),
+                    pro.outgoing_delay_wet.max(pro.delay_wet).clamp(0.0, 0.5),
+                )
             } else if transition.command.envelopes.is_some() {
                 (0.12, 0.0)
             } else {
@@ -805,7 +853,19 @@ impl TransitionSource {
             } else {
                 raw_sample
             };
-            let dry_for_fx = fx_source * g[0][3] * transition.levels[0] * send_gain;
+            let (dry_for_fx, tail_fade) = if in_release_tail {
+                let tail_local = ((progress_now - overlap_end) / tail_ratio).clamp(0.0, 1.0);
+                let decay = (tail_local * FRAC_PI_2).cos().max(0.0);
+                (0.0, decay)
+            } else {
+                let send_gain = ((handover_p - 0.25) / 0.45).clamp(0.0, 1.0);
+                let fade = if tail_ratio > 0.005 {
+                    1.0
+                } else {
+                    1.0 - ((handover_p - 0.72) / 0.28).clamp(0.0, 1.0)
+                };
+                (fx_source * transition.levels[0] * send_gain, fade)
+            };
             if wet_scale > 0.0 {
                 mixed += transition
                     .command

@@ -18,6 +18,11 @@ pub struct JsAutoMixProDsp {
     pub delay_wet: f64,
     pub delay_ms: f64,
     pub effect_lead_ratio: Option<f64>,
+    pub outgoing_tail_ratio: Option<f64>,
+    pub pre_roll_handoff_ratio: Option<f64>,
+    pub outgoing_delay_feedback: Option<f64>,
+    pub outgoing_delay_wet: Option<f64>,
+    pub outgoing_delay_ms: Option<f64>,
 }
 
 /// 由主进程根据模型分析结果提交的自动混音计划

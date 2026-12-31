@@ -397,8 +397,18 @@ pub struct AutoMixProDspConfig {
     pub reverb_wet: f32,
     pub delay_wet: f32,
     pub delay_ms: f32,
-    /// 前导效果窗占总过渡跨度的比例（0~0.5，对应 Section 6.1 的 5–8s 前导效果窗）
+    /// 前导效果窗占总过渡跨度的比例（0~0.5，对应 Section 6.1 动态前导窗）
     pub effect_lead_ratio: f32,
+    /// Outgoing 释放尾段占总过渡跨度的比例（0~0.35，对应 Section 6.2 的 endTime 后 1 小节尾段）
+    pub outgoing_tail_ratio: f32,
+    /// 重叠起点后 300ms 高频衔接区占总过渡跨度的比例（0~0.15）
+    pub pre_roll_handoff_ratio: f32,
+    /// Section 6.2 拍同步 outgoing 回声反馈系数（0.32）
+    pub outgoing_delay_feedback: f32,
+    /// Section 6.2 拍同步 outgoing 回声湿声权重（ios27=0.14 / ios27_pro=0.12 / ios26=0）
+    pub outgoing_delay_wet: f32,
+    /// Section 6.2 拍同步 outgoing 回声延迟毫秒（110–900ms）
+    pub outgoing_delay_ms: f32,
 }
 
 /// AutoMix Pro Section 6.1 前导效果窗处理器（零回调堆分配，严格保护 B 曲前奏零丢帧）：
@@ -540,6 +550,32 @@ impl TransitionPreRoll {
             0.0
         };
         (a_shaped + air_sample, 0.12 * p)
+    }
+
+    /// Section 6.2 前导衔接（重叠起点后 300ms）：将前导窗的 -35% 顶端扫频与 B 曲 2.5 kHz 空气层等功率淡出，避免高频跳变
+    /// @param a_sample - 当前曲样本
+    /// @param b_sample - 下一曲样本
+    /// @param channel - 声道索引
+    /// @param handoff_progress - 300ms 衔接段局部进度（0~1）
+    /// @returns `(shaped_a, residual_b_air)` 衔接后的 A 曲样本与渐退的 B 空气层余量
+    #[inline]
+    pub(crate) fn process_handoff(
+        &mut self,
+        a_sample: f32,
+        b_sample: f32,
+        channel: usize,
+        handoff_progress: f32,
+    ) -> (f32, f32) {
+        if !self.active {
+            return (a_sample, 0.0);
+        }
+        let p = smooth_step(handoff_progress.clamp(0.0, 1.0));
+        let remain = (p * FRAC_PI_2).cos().max(0.0);
+        let ch = channel % self.channels;
+        let (a_body, a_top) = self.a_shelf.split(a_sample, ch);
+        let a_shaped = a_body + a_top * (1.0 - 0.35 * remain);
+        let (_b_low, b_air) = self.b_air_hp.split(b_sample, ch);
+        (a_shaped, b_air * (0.18 * remain))
     }
 }
 
@@ -753,27 +789,35 @@ impl ProBarLoop {
     }
 }
 
-/// 预分配节拍同步立体声延迟线（高通滤除底鼓并带柔和反馈阻尼）
+/// 预分配节拍同步立体声延迟线（支持自定义反馈系数与 110–900ms 有效拍长区间）
 pub(crate) struct ProTempoDelay {
     buffers: Vec<Vec<f32>>,
     indices: Vec<usize>,
     lp_state: Vec<f32>,
+    feedback: f32,
     channels: usize,
     active: bool,
 }
 
 impl ProTempoDelay {
-    /// 在控制线程按节拍延迟毫秒预分配环形缓冲，回调内零分配
+    /// 在控制线程按节拍延迟毫秒与反馈系数预分配环形缓冲，回调内零分配
     /// @param sample_rate - 输出采样率
     /// @param channels - 声道数
-    /// @param delay_ms - 延迟时间（毫秒）
+    /// @param delay_ms - 延迟时间（毫秒，限幅 110–900ms）
+    /// @param feedback - 反馈系数（默认 0.32，限幅 0.0–0.75）
     /// @param enabled - 是否启用延迟
-    pub(crate) fn new(sample_rate: u32, channels: usize, delay_ms: f32, enabled: bool) -> Self {
+    pub(crate) fn new(
+        sample_rate: u32,
+        channels: usize,
+        delay_ms: f32,
+        feedback: f32,
+        enabled: bool,
+    ) -> Self {
         let ch = channels.max(1);
         let active = enabled && sample_rate >= 8_000;
         let mut buffers = Vec::new();
         if active {
-            let base = ((sample_rate as f32 * delay_ms.clamp(120.0, 750.0) / 1000.0).round()
+            let base = ((sample_rate as f32 * delay_ms.clamp(110.0, 900.0) / 1000.0).round()
                 as usize)
                 .max(64);
             for c in 0..ch {
@@ -790,13 +834,14 @@ impl ProTempoDelay {
             buffers,
             indices: vec![0; if active { ch } else { 0 }],
             lp_state: vec![0.0; if active { ch } else { 0 }],
+            feedback: feedback.clamp(0.0, 0.75),
             channels: ch,
             active,
         }
     }
 
-    /// 吸收淡出曲中高频能量并输出节拍同步回声
-    /// @param dry_send - 送入延迟的淡出样本
+    /// 吸收淡出曲中高频能量并输出节拍同步回声；释放尾段传入 dry_send = 0 时继续沿反馈衰减消散
+    /// @param dry_send - 送入延迟的淡出样本（释放尾段为 0）
     /// @param channel - 声道索引
     /// @param wet_gain - 湿声比例
     /// @returns 叠加到混音的延迟样本
@@ -809,9 +854,9 @@ impl ProTempoDelay {
         let buf = &mut self.buffers[ch];
         let pos = self.indices[ch];
         let delayed = buf[pos];
-        let damped = self.lp_state[ch] * 0.45 + delayed * 0.55;
+        let damped = self.lp_state[ch] * 0.42 + delayed * 0.58;
         self.lp_state[ch] = damped;
-        buf[pos] = dry_send * 0.55 + damped * 0.42;
+        buf[pos] = dry_send * 0.55 + damped * self.feedback;
         self.indices[ch] = if pos + 1 >= buf.len() { 0 } else { pos + 1 };
         damped * wet_gain
     }
@@ -947,5 +992,27 @@ mod tests {
             drained.push(s);
         }
         assert_eq!(drained, pushed);
+        // Section 6.2 300ms 衔接段在末尾应完全恢复 A 原始高频且 B 空气余量归零
+        let (a_end, air_end) = pre.process_handoff(0.5, 0.5, 0, 1.0);
+        assert!(a_end.is_finite());
+        assert!(air_end.abs() < 1e-5, "{air_end}");
+    }
+
+    #[test]
+    /// Section 6.2 拍同步回声在 dry_send=0 的释放尾段持续输出平滑衰减的余韵
+    fn outgoing_beat_delay_decays_smoothly_during_release_tail() {
+        let mut delay = ProTempoDelay::new(48_000, 2, 120.0, 0.32, true);
+        let delay_frames = (48_000.0 * 0.12) as usize;
+        for frame in 0..delay_frames {
+            let s = (TAU * 880.0 * frame as f32 / 48_000.0).sin() * 0.6;
+            let _ = delay.process(s, 0, 0.14);
+        }
+        let mut tail_energy = 0.0_f32;
+        for _ in 0..delay_frames {
+            let out = delay.process(0.0, 0, 0.14);
+            assert!(out.is_finite());
+            tail_energy += out * out;
+        }
+        assert!(tail_energy > 1e-3, "release tail echo energy too low: {tail_energy}");
     }
 }

@@ -351,6 +351,11 @@ export interface JsAutoMixProDsp {
   delayWet: number
   delayMs: number
   effectLeadRatio?: number
+  outgoingTailRatio?: number
+  preRollHandoffRatio?: number
+  outgoingDelayFeedback?: number
+  outgoingDelayWet?: number
+  outgoingDelayMs?: number
 }
 
 /** 由主进程根据模型分析结果提交的自动混音计划 */

@@ -113,6 +113,31 @@ impl AudioPlayer {
                                         .unwrap_or(0.0)
                                         .clamp(0.0, 0.5)
                                         as f32,
+                                    outgoing_tail_ratio: cfg
+                                        .outgoing_tail_ratio
+                                        .unwrap_or(0.0)
+                                        .clamp(0.0, 0.35)
+                                        as f32,
+                                    pre_roll_handoff_ratio: cfg
+                                        .pre_roll_handoff_ratio
+                                        .unwrap_or(0.0)
+                                        .clamp(0.0, 0.15)
+                                        as f32,
+                                    outgoing_delay_feedback: cfg
+                                        .outgoing_delay_feedback
+                                        .unwrap_or(0.32)
+                                        .clamp(0.0, 0.75)
+                                        as f32,
+                                    outgoing_delay_wet: cfg
+                                        .outgoing_delay_wet
+                                        .unwrap_or(0.0)
+                                        .clamp(0.0, 0.5)
+                                        as f32,
+                                    outgoing_delay_ms: cfg
+                                        .outgoing_delay_ms
+                                        .unwrap_or(0.0)
+                                        .clamp(0.0, 900.0)
+                                        as f32,
                                 }
                             }),
                         }),

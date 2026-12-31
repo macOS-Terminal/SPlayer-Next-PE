@@ -319,7 +319,7 @@ const mountTranslate = (): void => {
       label: " ",
       preferUp: isHorizontalLayout.value,
       align: isSplitLayout.value ? "left" : "right",
-      width: 236,
+      width: 232,
       items: list.map((sw) => ({
         value: sw.key,
         label: `<span class="am-lyric-menu-text">${sw.label}</span>`,
@@ -341,7 +341,7 @@ const mountTranslate = (): void => {
       ghostEl.innerHTML = `<span class="am-translate-ghost-icon">${normalizeInlineSvg(AM_TRANSLATE_SVG)}</span>`;
     }
     let portalGlassKey = "";
-    /** 在展开与动画定格（ready）时按真实最终尺寸挂载高精度光学折射滤镜（32px R 角 + 135° 左上/右下边缘高光 + 强透镜折射） */
+    /** 采用新版 Glasmio iOS 27 QuartzCore 光学材质（超圆 supercircle SDF + 双射线折射 + 自适应 CASDF 镜面高光） */
     const syncPortalGlass = (): void => {
       if (!mainCard) return;
       const isOpen = platter.classList.contains("open");
@@ -356,18 +356,19 @@ const mountTranslate = (): void => {
       delete mainCard.dataset.lgExactFilter;
       applyExactGlass(mainCard, "amTranslateMenu", {
         maxRadius: 32,
-        bezel: 26,
-        thick: 158,
-        ior: 1.58,
-        blur: 2.6,
-        sat: 2.4,
+        bezel: 24,
+        thick: 146,
+        ior: 1.56,
+        surf: "regular",
+        blur: 5.0,
+        sat: 3.1,
         tier: "fixed",
-        rimMode: "fixed",
+        rimMode: "adaptive",
         rimAngle: 135,
-        specOp: 0.56,
-        refr: 1.95,
-        rimBoost: 1.24,
-        rimBrightness: 1.18,
+        specOp: 0.68,
+        refr: 1.68,
+        rimBoost: 1.18,
+        rimBrightness: 1.04,
         fixed: true,
       });
     };
@@ -551,22 +552,22 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 对标正版 Apple Music 翻译液态玻璃弹出菜单：32px 饱满连续 R 角 + 明显液态透镜折射 + 细腻 1px 左上/右下对角高光 */
+/* 对标正版 Apple Music 翻译液态玻璃弹出菜单（Glasmio iOS 27 材质：32px 优雅超圆 R 角 + 双射线透镜折射 + 细腻 1px 全周高光细边） */
 .lg-menu-portal.am-translate-portal .lg-menu-main {
   border-radius: 32px !important;
   background: linear-gradient(
-    144deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(40, 32, 26, 0.25) 52%,
-    rgba(255, 255, 255, 0.08) 100%
+    148deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(36, 26, 20, 0.28) 54%,
+    rgba(255, 255, 255, 0.05) 100%
   ) !important;
   border: none !important;
   box-shadow:
-    0 18px 46px rgba(0, 0, 0, 0.36),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18) !important;
+    0 18px 44px rgba(0, 0, 0, 0.34),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16) !important;
 }
 
-/* 1px 细腻连贯对角镜面高光环（左上与右下圆角轻亮通透、四边均匀包裹，还原正版全内反射细边） */
+/* 1px 细腻连贯对角镜面高光环（配合 Glasmio 自适应 CASDF 镜面边缘，还原正版锐利通透的玻璃轮廓线） */
 .lg-menu-portal.am-translate-portal .lg-menu-main::after {
   content: "";
   position: absolute;
@@ -574,12 +575,12 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   padding: 1px;
   background: linear-gradient(
-    136deg,
-    rgba(255, 255, 255, 0.66) 0%,
-    rgba(255, 255, 255, 0.28) 26%,
-    rgba(255, 255, 255, 0.14) 50%,
-    rgba(255, 255, 255, 0.26) 74%,
-    rgba(255, 255, 255, 0.58) 100%
+    138deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(255, 255, 255, 0.28) 24%,
+    rgba(255, 255, 255, 0.18) 50%,
+    rgba(255, 255, 255, 0.28) 76%,
+    rgba(255, 255, 255, 0.54) 100%
   );
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
@@ -594,16 +595,16 @@ onBeforeUnmount(() => {
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-inner {
-  padding: 12px 14px !important;
+  padding: 13px 16px !important;
   gap: 4px !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item {
-  padding: 11px 14px !important;
+  padding: 11px 10px !important;
   gap: 14px !important;
-  border-radius: 18px !important;
+  border-radius: 16px !important;
   font-size: 16px !important;
-  color: rgba(255, 255, 255, 0.88) !important;
+  color: rgba(255, 255, 255, 0.9) !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item.selected {

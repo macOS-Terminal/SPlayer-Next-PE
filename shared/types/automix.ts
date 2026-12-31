@@ -23,8 +23,18 @@ export interface AutoMixProDspPlan {
   reverbWet: number;
   delayWet: number;
   delayMs: number;
-  /** 前导效果窗占总过渡跨度的归一化比例（0~0.5，对应 23s 参考跨度中的 5–8s 前导窗） */
+  /** 前导效果窗占总过渡跨度的归一化比例（0~0.5，对应 firmware_timing 动态前导窗） */
   effectLeadRatio?: number;
+  /** Outgoing 释放尾段占总过渡跨度的归一化比例（0~0.35，对应 endTime 后 1 小节扩散与回声消散段） */
+  outgoingTailRatio?: number;
+  /** 重叠起点后 300ms 前导高频衔接区占总过渡跨度的归一化比例（0~0.15） */
+  preRollHandoffRatio?: number;
+  /** 拍同步 outgoing 回声反馈系数（ios27 / ios27_pro = 0.32） */
+  outgoingDelayFeedback?: number;
+  /** 拍同步 outgoing 回声湿声权重（ios27 = 0.14，ios27_pro = 0.12，ios26 = 0） */
+  outgoingDelayWet?: number;
+  /** 拍同步 outgoing 回声延迟毫秒（= outgoing 拍长，有效区间 110–900ms） */
+  outgoingDelayMs?: number;
 }
 
 /** 用户分别管理的分析模型和运行时 */
