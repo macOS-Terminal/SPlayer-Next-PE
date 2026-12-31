@@ -48,6 +48,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   /** 当前动态封面视频是否已就绪并实际展示 */
   "motion-ready": [ready: boolean];
+  /** 当前激活可采样的动态封面视频元素（供边缘渐进模糊层实时同步） */
+  "motion-video": [video: HTMLVideoElement | undefined];
 }>();
 const media = useMediaStore();
 const status = useStatusStore();
@@ -120,6 +122,8 @@ let isUnmounting = false;
 const motionLayers = shallowRef<MotionLayer[]>([]);
 const coverRef = ref<HTMLDivElement>();
 const videoElements = new Map<number, HTMLVideoElement>();
+/** 记录视频元素映射表变更版本，确保 ambientVideo 始终响应式同步最新 DOM 实例 */
+const videoElementsVersion = ref(0);
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
 let pruneTimer: ReturnType<typeof setTimeout> | null = null;
 let stallWatchTimer: ReturnType<typeof setInterval> | null = null;
@@ -187,15 +191,19 @@ const clearPruneTimer = (): void => {
  */
 const setVideoRef = (id: number, el: HTMLVideoElement | null): void => {
   if (el) {
-    videoElements.set(id, el);
+    if (videoElements.get(id) !== el) {
+      videoElements.set(id, el);
+      videoElementsVersion.value += 1;
+    }
     if (el.readyState >= 2) onVideoLoadedData(id);
-  } else {
-    videoElements.delete(id);
+  } else if (videoElements.delete(id)) {
+    videoElementsVersion.value += 1;
   }
 };
 
 /** 当前最上层可展示动态封面的视频元素 */
 const ambientVideo = computed(() => {
+  void videoElementsVersion.value;
   const active = [...motionLayers.value]
     .reverse()
     .find((layer) => layer.ready && !layer.hiddenForReplay);
@@ -219,6 +227,13 @@ watch(
   motionActive,
   (ready) => {
     emit("motion-ready", ready);
+  },
+  { immediate: true },
+);
+watch(
+  ambientVideo,
+  (video) => {
+    emit("motion-video", video);
   },
   { immediate: true },
 );
@@ -575,7 +590,7 @@ defineExpose({
       :active="ambientActive"
       class="motion-cover-ambient"
     />
-    <!-- 切歌交叉淡入（AutoMix / 过渡期间叠加 Apple Music 景深缩放与高光掠影） -->
+    <!-- 切歌交叉淡入 -->
     <TransitionGroup
       :css="!settings.reducedMotion"
       :enter-active-class="
@@ -600,11 +615,6 @@ defineExpose({
         class="player-cover-still absolute! inset-0 size-full"
       />
     </TransitionGroup>
-    <div
-      v-if="status.transitioning && !settings.reducedMotion"
-      class="automix-cover-sheen pointer-events-none absolute inset-0 z-4"
-      aria-hidden="true"
-    />
     <!-- 动态封面（双层队列实现视频间无缝交叉淡入与向非动态封面同步淡出） -->
     <TransitionGroup
       :css="!settings.reducedMotion"
@@ -640,27 +650,3 @@ defineExpose({
     </TransitionGroup>
   </div>
 </template>
-
-<style scoped>
-.automix-cover-sheen {
-  background: radial-gradient(
-    circle at 30% 25%,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0.06) 42%,
-    transparent 74%
-  );
-  mix-blend-mode: screen;
-  animation: automix-sheen 1.4s ease-in-out infinite alternate;
-}
-
-@keyframes automix-sheen {
-  from {
-    opacity: 0.35;
-    transform: scale(0.98);
-  }
-  to {
-    opacity: 0.85;
-    transform: scale(1.04);
-  }
-}
-</style>

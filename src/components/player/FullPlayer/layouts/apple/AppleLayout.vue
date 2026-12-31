@@ -93,8 +93,10 @@ interface ExposedPlayerCover {
 }
 const landscapePlayerCoverRef = ref<ExposedPlayerCover | null>(null);
 const landscapeCoverStageRef = ref<HTMLElement | null>(null);
+/** 当前激活的横屏动态封面视频元素（由 PlayerCover 响应式回传，切歌与变体升级实时同步） */
+const landscapeMotionVideo = shallowRef<HTMLVideoElement | undefined>(undefined);
 const getLandscapeVideo = (): HTMLVideoElement | undefined =>
-  landscapePlayerCoverRef.value?.getActiveVideo();
+  landscapeMotionVideo.value ?? landscapePlayerCoverRef.value?.getActiveVideo();
 const getLandscapeCoverStage = (): HTMLElement | null => landscapeCoverStageRef.value;
 const getLandscapeControls = (): HTMLElement | null => landscapeControlsRef.value;
 
@@ -127,14 +129,14 @@ const portraitBrightScrimStyle = computed(() => {
 });
 
 const landscapeVars = computed(() => ({
-  "--apple-imm-w": "min(43.2vw, 60.5vh)",
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(28px, 5.6vw, 92px)"
+    ? "clamp(26px, 5.0vw, 80px)"
     : "clamp(24px, 4.8vw, 72px)",
   "--apple-right-inset": "clamp(16px, 2.8vw, 40px)",
   "--apple-col-w": landscapeImmersive.value
-    ? "min(39.6vw, 56.5vh)"
+    ? "min(41.2vw, 58.6vh)"
     : "min(46vh, 36vw, max(150px, calc(100vh - var(--apple-controls-h) - clamp(90px, 14vh, 140px))))",
+  "--apple-imm-w": "calc(var(--apple-col-w) + clamp(10px, 1.3vw, 24px))",
   "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 260}px`,
 }));
 
@@ -376,6 +378,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         <CoverEdgeBlurCanvas
           :cover-src="blurCoverSrc"
           :motion-ready="landscapeMotionReady"
+          :video="landscapeMotionVideo"
           :get-video="getLandscapeVideo"
           :get-cover-element="getLandscapeCoverStage"
           :get-controls-element="getLandscapeControls"
@@ -384,7 +387,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           :object-pos-x="0.5"
           :object-pos-y="0"
           :blur-px="2"
-          :cover-width-ratio="0.47"
+          :cover-width-ratio="0.46"
           :cover-height-ratio="0.68"
           landscape-extend
         />
@@ -410,6 +413,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
             :motion-variant="landscapeImmersive ? 'tall' : 'square'"
             class="size-full [&_img]:!object-cover [&_video]:!object-cover"
             @motion-ready="landscapeMotionReady = $event"
+            @motion-video="landscapeMotionVideo = $event"
           />
         </div>
       </div>
@@ -609,12 +613,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），最左侧留出 ~3.8%–4.5% 实时动态流体背景柔和衔接，底部自然承接歌名行 */
+/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），左缘与底缘均由底层 100% 不透明动态封面渐进模糊无缝承接，杜绝渐进模糊区内漏出流体背景 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
   width: var(--apple-imm-w);
-  height: min(67.5vh, calc(var(--apple-imm-w) * 1.12));
+  height: min(68vh, calc(var(--apple-imm-w) * 1.12));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -635,62 +639,62 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateZ(0);
 }
 
-/* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩，1:1 复刻正版 iPadOS 左/下/右三边融合：
-   - 左 0%→10.8% 平滑羽化过渡至最左侧真实动态流体背景（保留左侧流体呼吸带且零生硬竖线）；
-   - 右 75%→99% 宽缓柔出，保住右侧彩窗与主体清晰度后再无缝移交给底层大气散景光晕；
-   - 底 86%→97.5% 下移至歌名上缘再介入紧凑渐进模糊，减小底部模糊面积、保持歌名上方主体清晰 */
+/* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩，1:1 复刻正版 iPadOS 左/下/右三边封面渐进模糊：
+   - 左 0%→9.6% 平滑移交给底层 100% 封面光学渐进模糊（从 x=0 到左彩窗全部为封面本身的渐进虚化，绝不漏出暗色流体底）；
+   - 右 77%→99% 宽缓柔出，保住右侧彩窗与主体清晰度后再无缝移交给底层大气散景光晕；
+   - 底 84.5%→95.5% 从歌名上缘平滑移交给底层 100% 动态封面渐进模糊（歌名与歌手背后继续延展真实封面柔焦直至进度条） */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.12) 1.8%,
-      rgba(0, 0, 0, 0.38) 4.2%,
-      rgba(0, 0, 0, 0.72) 6.8%,
-      rgba(0, 0, 0, 0.93) 9%,
-      rgba(0, 0, 0, 1) 10.8%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.92) 79.5%,
-      rgba(0, 0, 0, 0.74) 84%,
-      rgba(0, 0, 0, 0.46) 88.5%,
-      rgba(0, 0, 0, 0.2) 93%,
-      rgba(0, 0, 0, 0.05) 96.5%,
+      rgba(0, 0, 0, 0.16) 1.6%,
+      rgba(0, 0, 0, 0.45) 3.8%,
+      rgba(0, 0, 0, 0.78) 6.2%,
+      rgba(0, 0, 0, 0.95) 8.1%,
+      rgba(0, 0, 0, 1) 9.6%,
+      rgba(0, 0, 0, 1) 77%,
+      rgba(0, 0, 0, 0.92) 81.2%,
+      rgba(0, 0, 0, 0.74) 85.6%,
+      rgba(0, 0, 0, 0.46) 90%,
+      rgba(0, 0, 0, 0.18) 94%,
+      rgba(0, 0, 0, 0.04) 97%,
       rgba(0, 0, 0, 0) 99%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 86%,
-      rgba(0, 0, 0, 0.84) 89%,
-      rgba(0, 0, 0, 0.5) 92%,
-      rgba(0, 0, 0, 0.18) 95%,
-      rgba(0, 0, 0, 0) 97.5%
+      rgba(0, 0, 0, 1) 84.5%,
+      rgba(0, 0, 0, 0.84) 87.5%,
+      rgba(0, 0, 0, 0.52) 90.5%,
+      rgba(0, 0, 0, 0.2) 93.2%,
+      rgba(0, 0, 0, 0) 95.8%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.12) 1.8%,
-      rgba(0, 0, 0, 0.38) 4.2%,
-      rgba(0, 0, 0, 0.72) 6.8%,
-      rgba(0, 0, 0, 0.93) 9%,
-      rgba(0, 0, 0, 1) 10.8%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.92) 79.5%,
-      rgba(0, 0, 0, 0.74) 84%,
-      rgba(0, 0, 0, 0.46) 88.5%,
-      rgba(0, 0, 0, 0.2) 93%,
-      rgba(0, 0, 0, 0.05) 96.5%,
+      rgba(0, 0, 0, 0.16) 1.6%,
+      rgba(0, 0, 0, 0.45) 3.8%,
+      rgba(0, 0, 0, 0.78) 6.2%,
+      rgba(0, 0, 0, 0.95) 8.1%,
+      rgba(0, 0, 0, 1) 9.6%,
+      rgba(0, 0, 0, 1) 77%,
+      rgba(0, 0, 0, 0.92) 81.2%,
+      rgba(0, 0, 0, 0.74) 85.6%,
+      rgba(0, 0, 0, 0.46) 90%,
+      rgba(0, 0, 0, 0.18) 94%,
+      rgba(0, 0, 0, 0.04) 97%,
       rgba(0, 0, 0, 0) 99%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 86%,
-      rgba(0, 0, 0, 0.84) 89%,
-      rgba(0, 0, 0, 0.5) 92%,
-      rgba(0, 0, 0, 0.18) 95%,
-      rgba(0, 0, 0, 0) 97.5%
+      rgba(0, 0, 0, 1) 84.5%,
+      rgba(0, 0, 0, 0.84) 87.5%,
+      rgba(0, 0, 0, 0.52) 90.5%,
+      rgba(0, 0, 0, 0.2) 93.2%,
+      rgba(0, 0, 0, 0) 95.8%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;

@@ -14,6 +14,8 @@ const props = withDefaults(
     coverSrc: string;
     /** 当前是否展示动态封面视频 */
     motionReady: boolean;
+    /** 响应式传入的当前激活动态封面视频元素（优先于 getVideo，确保切歌与变体切换即时绑定） */
+    video?: HTMLVideoElement;
     /** 获取当前激活的动态封面视频元素 */
     getVideo?: () => HTMLVideoElement | undefined;
     /** 获取当前清晰封面舞台 DOM，用于按真实像素边界对齐横屏底层渐进柔焦画布 */
@@ -40,6 +42,7 @@ const props = withDefaults(
     coverWidthRatio?: number;
   }>(),
   {
+    video: undefined,
     getVideo: undefined,
     getCoverElement: undefined,
     getControlsElement: undefined,
@@ -59,8 +62,8 @@ const MAX_CANVAS_SIDE = 80;
 const MAX_MIST_SIDE = 96;
 /** 横屏全屏光学渐进毛玻璃画布最长边像素（224px 仅 ~38k 像素，静态 0ms/帧、动态 <0.25ms，保住真实光学质感与 55–60 FPS） */
 const MAX_LANDSCAPE_EDGE_SIDE = 224;
-/** 动态封面边缘模糊层刷新间隔（~6fps 柔焦过渡与肉眼 60fps 无差，进一步降低视频帧回读开销） */
-const VIDEO_REDRAW_INTERVAL_MS = 160;
+/** 动态封面边缘模糊层刷新间隔（~30fps 紧跟动态视频逐帧起伏，224px 微画布单帧 <0.25ms，暂停/隐藏零回调） */
+const VIDEO_REDRAW_INTERVAL_MS = 33;
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const visibility = useDocumentVisibility();
@@ -74,10 +77,15 @@ let loadedImage: HTMLImageElement | null = null;
 let loadedSrc = "";
 let loadToken = 0;
 let rafId = 0;
+let vfcId: number | undefined;
+let vfcVideo: HTMLVideoElement | null = null;
+let hasDrawnVideoFrame = false;
 let lastVideoDraw = 0;
 let resizeObserver: ResizeObserver | null = null;
 let observedCoverEl: HTMLElement | null = null;
 let coverTransitionCleanup: (() => void) | null = null;
+let observedVideoEl: HTMLVideoElement | null = null;
+let videoListenersCleanup: (() => void) | null = null;
 let boxWidth = 88;
 let boxHeight = 88;
 let coverRelLeft = 0;
@@ -86,6 +94,9 @@ let coverRelW = 0;
 let coverRelH = 0;
 /** 播控栏顶缘相对全屏画布高度的归一化位置，用于将中度毛玻璃柔焦峰值精确锚定在歌名/歌手行背后 */
 let controlsTopRel = 0.6;
+
+/** 解析当前激活的动态封面视频元素 */
+const resolveActiveVideo = (): HTMLVideoElement | undefined => props.video ?? props.getVideo?.();
 
 /** 绑定或更新清晰封面舞台元素的尺寸与过渡监听，确保横屏模糊层始终与清晰封面像素对齐 */
 const bindCoverElementObserver = (): void => {
@@ -390,7 +401,30 @@ const drawLandscapeExtendedFrame = (
   // 1. 主体与清晰封面 1:1 对齐（整体偏移 edgePad 以保留左/顶扩边）
   scratchCtx.drawImage(source, sx, sy, sw, sh, bufCoverX, bufCoverY, coverW, coverH);
 
-  // 2. 左缘水平镜像延拓至 bufX = 0（含左侧 14px 高斯防黑边扩区）
+  // 2. 优先直接取用 3:4 竖版动态封面/原图在 coverH 之下的真实底部像素，彻底替代提前截断与假镜像
+  const edgePadB = Math.min(shBuf - bufBottomY, Math.max(24, Math.round(ch * 0.24)));
+  const remainSrcH = Math.max(0, srcH - (sy + sh));
+  const realExtH =
+    edgePadB > 0 && remainSrcH > 0.5 && sh > 0
+      ? Math.min(edgePadB, Math.max(1, Math.round(remainSrcH * (coverH / sh))))
+      : 0;
+  if (realExtH > 0) {
+    const usedSrcH = Math.min(remainSrcH, realExtH * (sh / coverH));
+    scratchCtx.drawImage(
+      source,
+      sx,
+      sy + sh,
+      sw,
+      usedSrcH,
+      bufCoverX,
+      bufBottomY,
+      coverW,
+      realExtH,
+    );
+  }
+  const coverFullH = coverH + realExtH;
+
+  // 3. 左缘水平镜像延拓至 bufX = 0（同步覆盖真实延展底部行，确保左下角同样源自动态封面本身）
   if (bufCoverX > 0) {
     const sampleL = Math.min(coverW, Math.max(6, Math.round(coverW * 0.16)));
     scratchCtx.save();
@@ -401,16 +435,16 @@ const drawLandscapeExtendedFrame = (
       bufCoverX,
       bufCoverY,
       sampleL,
-      coverH,
+      coverFullH,
       0,
       bufCoverY,
       bufCoverX,
-      coverH,
+      coverFullH,
     );
     scratchCtx.restore();
   }
 
-  // 3. 右缘水平镜像延拓约 16% 视口宽，为右缘宽幅散景光晕提供丰满同源色彩
+  // 4. 右缘水平镜像延拓约 16% 视口宽，为右缘宽幅散景光晕提供丰满同源色彩
   const edgePadR = Math.min(swBuf - bufRightX, Math.max(14, Math.round(cw * 0.16)));
   if (edgePadR > 0) {
     const sampleR = Math.min(coverW, Math.max(8, Math.round(coverW * 0.24)));
@@ -422,16 +456,16 @@ const drawLandscapeExtendedFrame = (
       Math.max(0, bufRightX - sampleR),
       bufCoverY,
       sampleR,
-      coverH,
+      coverFullH,
       0,
       bufCoverY,
       edgePadR,
-      coverH,
+      coverFullH,
     );
     scratchCtx.restore();
   }
 
-  // 4. 顶缘垂直镜像延拓至 bufY = 0，消除顶部边界高斯采样发暗
+  // 5. 顶缘垂直镜像延拓至 bufY = 0，消除顶部边界高斯采样发暗
   const spanW = Math.min(swBuf, bufRightX + edgePadR);
   if (bufCoverY > 0) {
     const sampleT = Math.min(coverH, Math.max(6, Math.round(coverH * 0.14)));
@@ -442,23 +476,24 @@ const drawLandscapeExtendedFrame = (
     scratchCtx.restore();
   }
 
-  // 5. 底缘垂直镜像延拓约 10% 视口高，保证歌名/歌手至进度条背后光学散景延展自然不发黑
-  const edgePadB = Math.min(shBuf - bufBottomY, Math.max(10, Math.round(ch * 0.1)));
-  if (edgePadB > 0) {
-    const sampleB = Math.min(coverH, Math.max(6, Math.round(coverH * 0.2)));
+  // 6. 仅对 1:1 方形封面等底部超出原图高度的余量做平滑镜像扩边，保证高斯核底缘持续采样真实封面色泽
+  const mirrorExtH = edgePadB - realExtH;
+  if (mirrorExtH > 0) {
+    const mirrorBaseY = bufCoverY + coverFullH;
+    const sampleB = Math.min(coverFullH, Math.max(6, Math.round(coverFullH * 0.22)));
     scratchCtx.save();
-    scratchCtx.translate(0, bufBottomY + edgePadB);
+    scratchCtx.translate(0, mirrorBaseY + mirrorExtH);
     scratchCtx.scale(1, -1);
     scratchCtx.drawImage(
       scratchCanvas,
       0,
-      Math.max(0, bufBottomY - sampleB),
+      Math.max(0, mirrorBaseY - sampleB),
       spanW,
       sampleB,
       0,
       0,
       spanW,
-      edgePadB,
+      mirrorExtH,
     );
     scratchCtx.restore();
   }
@@ -469,97 +504,102 @@ const drawLandscapeExtendedFrame = (
   const rightRel = Math.min(0.54, Math.max(0.36, rightX / cw));
   const titleY = Math.min(0.65, Math.max(0.55, controlsTopRel));
 
-  // 第一级：宽幅大气柔焦溶底层（224px 画布下 blur 7.6px），聚焦歌名下方紧凑收敛并保持右缘顺滑溶入背景
-  const deepBlur = Math.max(7.6, props.blurPx * 3.8);
+  // 第一级：深层重度封面渐进模糊（224px 画布下 blur 7.8px），覆盖左缘至 x=0 与歌名/歌手/进度条全程，确保渐进模糊范围内 100% 源自封面本身而非露出流体底
+  const deepBlur = Math.max(7.8, props.blurPx * 3.9);
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "medium";
-  ctx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.12) brightness(0.92)`;
+  ctx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.10) brightness(0.88)`;
   ctx.drawImage(scratchCanvas, -edgePad, -edgePad, swBuf, shBuf);
   ctx.filter = "none";
   ctx.globalCompositeOperation = "destination-in";
 
-  // 水平柔出：左缘彻底让出最左侧实时动态流体背景（x=0 仅留极轻暖晕衔接，清晰展现左侧流体流动感），右缘紧凑缓出溶入背景
+  // 水平柔出：最左缘 x=0 平滑退回 100% 流体背景（适用于所有封面），左边缘渐进过渡进入封面，右缘紧凑缓出溶入背景
   const deepH = ctx.createLinearGradient(0, 0, cw, 0);
-  deepH.addColorStop(0, "rgba(255, 255, 255, 0.06)");
-  deepH.addColorStop(Math.max(0.016, leftRel * 0.65), "rgba(255, 255, 255, 0.32)");
-  deepH.addColorStop(Math.min(0.12, leftRel + 0.025), "rgba(255, 255, 255, 0.78)");
-  deepH.addColorStop(Math.min(0.16, leftRel + 0.065), "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(Math.max(0.28, rightRel - 0.1), "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(Math.min(0.51, rightRel - 0.035), "rgba(255, 255, 255, 0.72)");
-  deepH.addColorStop(Math.min(0.555, rightRel + 0.015), "rgba(255, 255, 255, 0.34)");
-  deepH.addColorStop(Math.min(0.6, rightRel + 0.06), "rgba(255, 255, 255, 0.11)");
+  deepH.addColorStop(0, "rgba(255, 255, 255, 0)");
+  deepH.addColorStop(Math.max(0.01, leftRel * 0.3), "rgba(255, 255, 255, 0.08)");
+  deepH.addColorStop(Math.max(0.022, leftRel * 0.65), "rgba(255, 255, 255, 0.42)");
+  deepH.addColorStop(Math.max(0.038, leftRel), "rgba(255, 255, 255, 0.82)");
+  deepH.addColorStop(Math.min(0.115, leftRel + 0.036), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.max(0.28, rightRel - 0.09), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.min(0.51, rightRel - 0.03), "rgba(255, 255, 255, 0.76)");
+  deepH.addColorStop(Math.min(0.555, rightRel + 0.015), "rgba(255, 255, 255, 0.36)");
+  deepH.addColorStop(Math.min(0.6, rightRel + 0.06), "rgba(255, 255, 255, 0.12)");
   deepH.addColorStop(Math.min(0.645, rightRel + 0.105), "rgba(255, 255, 255, 0.02)");
   deepH.addColorStop(Math.min(0.685, rightRel + 0.14), "rgba(255, 255, 255, 0)");
   deepH.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepH;
   ctx.fillRect(0, 0, cw, ch);
 
-  // 垂直柔出：从歌名行下移并紧凑收敛（titleY+0.015 → titleY+0.105），减小歌名处模糊面积、利落收束在进度条附近
+  // 垂直柔出：歌名与歌手全程保持 100% 封面模糊，至进度条（titleY+0.085）仍保持约 86% 封面模糊，再于进度条下方平滑溶入背景，彻底消除模糊底部露底
   const deepV = ctx.createLinearGradient(0, 0, 0, ch);
-  deepV.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-  deepV.addColorStop(Math.min(0.65, titleY + 0.015), "rgba(255, 255, 255, 0.86)");
-  deepV.addColorStop(Math.min(0.688, titleY + 0.048), "rgba(255, 255, 255, 0.38)");
-  deepV.addColorStop(Math.min(0.722, titleY + 0.08), "rgba(255, 255, 255, 0.10)");
-  deepV.addColorStop(Math.min(0.752, titleY + 0.108), "rgba(255, 255, 255, 0)");
+  deepV.addColorStop(0, "rgba(255, 255, 255, 1)");
+  deepV.addColorStop(Math.min(0.68, titleY + 0.056), "rgba(255, 255, 255, 1)");
+  deepV.addColorStop(Math.min(0.71, titleY + 0.082), "rgba(255, 255, 255, 0.86)");
+  deepV.addColorStop(Math.min(0.742, titleY + 0.11), "rgba(255, 255, 255, 0.56)");
+  deepV.addColorStop(Math.min(0.778, titleY + 0.142), "rgba(255, 255, 255, 0.24)");
+  deepV.addColorStop(Math.min(0.815, titleY + 0.176), "rgba(255, 255, 255, 0.06)");
+  deepV.addColorStop(Math.min(0.85, titleY + 0.208), "rgba(255, 255, 255, 0)");
   deepV.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepV;
   ctx.fillRect(0, 0, cw, ch);
 
-  // 柔和椭圆角部柔化：居中对齐封面中轴，消除左右下角水平×垂直梯度相交的方角感
+  // 左下与右下角柔和椭圆角部柔化：圆心居中于封面中轴，在保住歌名/歌手/进度条全宽 100% 封面模糊的同时圆润收敛左右两底角融入流体背景
   ctx.save();
-  const ellCx = coverX + coverW * 0.46;
-  const ellCy = coverY + coverH * 0.38;
-  const ellRx = Math.max(coverW * 0.94, cw * 0.42);
-  const ellRy = Math.max(coverH * 0.86, ch * 0.58);
+  const ellCx = coverX + coverW * 0.48;
+  const ellCy = coverY + coverH * 0.36;
+  const ellRx = Math.max(coverW * 0.78, cw * 0.34);
+  const ellRy = Math.max(coverH * 1.12, ch * 0.74);
   ctx.translate(ellCx, ellCy);
   ctx.scale(ellRx, ellRy);
-  const cornerMask = ctx.createRadialGradient(0, 0, 0.68, 0, 0, 1.12);
+  const cornerMask = ctx.createRadialGradient(0, 0, 0.82, 0, 0, 1.18);
   cornerMask.addColorStop(0, "rgba(255, 255, 255, 1)");
-  cornerMask.addColorStop(0.64, "rgba(255, 255, 255, 0.9)");
-  cornerMask.addColorStop(0.88, "rgba(255, 255, 255, 0.36)");
+  cornerMask.addColorStop(0.78, "rgba(255, 255, 255, 0.94)");
+  cornerMask.addColorStop(0.94, "rgba(255, 255, 255, 0.42)");
   cornerMask.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = cornerMask;
   ctx.fillRect(-3, -3, 6, 6);
   ctx.restore();
   ctx.restore();
 
-  // 第二级：紧凑光学毛玻璃层（224px 画布下 blur 2.5px），紧贴歌名与歌手背后小范围柔化并快速收净
-  const midBlur = Math.max(2.5, props.blurPx * 1.25);
+  // 第二级：中度光学毛玻璃层（224px 画布下 blur 2.6px），在歌名与歌手背后承接清晰封面过渡至重度模糊，保持渐进模糊层次连续
+  const midBlur = Math.max(2.6, props.blurPx * 1.3);
   deepCtx.save();
   deepCtx.globalCompositeOperation = "source-over";
   deepCtx.clearRect(0, 0, cw, ch);
   deepCtx.imageSmoothingEnabled = true;
   deepCtx.imageSmoothingQuality = "medium";
-  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.15) brightness(0.97)`;
+  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.14) brightness(0.96)`;
   deepCtx.drawImage(scratchCanvas, -edgePad, -edgePad, swBuf, shBuf);
   deepCtx.filter = "none";
   deepCtx.globalCompositeOperation = "destination-in";
 
-  // 中度毛玻璃水平柔出：左缘从 x=0 彻底归零露出实时流体背景，经封面左缘平滑渐强至饱满光学柔焦，右缘衔接宽幅溶底层
+  // 中度毛玻璃水平柔出：最左缘保持完全透明让位给底层流体背景，在封面左缘内侧平滑升至 1.0 承接清晰封面
   const midH = deepCtx.createLinearGradient(0, 0, cw, 0);
   midH.addColorStop(0, "rgba(255, 255, 255, 0)");
-  midH.addColorStop(Math.max(0.008, leftRel * 0.55), "rgba(255, 255, 255, 0.16)");
-  midH.addColorStop(Math.min(0.1, leftRel + 0.018), "rgba(255, 255, 255, 0.64)");
-  midH.addColorStop(Math.min(0.14, leftRel + 0.058), "rgba(255, 255, 255, 1)");
+  midH.addColorStop(Math.max(0.016, leftRel * 0.45), "rgba(255, 255, 255, 0)");
+  midH.addColorStop(Math.max(0.032, leftRel * 0.85), "rgba(255, 255, 255, 0.4)");
+  midH.addColorStop(Math.min(0.095, leftRel + 0.025), "rgba(255, 255, 255, 0.88)");
+  midH.addColorStop(Math.min(0.125, leftRel + 0.045), "rgba(255, 255, 255, 1)");
   midH.addColorStop(Math.max(0.3, rightRel - 0.085), "rgba(255, 255, 255, 1)");
   midH.addColorStop(Math.min(0.51, rightRel - 0.025), "rgba(255, 255, 255, 0.68)");
-  midH.addColorStop(Math.min(0.545, rightRel + 0.01), "rgba(255, 255, 255, 0.24)");
-  midH.addColorStop(Math.min(0.58, rightRel + 0.04), "rgba(255, 255, 255, 0.04)");
-  midH.addColorStop(Math.min(0.605, rightRel + 0.06), "rgba(255, 255, 255, 0)");
+  midH.addColorStop(Math.min(0.545, rightRel + 0.015), "rgba(255, 255, 255, 0.24)");
+  midH.addColorStop(Math.min(0.58, rightRel + 0.05), "rgba(255, 255, 255, 0.04)");
+  midH.addColorStop(Math.min(0.61, rightRel + 0.075), "rgba(255, 255, 255, 0)");
   midH.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midH;
   deepCtx.fillRect(0, 0, cw, ch);
 
-  // 中度毛玻璃垂直柔出：仅覆在歌名与歌手行局部（titleY+0.02 → titleY+0.086），抵达进度条前利落归零
+  // 中度毛玻璃垂直柔出：覆满歌名与歌手行后（titleY+0.032 → titleY+0.128）丝滑交接给下方深层重度封面模糊
   const midV = deepCtx.createLinearGradient(0, 0, 0, ch);
   midV.addColorStop(0, "rgba(255, 255, 255, 1)");
-  midV.addColorStop(Math.min(0.655, titleY + 0.022), "rgba(255, 255, 255, 0.94)");
-  midV.addColorStop(Math.min(0.685, titleY + 0.05), "rgba(255, 255, 255, 0.42)");
-  midV.addColorStop(Math.min(0.71, titleY + 0.072), "rgba(255, 255, 255, 0.08)");
-  midV.addColorStop(Math.min(0.728, titleY + 0.088), "rgba(255, 255, 255, 0)");
+  midV.addColorStop(Math.min(0.675, titleY + 0.032), "rgba(255, 255, 255, 1)");
+  midV.addColorStop(Math.min(0.7, titleY + 0.058), "rgba(255, 255, 255, 0.74)");
+  midV.addColorStop(Math.min(0.728, titleY + 0.084), "rgba(255, 255, 255, 0.34)");
+  midV.addColorStop(Math.min(0.755, titleY + 0.11), "rgba(255, 255, 255, 0.08)");
+  midV.addColorStop(Math.min(0.775, titleY + 0.13), "rgba(255, 255, 255, 0)");
   midV.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midV;
   deepCtx.fillRect(0, 0, cw, ch);
@@ -608,16 +648,22 @@ const drawCoverFrame = (source: CanvasImageSource, srcW: number, srcH: number): 
 };
 
 /**
- * 尝试绘制一帧当前画面（动态封面优先取视频帧，未就绪时回退静态封面）
+ * 尝试绘制一帧当前画面（动态封面优先取视频帧，已渲染动态帧期间不因短暂缓冲倒退回静态缩略图）
  * @returns 是否成功绘制
  */
 const drawOnce = (): boolean => {
   if (props.motionReady) {
-    const video = props.getVideo?.();
+    const video = resolveActiveVideo();
     if (video && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-      drawCoverFrame(video, video.videoWidth, video.videoHeight);
-      return true;
+      try {
+        drawCoverFrame(video, video.videoWidth, video.videoHeight);
+        hasDrawnVideoFrame = true;
+        return true;
+      } catch {
+        // 跨域或解码瞬时异常时安全回退静态封面
+      }
     }
+    if (hasDrawnVideoFrame) return false;
   }
   if (loadedImage && loadedImage.complete && loadedImage.naturalWidth > 0) {
     drawCoverFrame(loadedImage, loadedImage.naturalWidth, loadedImage.naturalHeight);
@@ -626,16 +672,57 @@ const drawOnce = (): boolean => {
   return false;
 };
 
-/** 停止动态封面节流重绘循环 */
+/** 停止动态封面节流重绘循环与视频帧回调 */
 const stopLoop = (): void => {
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  if (vfcId !== undefined && vfcVideo && typeof vfcVideo.cancelVideoFrameCallback === "function") {
+    vfcVideo.cancelVideoFrameCallback(vfcId);
+  }
+  vfcId = undefined;
+  vfcVideo = null;
+};
+
+/** 绑定当前激活视频元素的就绪与帧变更事件，确保冷启暂停、切歌与 seek 即时采样真实动态封面帧 */
+const bindVideoListeners = (): void => {
+  const nextVideo = props.motionReady ? (resolveActiveVideo() ?? null) : null;
+  if (nextVideo === observedVideoEl) return;
+  videoListenersCleanup?.();
+  videoListenersCleanup = null;
+  observedVideoEl = nextVideo;
+  hasDrawnVideoFrame = false;
+  if (!nextVideo) return;
+  const onVideoReady = () => {
+    if (!props.active) return;
+    syncCanvasSize();
+    if (drawOnce()) {
+      lastVideoDraw = performance.now();
+    }
+  };
+  const onVideoEmptied = () => {
+    hasDrawnVideoFrame = false;
+    lastVideoDraw = 0;
+  };
+  nextVideo.addEventListener("loadeddata", onVideoReady);
+  nextVideo.addEventListener("canplay", onVideoReady);
+  nextVideo.addEventListener("playing", onVideoReady);
+  nextVideo.addEventListener("seeked", onVideoReady);
+  nextVideo.addEventListener("resize", onVideoReady);
+  nextVideo.addEventListener("emptied", onVideoEmptied);
+  videoListenersCleanup = () => {
+    nextVideo.removeEventListener("loadeddata", onVideoReady);
+    nextVideo.removeEventListener("canplay", onVideoReady);
+    nextVideo.removeEventListener("playing", onVideoReady);
+    nextVideo.removeEventListener("seeked", onVideoReady);
+    nextVideo.removeEventListener("resize", onVideoReady);
+    nextVideo.removeEventListener("emptied", onVideoEmptied);
+  };
 };
 
 /**
- * 动态封面节流重绘循环（仅在动态封面激活、播放且页面可见时运行）
+ * 动态封面节流重绘循环（requestVideoFrameCallback 不可用时的兜底 RAF 循环）
  * @param now - RAF 高精度时间戳
  */
 const tick = (now: number): void => {
@@ -651,16 +738,61 @@ const tick = (now: number): void => {
   rafId = requestAnimationFrame(tick);
 };
 
+/**
+ * 基于视频真实呈帧回调的精准重绘（仅在解码出新帧且到达节流间隔时绘制，冷启暂停也可捕获首帧）
+ * @param video - 目标动态封面视频元素
+ */
+const scheduleVideoFrame = (video: HTMLVideoElement): void => {
+  if (typeof video.requestVideoFrameCallback !== "function") {
+    if (props.playing) {
+      rafId = requestAnimationFrame(tick);
+    }
+    return;
+  }
+  const onFrame: VideoFrameRequestCallback = (now) => {
+    vfcId = undefined;
+    if (!props.active || !props.motionReady || visibility.value !== "visible") {
+      vfcVideo = null;
+      return;
+    }
+    if (resolveActiveVideo() !== video) {
+      vfcVideo = null;
+      syncPlayback();
+      return;
+    }
+    if (!hasDrawnVideoFrame || now - lastVideoDraw >= VIDEO_REDRAW_INTERVAL_MS) {
+      if (drawOnce()) {
+        lastVideoDraw = now;
+      }
+    }
+    if (props.playing || !hasDrawnVideoFrame) {
+      vfcVideo = video;
+      vfcId = video.requestVideoFrameCallback(onFrame);
+    } else {
+      vfcVideo = null;
+    }
+  };
+  vfcVideo = video;
+  vfcId = video.requestVideoFrameCallback(onFrame);
+};
+
 /** 根据当前状态决定执行一次性绘制或启动动态封面低频循环 */
 const syncPlayback = (): void => {
   stopLoop();
   if (!props.active) return;
   bindCoverElementObserver();
+  bindVideoListeners();
   syncCanvasSize();
   drawOnce();
-  if (props.motionReady && props.playing && visibility.value === "visible") {
-    lastVideoDraw = 0;
-    rafId = requestAnimationFrame(tick);
+  if (props.motionReady && visibility.value === "visible") {
+    const video = resolveActiveVideo();
+    if (video && (props.playing || !hasDrawnVideoFrame)) {
+      lastVideoDraw = 0;
+      scheduleVideoFrame(video);
+    } else if (props.playing) {
+      lastVideoDraw = 0;
+      rafId = requestAnimationFrame(tick);
+    }
   }
 };
 
@@ -700,6 +832,7 @@ watch(
   () => [
     props.active,
     props.motionReady,
+    props.video,
     props.playing,
     props.objectPosX,
     props.objectPosY,
@@ -744,6 +877,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loadToken++;
   stopLoop();
+  videoListenersCleanup?.();
+  videoListenersCleanup = null;
+  observedVideoEl = null;
   coverTransitionCleanup?.();
   coverTransitionCleanup = null;
   observedCoverEl = null;
