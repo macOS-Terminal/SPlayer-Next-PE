@@ -1,5 +1,24 @@
 use napi_derive::napi;
 
+/// AutoMix Pro 实时 DSP 效果链参数（与 TS 侧 AutoMixProDspPlan 对齐）
+#[napi(object)]
+pub struct JsAutoMixProDsp {
+    pub preset: String,
+    pub sub_bass_swap: bool,
+    pub sub_bass_crossover_hz: f64,
+    pub sub_bass_depth: f64,
+    pub filter_sweep: bool,
+    pub sweep_start_hz: f64,
+    pub sweep_end_hz: f64,
+    pub sweep_q: f64,
+    pub loop_enabled: bool,
+    pub loop_beat_ms: f64,
+    pub loop_repetitions: u32,
+    pub reverb_wet: f64,
+    pub delay_wet: f64,
+    pub delay_ms: f64,
+}
+
 /// 由主进程根据模型分析结果提交的自动混音计划
 #[napi(object)]
 pub struct JsAutoMixPlan {
@@ -9,6 +28,7 @@ pub struct JsAutoMixPlan {
     pub outgoing_rate: f64,
     pub level_ratio: f64,
     pub envelopes: Vec<JsAutoMixEnvelope>,
+    pub pro_dsp: Option<JsAutoMixProDsp>,
 }
 
 /// 相对于混音起点的单个声部交接区间

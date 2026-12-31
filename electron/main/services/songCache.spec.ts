@@ -16,6 +16,13 @@ vi.mock("@main/services/streaming/mediaSource", () => ({
 }));
 vi.mock("electron", () => ({ app: { on: vi.fn() } }));
 vi.mock("@main/utils/config", () => ({ getSongCacheDir: () => state.directory }));
+vi.mock("@main/services/vocalBalance/cache", () => ({
+  clearAllVocalCacheFiles: vi.fn(async () => undefined),
+  clearVocalMemoryCache: vi.fn(),
+  LEGACY_VOCAL_CACHE_SUBDIR: ".vocals",
+  pruneOrphanVocalCacheFiles: vi.fn(async () => undefined),
+  removeVocalCacheFile: vi.fn(async () => undefined),
+}));
 vi.mock("@main/utils/logger", () => ({
   songCacheLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));

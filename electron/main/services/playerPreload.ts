@@ -12,6 +12,7 @@ import type { AutoMixPlan, AutoMixPrepareOptions } from "@shared/types/automix";
 import { canAutoMix, planAutoMix, planAutoMixBridge } from "./automix/planner";
 import { analyzeAutoMixTracks } from "./automix/analysisHost";
 import { enhanceAutoMixPlan } from "./automix/enhancement";
+import { planAutoMixPro } from "./automix/proPlanner";
 import {
   getVocalTarget,
   prepareVocalIntro,
@@ -76,10 +77,12 @@ export const getPreparedAutoMixPlan = (id: string): AutoMixPlan | undefined =>
  */
 export const installPreparedAutoMixStems = async (id: string): Promise<boolean> => {
   const task = prepared;
-  const stemWindow = task?.automix?.stems.outgoing;
+  if (!task || task.id !== id || task.analysis.signal.aborted) return false;
+  // AutoMix Pro 纯 DSP 模式不依赖外部声部分离文件，直接视为已就绪
+  if (task.automix?.proDsp && !task.automix.stems) return true;
+  const stemWindow = task.automix?.stems?.outgoing;
   const source = currentRange?.source;
-  if (!task || task.id !== id || task.analysis.signal.aborted || !stemWindow || !source)
-    return false;
+  if (!stemWindow || !source) return false;
   const installed = await task.player.installAutoMixStems(id, source, {
     path: stemWindow.path,
     startSeconds: stemWindow.startMs / 1000,
@@ -234,6 +237,31 @@ export const prepareNextTrack = async (
   try {
     const range = currentRange;
     if (
+      options?.mode === "automix-pro" &&
+      range?.source &&
+      canAutoMix(player.getSpeed(), player.getPitch())
+    ) {
+      const tracks = [
+        { source: range.source, startMs: range.startMs, endMs: range.endMs, tail: true },
+        { source, startMs, endMs: options.endMs, tail: false },
+      ];
+      task.automix = await planAutoMixPro(
+        tracks,
+        range.endMs,
+        options.proPreset,
+        task.analysis.signal,
+      ).catch((error) => {
+        if (!task.analysis.signal.aborted) playerLog.warn("AutoMix Pro 规划失败", error);
+        return undefined;
+      });
+      if (task.automix && !task.analysis.signal.aborted) {
+        const { strategy, durationMs, outStartMs, inStartMs, outgoingRate, proDsp } = task.automix;
+        playerLog.info(
+          `AutoMix Pro (${proDsp?.preset ?? "ios27_pro"}) 就绪：${strategy === "bridge" ? "特效桥接" : "对拍融合"} · ${(durationMs / 1000).toFixed(1)} 秒`,
+          { outStartMs, inStartMs, outgoingRate },
+        );
+      }
+    } else if (
       options?.mode === "automix" &&
       range?.source &&
       canAutoMix(player.getSpeed(), player.getPitch())
@@ -278,16 +306,16 @@ export const prepareNextTrack = async (
       }
     }
     if (task.analysis.signal.aborted) return false;
-    if (options?.mode === "automix" && !task.automix)
+    if ((options?.mode === "automix" || options?.mode === "automix-pro") && !task.automix)
       playerLog.info("AutoMix 本次不可用，按设置交叉过渡或直接切歌");
     const plan = task.automix;
-    const ready = plan
+    const ready = plan?.stems
       ? await player.prepareNext(id, source, plan.inStartMs / 1000, {
           path: plan.stems.incoming.path,
           startSeconds: plan.stems.incoming.startMs / 1000,
           frames: plan.stems.incoming.frames,
         })
-      : await player.prepareNext(id, source, startMs / 1000);
+      : await player.prepareNext(id, source, (plan ? plan.inStartMs : startMs) / 1000);
     if (!ready || task.analysis.signal.aborted) {
       if (prepared === task) cancelPreparedTrack(id);
       return false;

@@ -105,7 +105,7 @@ const toggleLyric = (): void => {
     <span v-else aria-hidden="true" />
   </div>
 
-  <!-- 横屏（iPadOS 26 / 桌面）：精确按正版 iPadOS 实测比例缩小 AirPlay / 歌词 / 队列图标并收紧右两键间距，待播队列宽 40px 与右上 K 歌/翻译严格右缘对齐 -->
+  <!-- 横屏（iPadOS 26/27 / 桌面）：隔空投送外弧左缘光学齐平左喇叭与进度条左缘，右侧歌词/队列等比适配高 DPI 并与右上工具栏右缘对齐 -->
   <div
     v-else
     data-player-layout="bottom-bar"
@@ -117,21 +117,21 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="apple-bar-vibrant size-[clamp(30px,4.4vh,42px)] p-0 inline-flex items-center !justify-center text-white/[0.46] pointer-events-none"
+      class="apple-bar-vibrant apple-airplay-landscape h-[clamp(24px,4.2vh,42px)] p-0 inline-flex items-center !justify-start text-white/[0.46] pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
       aria-disabled="true"
     >
-      <IconSpAmAirdrop class="size-[clamp(22px,3.5vh,35px)]" />
+      <IconSpAmAirdrop class="apple-airplay-svg shrink-0" />
     </SButton>
 
-    <div class="flex items-center gap-[clamp(10px,1.35vw,18px)]">
+    <div class="flex items-center gap-[clamp(8px,1.35vw,18px)]">
       <SButton
         type="cover"
         variant="text"
         size="auto"
-        class="apple-bar-vibrant size-[clamp(32px,4.6vh,42px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="apple-bar-vibrant size-[clamp(24px,4.4vh,42px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           !hasLyric
             ? 'text-white/[0.24]'
@@ -144,8 +144,8 @@ const toggleLyric = (): void => {
         :aria-pressed="lyricVisible"
         @click="toggleLyric"
       >
-        <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(28px,4.5vh,42px)]" />
-        <IconSpAmLyrics v-else class="size-[clamp(24px,3.7vh,36px)]" />
+        <IconSpAmLyricsActive v-if="lyricVisible" class="size-[clamp(22px,4.3vh,42px)]" />
+        <IconSpAmLyrics v-else class="size-[clamp(19px,3.6vh,36px)]" />
       </SButton>
 
       <SButton
@@ -153,7 +153,7 @@ const toggleLyric = (): void => {
         type="cover"
         variant="text"
         size="auto"
-        class="apple-bar-vibrant size-[40px] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="apple-bar-vibrant size-[clamp(26px,4.2vh,40px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           status.fullQueueOpen
             ? 'text-white/[0.58] hover:text-white/[0.74]'
@@ -163,8 +163,8 @@ const toggleLyric = (): void => {
         :aria-pressed="status.fullQueueOpen"
         @click="status.fullQueueOpen = !status.fullQueueOpen"
       >
-        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(28px,4.5vh,40px)]" />
-        <IconSpAmPlaylist v-else class="size-[clamp(24px,3.8vh,36px)]" />
+        <IconSpAmPlaylistActive v-if="status.fullQueueOpen" class="size-[clamp(22px,4.2vh,40px)]" />
+        <IconSpAmPlaylist v-else class="size-[clamp(19px,3.6vh,36px)]" />
       </SButton>
     </div>
   </div>
@@ -174,5 +174,13 @@ const toggleLyric = (): void => {
 /* 与进度条/音量条共用 plus-lighter 混合，在任意动态背景上呈现原生通透层次 */
 .apple-bar-vibrant {
   mix-blend-mode: plus-lighter;
+}
+
+/* 补偿 am-airdrop.svg 左侧 11.86/64 (18.5%) 内边距，让隔空投送最外弧左缘严格齐平上方进度条与小喇叭 */
+.apple-airplay-svg {
+  --airplay-size: clamp(20px, 3.55vh, 35px);
+  width: var(--airplay-size);
+  height: var(--airplay-size);
+  margin-left: calc(var(--airplay-size) * -0.185);
 }
 </style>

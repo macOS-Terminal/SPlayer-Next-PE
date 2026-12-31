@@ -79,6 +79,7 @@ fn preloaded_non_eac3_clears_previous_joc_state() {
             source: path.to_str().unwrap().into(),
             config: player.preload_config(),
             start_position: 0.0,
+            keep_vocal_balance: false,
             metadata,
             shared,
             decoder: Some(std::thread::spawn(move || decoder)),

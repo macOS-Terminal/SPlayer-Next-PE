@@ -63,7 +63,7 @@ const bgRenderRef = shallowRef<CoreBackgroundRender<BaseRenderer>>();
 
 /** 将 Titanium 专属选项同步到底层渲染器 */
 const applyRendererOptions = (): void => {
-  const inner = bgRenderRef.value?.getRenderer();
+  const inner = bgRenderRef.value?.getRenderer?.();
   if (inner instanceof TitaniumRenderer && props.titaniumOptions) {
     inner.setOptions(props.titaniumOptions);
   }

@@ -41,25 +41,25 @@ interface Run {
 }
 
 /** 前台缓冲充裕时的最小冷却间隔（ms） */
-const ACTIVE_COOLDOWN_MIN_MS = 120;
-/** 前台缓冲充裕时的冷却上限（ms），在保障充裕前瞻的前提下平摊 CPU 峰值，稳定界面高帧率 */
-const ACTIVE_COOLDOWN_MAX_MS = 420;
-/** 触发前台冷却休眠的最低缓冲余量（ms，约 2 完整分片），低于该阈值时全速连续推理防止掉队 */
-const ACTIVE_COOLDOWN_BUFFER_MS = 8200;
-/** 触发前台降低子进程优先级的最低缓冲余量（ms，约 2.6 完整分片） */
-const ACTIVE_LOW_PRIORITY_BUFFER_MS = 10500;
+const ACTIVE_COOLDOWN_MIN_MS = 60;
+/** 前台缓冲充裕时的冷却上限（ms），仅在建立超充裕前瞻后轻度平摊峰值 */
+const ACTIVE_COOLDOWN_MAX_MS = 180;
+/** 触发前台冷却休眠的最低缓冲余量（ms，约 4 完整分片 ≈ 19s），低于该阈值全速连续推理严防掉队 */
+const ACTIVE_COOLDOWN_BUFFER_MS = 19000;
+/** 触发前台降低子进程优先级的最低缓冲余量（ms，约 4.6 完整分片 ≈ 22s） */
+const ACTIVE_LOW_PRIORITY_BUFFER_MS = 22000;
 /** 后台预计算最小间隔（ms），把后台占空比压低至 ~30% 以内做到无感运行 */
 const PRECOMPUTE_COOLDOWN_MIN_MS = 320;
 /** 后台预计算间隔上限（ms） */
 const PRECOMPUTE_COOLDOWN_MAX_MS = 1500;
 /** 下一首预载片段间的柔和节流间隔（ms） */
-const INTRO_YIELD_MS = 140;
-/** 下一首预载片数（约 8.17 秒），足够平滑切歌 */
+const INTRO_YIELD_MS = 100;
+/** 下一首预载片数（约 9.66 秒），足够平滑切歌 */
 const INTRO_SEGMENTS = 2;
 /** 空闲后保留热推理进程的时间（ms），3 分钟内切歌/跳播/开关零冷启开销 */
 const WORKER_IDLE_MS = 180_000;
-/** 活跃分离前瞻覆盖片数（4 片 ≈ 16.35 秒，杜绝瞬时负载波动导致追不上播放进度） */
-const ACTIVE_LOOKAHEAD_SEGMENTS = 4;
+/** 活跃分离前瞻覆盖片数（6 片 ≈ 28.98 秒，彻底抵御瞬时系统负载波动） */
+const ACTIVE_LOOKAHEAD_SEGMENTS = 6;
 /** 数字近静音检测阈值（-80 dBFS，纯静音片段跳过模型推理） */
 const SILENCE_PEAK_THRESHOLD = 1e-4;
 
@@ -203,11 +203,19 @@ const predict = async (
     if (inFlight !== request) return;
     if (signal?.aborted) return;
     const elapsed = performance.now() - begin;
-    // 冷启动包含进程拉起与着色器编译，不将其峰值直接灌入耗时估算，避免后续过度跳片
+    // 将动态短步长窗口的实际耗时折算回标准 256 步满片耗时，确保跳片与余量估算准确
+    const winFrames = pcm.length / 2;
+    const rawSteps = Math.ceil((winFrames + 8192) / 1024) + 1;
+    const usedSteps = Math.min(256, Math.max(64, Math.ceil(rawSteps / 32) * 32));
+    const normalizedElapsed = elapsed * (256 / usedSteps);
+    // 冷启动包含进程拉起与会话初始化，不将其峰值直接灌入耗时估算，避免后续过度跳片
     if (isColdStart) {
-      inferenceMs = Math.min(1600, Math.max(200, Math.round(elapsed * 0.65)));
+      inferenceMs = Math.min(2200, Math.max(300, Math.round(normalizedElapsed * 0.7)));
     } else {
-      inferenceMs = Math.min(4000, Math.max(120, Math.round(inferenceMs * 0.4 + elapsed * 0.6)));
+      inferenceMs = Math.min(
+        4000,
+        Math.max(150, Math.round(inferenceMs * 0.4 + normalizedElapsed * 0.6)),
+      );
     }
     return samples;
   } catch (error) {
@@ -403,7 +411,7 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
     const cache = await active.cachePromise;
     if (run !== active) return;
     if (!active.windows) {
-      const splitFirstSegment = false;
+      let splitFirstSegment = false;
       if (active.mode === "precompute") {
         // 后台预计算启动前先跳过所有已缓存分片；若整曲已缓存则零解码直接结束
         const missingStart = cache.firstMissingStart(active.next, active.endFrame);
@@ -412,30 +420,38 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
           return;
         }
         active.next = missingStart;
-      } else if (active.playing && active.publishedUntil < 0) {
-        // 前台首次启动先查对齐缓存：命中则零延迟生效；CPU/GPU 均使用固定 256 步静态图，不再拆半片翻倍计算，
-        // 若当前对齐分片剩余时长不足以覆盖首次推理，则按实际推理耗时顺延起点以对齐首片出声
+      } else if (active.publishedUntil < 0) {
+        // 前台首次启动先查对齐缓存：命中则零延迟生效；未命中时启用 80->128 Ki 两级动态短步长启播，
+        // 并在播放中跳过听者身后的无效音频（首片 T=128 仅 ~0.89s），兼顾极速出声、重负载 >500ms 缓冲余量与 208 Ki 缓存对齐
         const alignedStart = active.next;
         const hit = cache.get(alignedStart, SEGMENT_FRAMES);
         if (!hit) {
-          const speed = Math.max(0.25, player.getSpeed());
-          const oneCost = (inferenceMs * SAMPLE_RATE * speed) / 1000;
-          const remaining = alignedStart + SEGMENT_FRAMES - active.frame;
-          if (remaining < Math.min(SEGMENT_FRAMES * 0.92, 1.35 * oneCost)) {
+          splitFirstSegment = true;
+          if (active.playing) {
+            const speed = Math.max(0.25, player.getSpeed());
+            const firstChunkMs = inferenceMs * (128 / 256);
+            const firstCostFrames = Math.round((firstChunkMs * SAMPLE_RATE * speed) / 1000);
+            const nextAligned = alignedStart + SEGMENT_FRAMES;
+            const behindFrames = active.frame - alignedStart;
             const leadStart = Math.min(
               active.endFrame,
-              Math.max(alignedStart, active.frame + Math.round(oneCost * 0.85)),
+              Math.max(alignedStart, active.frame + Math.round(firstCostFrames * 0.75)),
             );
-            const nextAligned = alignedStart + SEGMENT_FRAMES;
-            // 若下一对齐边界距 leadStart 仅差 0.45s 内，直接贴齐边界以便复用和写入对齐缓存
-            const snapped =
-              nextAligned >= leadStart && nextAligned - leadStart <= Math.round(0.45 * SAMPLE_RATE)
-                ? nextAligned
-                : leadStart;
-            if (snapped < active.endFrame) {
-              active.start = snapped;
-              active.next = snapped;
-              active.tail = undefined;
+            // 若当前播放点已明显越过对齐起点，或按首片耗时需前移以保证落地即生效，则前移起点
+            if (
+              behindFrames > 24 * 1024 ||
+              alignedStart + 80 * 1024 - active.frame < firstCostFrames
+            ) {
+              const snapped =
+                nextAligned >= leadStart &&
+                nextAligned - leadStart <= Math.round(0.45 * SAMPLE_RATE)
+                  ? nextAligned
+                  : leadStart;
+              if (snapped < active.endFrame) {
+                active.start = snapped;
+                active.next = snapped;
+                active.tail = undefined;
+              }
             }
           }
         }
@@ -512,13 +528,17 @@ const prepare = async (player: AudioPlayer, active: Run): Promise<void> => {
         if (isPrecompute) return precomputeEnabled && target === 0;
         if (active.next <= active.frame) return false;
         if (!active.playing || active.frame <= window.start) return true;
-        // 若尚未覆盖当前位置，仅需剩余窗口足够容纳本次推理即立即计算，缩短首次响应等待
+        // 若尚未覆盖当前位置，按本片实际窗口步长折算推理耗时判断是否来得及落地，缩短首次响应等待
         const hasNext = window.pcm.length > (window.offset + window.frames) * 2;
-        const cost = (inferenceMs * SAMPLE_RATE * speed) / 1000;
+        const winSteps = Math.min(
+          256,
+          Math.max(64, Math.ceil((Math.ceil((window.pcm.length / 2 + 8192) / 1024) + 1) / 32) * 32),
+        );
+        const cost = (inferenceMs * (winSteps / 256) * SAMPLE_RATE * speed) / 1000;
         const threshold =
           active.publishedUntil <= active.frame
-            ? Math.min(SEGMENT_FRAMES * 0.85, 1.15 * cost)
-            : Math.min(SEGMENT_FRAMES, 2 * cost);
+            ? Math.min(window.frames * 0.85, 1.1 * cost)
+            : Math.min(window.frames, 1.8 * cost);
         return !hasNext || active.next - active.frame >= threshold;
       },
       undefined,

@@ -10,7 +10,8 @@ import path from "node:path";
  * 这里额外用「入口路径是 app.asar」作为判据，覆盖该启动形态。
  * @returns 是否按打包态运行
  */
-export const isPackaged = (): boolean => app.isPackaged || app.getAppPath().endsWith(".asar");
+export const isPackaged = (): boolean =>
+  app.isPackaged || (app.getAppPath?.()?.endsWith(".asar") ?? false);
 
 /**
  * 随应用分发的资源根目录（native/、joc/、afp/ 所在目录）

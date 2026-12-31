@@ -8,8 +8,14 @@ import { vocalModelDir } from "@main/utils/paths";
 const model = "UVR_MDXNET_9482";
 /** 主模型文件名，供缓存指纹校验与派生文件清理复用 */
 export const VOCAL_MODEL_FILENAME = `${model}.onnx`;
-/** 平台加速自动生成的磁盘半精度缓存文件名 */
-const VOCAL_FP16_CACHE_FILENAME = `${model}.fp16.onnx`;
+/** 平台加速与 CPU 路径自动生成的派生模型缓存文件名列表 */
+const VOCAL_DERIVED_CACHE_FILENAMES = [
+  `${model}.fp16.onnx`,
+  `${model}.fp16.v2.onnx`,
+  `${model}.fp16.v3.onnx`,
+  `${model}.cpu.v1.onnx`,
+  `${model}.cpu.v2.onnx`,
+];
 const mirrorPath = `nomadkaraoke/public_uvr_models/resolve/f47f33a33c05035e6829432e3063c2e37a99263f/${model}.onnx`;
 const locations = [
   `https://hf-mirror.com/${mirrorPath}`,
@@ -85,10 +91,12 @@ export const hasVocalModels = async (verify = false): Promise<boolean> => {
   return !!runtime;
 };
 
-/** 一并移除模型、磁盘半精度缓存和对应平台的推理库 */
+/** 一并移除模型、全部磁盘派生优化缓存和对应平台的推理库 */
 export const removeVocalModel = async (): Promise<void> => {
   for (const item of components) await rm(join(vocalModelDir, item.name), { force: true });
-  await rm(join(vocalModelDir, VOCAL_FP16_CACHE_FILENAME), { force: true });
+  for (const derived of VOCAL_DERIVED_CACHE_FILENAMES) {
+    await rm(join(vocalModelDir, derived), { force: true });
+  }
 };
 
 /**

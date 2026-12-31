@@ -190,6 +190,7 @@
     "loadingMore": "加载更多评论...",
     "noMore": "已加载全部评论",
     "empty": "暂无评论",
+    "errorTitle": "加载评论失败",
     "noSource": "没有可用的评论来源",
     "location": "来自{location}",
     "expandReplies": "展开 {count} 条回复",
@@ -1130,7 +1131,15 @@
       "description": "调整歌曲在交替时的播放效果",
       "none": "无过渡",
       "crossfade": "交叉过渡",
-      "automix": "AutoMix 智能混音"
+      "automix": "AutoMix 智能混音",
+      "automixPro": "AutoMix Pro（高解析纯 DSP）"
+    },
+    "automixProPreset": {
+      "label": "AutoMix Pro 混音预设",
+      "description": "切换不同世代的对拍、低频切换与特效桥接策略，免模型原生支持高解析无损",
+      "ios27Pro": "iOS 27 Pro（完全体，推荐）",
+      "ios27": "iOS 27.3（节拍循环与混响特效）",
+      "ios26": "iOS 26（经典长段对拍与滤波扫频）"
     },
     "automixCrossfadeFallback": {
       "label": "无法混音时交叉过渡",

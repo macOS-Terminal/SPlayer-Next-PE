@@ -2,6 +2,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { net, protocol, session } from "electron";
 import { PLUGIN_STREAM_HEADER_ALLOWLIST, PLUGIN_STREAM_SCHEME } from "@shared/utils/pluginStream";
 import { getAppCacheDir } from "./config";
@@ -185,6 +186,11 @@ const cacheHandler = async (request: Request): Promise<Response> => {
   const contentType = CACHE_MIME_BY_EXT[ext] ?? "application/octet-stream";
   const rangeHeader = request.headers.get("range");
   const isHead = request.method.toUpperCase() === "HEAD";
+
+  // 普通完整文件读取沿用 net.fetch(file://)，由 Chromium 处理解码与缓存；分段请求才手动流式响应
+  if (!rangeHeader && !isHead) {
+    return net.fetch(pathToFileURL(resolved).href);
+  }
 
   if (rangeHeader) {
     const parsed = parseByteRange(rangeHeader, totalSize);

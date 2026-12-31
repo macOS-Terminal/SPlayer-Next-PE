@@ -82,19 +82,107 @@ const currentScene = computed<AppleMusicNextScene>(() =>
 );
 
 /**
- * 渲染器内部保持固件原生链路（0.5/0.35 黑遮罩、0.1 白遮罩、32³ LUT、原生饱和矩阵）不做二次改色
- * Apple Music App 的 UI 可读性暗化属于宿主层，按场景用纯 CSS 渐变叠加（零额外 GL pass）
- * - 竖屏歌词：0.24→0.38；竖屏沉浸封面：0.34→0.50
- * - 横屏沉浸封面+歌词：暗化完全交给宿主 AppleLayout 的全屏暖棕景深遮罩，避免双层相乘压成死黑
- * - 横屏无歌词沉浸纯封面：0.04→0.28；非沉浸横屏封面：0.04→0.20
+ * 固件逆向真值：原生管线仅 0.5 黑 scrim + 0.1 白 scrim + 32³ 固件 LUT，已保留封面固有明暗层次
+ * UI 可读性暗化只在宿主层叠一层纯 CSS 渐变（零额外 GL pass），且横屏沉浸的唯一入口在本组件
+ *
+ * 横屏沉浸封面+歌词按封面平均亮度自适应：
+ * - 深暗封面（L<=90）：满浓度 k=1.0
+ * - 浅粉/纯白封面（L>=195）：k=0.34，歌词区不再发闷
+ * - 跨域取色失败时取 k=0.34（浅色优先，避免回退到死黑）
  */
+const MAX_LUMINANCE_CACHE = 64;
+const COVER_LUMINANCE_CACHE = new Map<string, number>();
+const coverLuminance = ref<number | null>(null);
+
+/**
+ * 写入有界封面亮度缓存，超出容量时按 FIFO 淘汰最早条目
+ * @param src - 封面地址
+ * @param lum - 采样得到的感知平均亮度（0~255）
+ */
+const cacheCoverLuminance = (src: string, lum: number): void => {
+  COVER_LUMINANCE_CACHE.set(src, lum);
+  if (COVER_LUMINANCE_CACHE.size > MAX_LUMINANCE_CACHE) {
+    const oldest = COVER_LUMINANCE_CACHE.keys().next().value;
+    if (oldest !== undefined) COVER_LUMINANCE_CACHE.delete(oldest);
+  }
+};
+
+/**
+ * 通过 32×32 离屏画布采样当前封面的平均感知亮度（ITU-R BT.709）
+ * @param src - 封面缩略图地址
+ * @returns 平均亮度（0~255），跨域或加载失败时返回 null
+ */
+const readCoverLuminance = (src: string): Promise<number | null> => {
+  if (typeof Image === "undefined" || typeof document === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let img: HTMLImageElement;
+    try {
+      img = new Image();
+    } catch {
+      return resolve(null);
+    }
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 32;
+        canvas.height = 32;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return resolve(null);
+        ctx.drawImage(img, 0, 0, 32, 32);
+        const data = ctx.getImageData(0, 0, 32, 32).data;
+        let sum = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 16) continue;
+          sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          count++;
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(count > 0 ? sum / count : null);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+};
+
+watch(
+  () => props.album,
+  async (src) => {
+    if (!src) {
+      coverLuminance.value = null;
+      return;
+    }
+    let lum = COVER_LUMINANCE_CACHE.get(src);
+    if (lum === undefined) {
+      lum = (await readCoverLuminance(src)) ?? undefined;
+      if (lum !== undefined) cacheCoverLuminance(src, lum);
+    }
+    if (props.album === src) coverLuminance.value = lum ?? null;
+  },
+  { immediate: true },
+);
+
+const immersiveScrimFactor = computed(() => {
+  const lum = coverLuminance.value;
+  if (lum === null) return 0.34;
+  const t = Math.min(1, Math.max(0, (lum - 90) / 105));
+  return Math.max(0.34, 1 - 0.66 * t);
+});
+
 const artworkScrimStyle = computed(() => {
   const scene = currentScene.value;
   const opacity = Math.min(1, Math.max(0, props.scrimStrength));
   let background = "";
   if (scene === "landscapeLyrics") {
-    // 横屏沉浸封面+歌词的暗化完全交由宿主 AppleLayout 单层景深遮罩处理，避免双层叠加压黑浅色封面
-    return null;
+    if (!props.immersive) return null;
+    // 横屏沉浸封面+歌词：唯一一层可读性暗化，按封面亮度自适应浓度
+    const k = immersiveScrimFactor.value;
+    background = `linear-gradient(90deg, rgba(10, 10, 14, ${(0.06 * k).toFixed(4)}) 0%, rgba(10, 10, 14, ${(0.24 * k).toFixed(4)}) 55%, rgba(10, 10, 14, ${(0.7 * k).toFixed(4)}) 100%)`;
   } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {

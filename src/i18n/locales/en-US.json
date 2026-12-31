@@ -190,6 +190,7 @@
     "loadingMore": "Loading more comments...",
     "noMore": "All comments loaded",
     "empty": "No comments yet",
+    "errorTitle": "Failed to load comments",
     "noSource": "No comment source available",
     "location": "From {location}",
     "expandReplies": "View {count} replies",
@@ -1130,7 +1131,15 @@
       "description": "Adjust how songs sound when they change",
       "none": "No transition",
       "crossfade": "Crossfade",
-      "automix": "AutoMix"
+      "automix": "AutoMix",
+      "automixPro": "AutoMix Pro (Hi-Res Local DSP)"
+    },
+    "automixProPreset": {
+      "label": "AutoMix Pro Preset",
+      "description": "Switch between beat-matching, sub-bass swap, and FX bridge profiles with native Hi-Res support",
+      "ios27Pro": "iOS 27 Pro (Ultimate, Recommended)",
+      "ios27": "iOS 27.3 (Enhanced FX Chain)",
+      "ios26": "iOS 26 (Classic Long Blend)"
     },
     "automixCrossfadeFallback": {
       "label": "Crossfade when mixing fails",

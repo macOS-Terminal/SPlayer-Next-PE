@@ -334,6 +334,24 @@ export interface JsAutoMixFeatures {
   chroma: Float32Array
 }
 
+/** AutoMix Pro 实时 DSP 效果链参数 */
+export interface JsAutoMixProDsp {
+  preset: string
+  subBassSwap: boolean
+  subBassCrossoverHz: number
+  subBassDepth: number
+  filterSweep: boolean
+  sweepStartHz: number
+  sweepEndHz: number
+  sweepQ: number
+  loopEnabled: boolean
+  loopBeatMs: number
+  loopRepetitions: number
+  reverbWet: number
+  delayWet: number
+  delayMs: number
+}
+
 /** 由主进程根据模型分析结果提交的自动混音计划 */
 export interface JsAutoMixPlan {
   outStartSeconds: number
@@ -342,6 +360,7 @@ export interface JsAutoMixPlan {
   outgoingRate: number
   levelRatio: number
   envelopes: Array<JsAutoMixEnvelope>
+  proDsp?: JsAutoMixProDsp
 }
 
 /** 分析进程生成的有限声部窗口，路径不暴露给渲染进程 */

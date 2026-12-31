@@ -194,10 +194,14 @@ const playerCategory: SettingCategory = {
               value: "automix",
               labelKey: "settings.transitionMode.automix",
             },
+            {
+              value: "automix-pro",
+              labelKey: "settings.transitionMode.automixPro",
+            },
           ],
           defaultValue: "none",
           confirm: {
-            when: (next) => next === "crossfade" || next === "automix",
+            when: (next) => next === "crossfade" || next === "automix" || next === "automix-pro",
             titleKey: "settings.confirm.highResourceTitle",
             contentKey: "settings.confirm.transitionHighResourceContent",
             type: "warning",
@@ -215,6 +219,18 @@ const playerCategory: SettingCategory = {
           },
           children: [
             {
+              key: "automixProPreset",
+              type: "select",
+              binding: { store: "settings", path: "player.automixProPreset" },
+              options: [
+                { value: "ios27_pro", labelKey: "settings.automixProPreset.ios27Pro" },
+                { value: "ios27", labelKey: "settings.automixProPreset.ios27" },
+                { value: "ios26", labelKey: "settings.automixProPreset.ios26" },
+              ],
+              defaultValue: "ios27_pro",
+              visible: () => useSettingsStore().player.transitionMode === "automix-pro",
+            },
+            {
               key: "automixComponents",
               type: "custom",
               component: AutoMixComponents,
@@ -225,7 +241,9 @@ const playerCategory: SettingCategory = {
               type: "switch",
               binding: { store: "settings", path: "player.automixCrossfadeFallback" },
               defaultValue: true,
-              visible: () => useSettingsStore().player.transitionMode === "automix",
+              visible: () =>
+                useSettingsStore().player.transitionMode === "automix" ||
+                useSettingsStore().player.transitionMode === "automix-pro",
             },
             {
               key: "transitionPreference",

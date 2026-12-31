@@ -10,7 +10,7 @@ use super::vocal_resample::{VocalResampler, WING};
 
 pub(crate) const MODEL_RATE: u32 = 44_100;
 pub(crate) const MAX_SEGMENT_FRAMES: usize = MODEL_RATE as usize * 16;
-const MAX_SEGMENTS: usize = 4;
+const MAX_SEGMENTS: usize = 8;
 const RAMP_SECONDS: f64 = 0.025;
 
 pub(crate) struct VocalSegment {

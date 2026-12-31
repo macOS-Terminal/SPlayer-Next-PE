@@ -328,11 +328,12 @@ const drawExtendedMistFrame = (source: CanvasImageSource, srcW: number, srcH: nu
 
 /**
  * 横屏沉浸全屏双级渐进柔焦绘制（位于清晰封面之下、铺满全屏 inset: 0 彻底消除任何容器硬边）：
- * 配合上层清晰封面（y≈47%→62% 平滑归 0）组成三层渐进毛玻璃交叉融合：
- * - 重度柔化溶底层（blur≈4.6px 等效 36–48px，saturate 1.15）：跨 x≈0.5%→64%、y≈0%→84% 长缓动淡出融入流体底，
- *   所有渐变在到达全屏边界前提前 15%–35% 归零，杜绝任何 x≈55% 竖杠或 y≈68% 横杠；
- * - 中度毛玻璃散景层（blur≈2.0px 等效 15–20px，saturate 1.22）：在歌名/歌手行（y≈46%→72%，峰值 56%–62%）
- *   将木椅竖条与白衬衫褶皱化为通透饱和的光学柔焦，不压灰不发脏
+ * 1:1 对齐 iPadOS Apple Music（Oasis *The Turning* / 周杰伦 *那天下雨了*）左、下、右三边自然光学融合：
+ * - 左缘（x≈0%→5.5%）：补齐真实向外扩展的高斯柔焦，让亮天色/彩窗柔和化入底层流体背景，彻底消除硬切感；
+ * - 下缘（y≈55%→73%）：中度光学毛玻璃（blur≈16–18px，高保真保留红苹果/金色走廊色相）紧贴歌名与歌手背后柔化，
+ *   再经重度柔焦在进度条下方丝滑溶入动态流体背景；
+ * - 右缘（x≈38%→58%）：使用原画右侧镜像延拓缓冲生成宽幅渐变大气散景光晕（blur≈42–50px），
+ *   自然越过间奏三点溶入 AMLL v12 动态背景，无拉伸条纹、无竖向断层
  * @param source - 图片或视频元素
  * @param srcW - 源固有宽度
  * @param srcH - 源固有高度
@@ -363,137 +364,167 @@ const drawLandscapeExtendedFrame = (
 
   const { sx, sy, sw, sh } = computeCoverCrop(srcW, srcH, coverW, coverH, props.objectPosY);
 
-  // 使用透明离屏画布，仅在右缘与底缘保留极窄的 clamp-to-edge 像素缓冲供高斯核采样，
-  // 严禁把边缘像素拉宽铺满右半屏或底半屏，彻底杜绝假雾柱与脏底涂抹
+  // 离屏拼装完整光学模糊源：主体与清晰封面像素对齐，左/右/下三缘以水平/垂直镜像延拓原画边缘，
+  // 既防止高斯核采到透明黑产生脏暗边，又避免单像素拉伸条纹，让右侧散景光晕保持真实原画色彩起伏
   scratchCtx.save();
   scratchCtx.clearRect(0, 0, cw, ch);
   scratchCtx.imageSmoothingEnabled = true;
   scratchCtx.imageSmoothingQuality = "medium";
 
-  // 主体与清晰封面像素严格对齐
+  // 1. 主体与清晰封面 1:1 对齐
   scratchCtx.drawImage(source, sx, sy, sw, sh, coverX, coverY, coverW, coverH);
 
-  const edgePadR = Math.min(cw - rightX, Math.max(8, Math.round(cw * 0.065)));
-  const edgePadB = Math.min(ch - bottomY, Math.max(6, Math.round(ch * 0.045)));
+  // 2. 左缘水平镜像延拓至 x = 0，供左缘渐进高斯模糊采样
+  if (coverX > 0) {
+    const sampleL = Math.min(coverW, Math.max(4, Math.round(coverW * 0.14)));
+    scratchCtx.save();
+    scratchCtx.translate(coverX, 0);
+    scratchCtx.scale(-1, 1);
+    scratchCtx.drawImage(scratchCanvas, coverX, coverY, sampleL, coverH, 0, coverY, coverX, coverH);
+    scratchCtx.restore();
+  }
+
+  // 3. 右缘水平镜像延拓约 16% 视口宽，为右缘宽幅散景光晕（越过间奏三点）提供丰满同源色彩
+  const edgePadR = Math.min(cw - rightX, Math.max(14, Math.round(cw * 0.16)));
   if (edgePadR > 0) {
-    const sampleW = Math.max(2, Math.round(coverW * 0.03));
+    const sampleR = Math.min(coverW, Math.max(8, Math.round(coverW * 0.24)));
+    scratchCtx.save();
+    scratchCtx.translate(rightX + edgePadR, 0);
+    scratchCtx.scale(-1, 1);
     scratchCtx.drawImage(
       scratchCanvas,
-      Math.max(0, rightX - sampleW),
+      Math.max(0, rightX - sampleR),
       coverY,
-      sampleW,
+      sampleR,
       coverH,
-      rightX,
+      0,
       coverY,
       edgePadR,
       coverH,
     );
+    scratchCtx.restore();
   }
+
+  // 4. 底缘垂直镜像延拓约 10% 视口高，保证歌名/歌手至进度条背后光学散景延展自然不发黑
+  const edgePadB = Math.min(ch - bottomY, Math.max(10, Math.round(ch * 0.1)));
   if (edgePadB > 0) {
-    const sampleH = Math.max(2, Math.round(coverH * 0.04));
+    const sampleB = Math.min(coverH, Math.max(6, Math.round(coverH * 0.2)));
+    const spanW = Math.min(cw, rightX + edgePadR);
+    scratchCtx.save();
+    scratchCtx.translate(0, bottomY + edgePadB);
+    scratchCtx.scale(1, -1);
     scratchCtx.drawImage(
       scratchCanvas,
-      coverX,
-      Math.max(0, bottomY - sampleH),
-      coverW + edgePadR,
-      sampleH,
-      coverX,
-      bottomY,
-      coverW + edgePadR,
+      0,
+      Math.max(0, bottomY - sampleB),
+      spanW,
+      sampleB,
+      0,
+      0,
+      spanW,
       edgePadB,
     );
+    scratchCtx.restore();
   }
   scratchCtx.restore();
 
-  // 全屏归一化锚点：左缘守于清晰封面内侧，右缘直接溶入 AMLL 背景，底缘紧随歌名/歌手与进度条收敛
-  const leftRel = Math.min(0.12, Math.max(0, coverX / cw));
+  // 全屏归一化锚点
+  const leftRel = Math.min(0.1, Math.max(0, coverX / cw));
   const rightRel = Math.min(0.54, Math.max(0.36, rightX / cw));
-  const titleY = Math.min(0.66, Math.max(0.55, controlsTopRel));
+  const titleY = Math.min(0.65, Math.max(0.55, controlsTopRel));
 
-  // 第一级：柔化溶底层（224px 画布下 blur 7.2px ≈ 40px 光学散景），专门承担右缘与底缘向 AMLL 流体背景的丝滑过渡
-  const deepBlur = Math.max(7.2, props.blurPx * 3.6);
+  // 第一级：宽幅大气柔焦溶底层（224px 画布下 blur 9.6px ≈ 54px 光学散景），
+  // 承担左缘柔光、底缘向进度条以下过渡以及右缘跨过间奏三点融入 AMLL 背景的无缝融合
+  const deepBlur = Math.max(9.6, props.blurPx * 4.8);
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, cw, ch);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "medium";
-  ctx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.1) brightness(0.9)`;
+  ctx.filter = `blur(${deepBlur.toFixed(2)}px) saturate(1.12) brightness(0.92)`;
   ctx.drawImage(scratchCanvas, 0, 0, cw, ch);
   ctx.filter = "none";
   ctx.globalCompositeOperation = "destination-in";
 
-  // 水平柔出：左缘严格从 leftRel+0.026 起步不染污左侧流体底，右缘跨 x≈33%→56.5% 丝滑溶入 AMLL 背景（无拉长雾柱、无竖帘边）
-  const deepLeftZero = Math.min(0.14, leftRel + 0.026);
-  const deepLeftMid = Math.min(0.18, deepLeftZero + 0.028);
-  const deepLeftFull = Math.min(0.22, deepLeftMid + 0.032);
-  const deepRightHold = Math.min(rightRel - 0.11, Math.max(deepLeftFull + 0.04, rightRel - 0.17));
+  // 水平柔出：左缘从 x=0 即保留克制柔光晕染（贴近原版 Oasis/周杰伦且不染亮 Lover 远左缘），右缘宽缓溶入 x≈39%→62% 彻底消灭竖直断层
   const deepH = ctx.createLinearGradient(0, 0, cw, 0);
-  deepH.addColorStop(0, "rgba(255, 255, 255, 0)");
-  deepH.addColorStop(deepLeftZero, "rgba(255, 255, 255, 0)");
-  deepH.addColorStop(deepLeftMid, "rgba(255, 255, 255, 0.45)");
-  deepH.addColorStop(deepLeftFull, "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(deepRightHold, "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(Math.min(0.54, rightRel - 0.085), "rgba(255, 255, 255, 0.8)");
-  deepH.addColorStop(Math.min(0.57, rightRel - 0.03), "rgba(255, 255, 255, 0.5)");
-  deepH.addColorStop(Math.min(0.6, rightRel + 0.015), "rgba(255, 255, 255, 0.22)");
-  deepH.addColorStop(Math.min(0.64, rightRel + 0.05), "rgba(255, 255, 255, 0.06)");
-  deepH.addColorStop(Math.min(0.68, rightRel + 0.08), "rgba(255, 255, 255, 0)");
+  deepH.addColorStop(0, "rgba(255, 255, 255, 0.2)");
+  deepH.addColorStop(Math.max(0.02, leftRel + 0.012), "rgba(255, 255, 255, 0.6)");
+  deepH.addColorStop(Math.min(0.14, leftRel + 0.055), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.max(0.28, rightRel - 0.11), "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(Math.min(0.51, rightRel - 0.04), "rgba(255, 255, 255, 0.78)");
+  deepH.addColorStop(Math.min(0.555, rightRel + 0.015), "rgba(255, 255, 255, 0.44)");
+  deepH.addColorStop(Math.min(0.61, rightRel + 0.068), "rgba(255, 255, 255, 0.18)");
+  deepH.addColorStop(Math.min(0.665, rightRel + 0.12), "rgba(255, 255, 255, 0.05)");
+  deepH.addColorStop(Math.min(0.72, rightRel + 0.165), "rgba(255, 255, 255, 0)");
   deepH.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepH;
   ctx.fillRect(0, 0, cw, ch);
 
-  // 垂直柔出：上方位于清晰封面之下专供右缘自然过渡，下方在歌手名至进度条（y≈63%→73%）温柔收敛至 0
+  // 垂直柔出：顶部柔和衔接，下方跨歌名/歌手/进度条长缓动消融（y≈59%→79%），消除浅亮封面的底部光坎
   const deepV = ctx.createLinearGradient(0, 0, 0, ch);
-  deepV.addColorStop(0, "rgba(255, 255, 255, 0.88)");
-  deepV.addColorStop(Math.min(0.65, titleY + 0.02), "rgba(255, 255, 255, 0.92)");
-  deepV.addColorStop(Math.min(0.69, titleY + 0.055), "rgba(255, 255, 255, 0.62)");
-  deepV.addColorStop(Math.min(0.73, titleY + 0.085), "rgba(255, 255, 255, 0.24)");
-  deepV.addColorStop(Math.min(0.77, titleY + 0.115), "rgba(255, 255, 255, 0.05)");
-  deepV.addColorStop(Math.min(0.81, titleY + 0.14), "rgba(255, 255, 255, 0)");
+  deepV.addColorStop(0, "rgba(255, 255, 255, 0.94)");
+  deepV.addColorStop(Math.min(0.62, titleY + 0.005), "rgba(255, 255, 255, 0.9)");
+  deepV.addColorStop(Math.min(0.68, titleY + 0.055), "rgba(255, 255, 255, 0.52)");
+  deepV.addColorStop(Math.min(0.735, titleY + 0.105), "rgba(255, 255, 255, 0.2)");
+  deepV.addColorStop(Math.min(0.79, titleY + 0.155), "rgba(255, 255, 255, 0.04)");
+  deepV.addColorStop(Math.min(0.84, titleY + 0.195), "rgba(255, 255, 255, 0)");
   deepV.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepV;
   ctx.fillRect(0, 0, cw, ch);
+
+  // 柔和椭圆角部柔化：消除水平×垂直线性梯度相交处（右下角）的微弱方角轮廓，呈现正版有机光晕形态
+  ctx.save();
+  const ellCx = coverX + coverW * 0.48;
+  const ellCy = coverY + coverH * 0.36;
+  const ellRx = Math.max(coverW * 0.94, cw * 0.44);
+  const ellRy = Math.max(coverH * 0.9, ch * 0.62);
+  ctx.translate(ellCx, ellCy);
+  ctx.scale(ellRx, ellRy);
+  const cornerMask = ctx.createRadialGradient(0, 0, 0.66, 0, 0, 1.08);
+  cornerMask.addColorStop(0, "rgba(255, 255, 255, 1)");
+  cornerMask.addColorStop(0.62, "rgba(255, 255, 255, 0.88)");
+  cornerMask.addColorStop(0.86, "rgba(255, 255, 255, 0.32)");
+  cornerMask.addColorStop(1, "rgba(255, 255, 255, 0)");
+  ctx.fillStyle = cornerMask;
+  ctx.fillRect(-3, -3, 6, 6);
+  ctx.restore();
   ctx.restore();
 
-  // 第二级：真实光学毛玻璃层（224px 画布下 blur 3.0px ≈ 16–18px Apple Music 渐进模糊），
-  // 精准承接 y≈55%→67%（那天下雨了 / 周杰伦 / ☆ / ... 背后），保留暖金走廊与人物暗影结构而不化糊成泥
-  const midBlur = Math.max(2.9, props.blurPx * 1.5);
+  // 第二级：真实光学毛玻璃层（224px 画布下 blur 3.1px ≈ 17–19px Apple Music 渐进模糊），
+  // 紧贴左缘、歌名/歌手背后（y≈54%→67%）与右缘过渡带（x≈37%→50%）保留饱满通透的原画色彩结构
+  const midBlur = Math.max(3.1, props.blurPx * 1.55);
   deepCtx.save();
   deepCtx.globalCompositeOperation = "source-over";
   deepCtx.clearRect(0, 0, cw, ch);
   deepCtx.imageSmoothingEnabled = true;
   deepCtx.imageSmoothingQuality = "medium";
-  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.16) brightness(0.96)`;
+  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.16) brightness(0.97)`;
   deepCtx.drawImage(scratchCanvas, 0, 0, cw, ch);
   deepCtx.filter = "none";
   deepCtx.globalCompositeOperation = "destination-in";
 
-  // 中度毛玻璃水平柔出：贴齐清晰封面右缘平滑过渡（x≈35%→50.5%），杜绝竖切硬边
-  const midLeftZero = Math.min(0.14, leftRel + 0.026);
-  const midLeftMid = Math.min(0.18, midLeftZero + 0.026);
-  const midLeftFull = Math.min(0.22, midLeftMid + 0.03);
-  const midRightHold = Math.min(rightRel - 0.08, Math.max(midLeftFull + 0.04, rightRel - 0.14));
+  // 中度毛玻璃水平柔出：左缘向 x=0 柔和过渡（无硬边），右缘平滑衔接至宽幅溶底层（x≈37%→52%）
   const midH = deepCtx.createLinearGradient(0, 0, cw, 0);
-  midH.addColorStop(0, "rgba(255, 255, 255, 0)");
-  midH.addColorStop(midLeftZero, "rgba(255, 255, 255, 0)");
-  midH.addColorStop(midLeftMid, "rgba(255, 255, 255, 0.45)");
-  midH.addColorStop(midLeftFull, "rgba(255, 255, 255, 1)");
-  midH.addColorStop(midRightHold, "rgba(255, 255, 255, 1)");
-  midH.addColorStop(Math.min(0.52, rightRel - 0.07), "rgba(255, 255, 255, 0.78)");
-  midH.addColorStop(Math.min(0.55, rightRel - 0.025), "rgba(255, 255, 255, 0.36)");
-  midH.addColorStop(Math.min(0.58, rightRel + 0.008), "rgba(255, 255, 255, 0.08)");
-  midH.addColorStop(Math.min(0.6, rightRel + 0.022), "rgba(255, 255, 255, 0)");
+  midH.addColorStop(0, "rgba(255, 255, 255, 0.1)");
+  midH.addColorStop(Math.max(0.018, leftRel + 0.008), "rgba(255, 255, 255, 0.52)");
+  midH.addColorStop(Math.min(0.11, leftRel + 0.042), "rgba(255, 255, 255, 1)");
+  midH.addColorStop(Math.max(0.32, rightRel - 0.09), "rgba(255, 255, 255, 1)");
+  midH.addColorStop(Math.min(0.51, rightRel - 0.03), "rgba(255, 255, 255, 0.7)");
+  midH.addColorStop(Math.min(0.545, rightRel + 0.01), "rgba(255, 255, 255, 0.28)");
+  midH.addColorStop(Math.min(0.58, rightRel + 0.042), "rgba(255, 255, 255, 0.05)");
+  midH.addColorStop(Math.min(0.61, rightRel + 0.065), "rgba(255, 255, 255, 0)");
   midH.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midH;
   deepCtx.fillRect(0, 0, cw, ch);
 
-  // 中度毛玻璃垂直柔出：在歌名与歌手名区（y≈55%→65%）保持饱满光学散景，抵达进度条前优雅移交给溶底层
+  // 中度毛玻璃垂直柔出：完整覆盖歌名与歌手名区（y≈54%→67%），抵达进度条时平缓让位给底层重度柔焦
   const midV = deepCtx.createLinearGradient(0, 0, 0, ch);
   midV.addColorStop(0, "rgba(255, 255, 255, 1)");
-  midV.addColorStop(Math.min(0.65, titleY + 0.035), "rgba(255, 255, 255, 0.98)");
-  midV.addColorStop(Math.min(0.68, titleY + 0.06), "rgba(255, 255, 255, 0.56)");
-  midV.addColorStop(Math.min(0.71, titleY + 0.085), "rgba(255, 255, 255, 0.14)");
-  midV.addColorStop(Math.min(0.74, titleY + 0.105), "rgba(255, 255, 255, 0)");
+  midV.addColorStop(Math.min(0.64, titleY + 0.025), "rgba(255, 255, 255, 0.96)");
+  midV.addColorStop(Math.min(0.68, titleY + 0.06), "rgba(255, 255, 255, 0.52)");
+  midV.addColorStop(Math.min(0.72, titleY + 0.095), "rgba(255, 255, 255, 0.14)");
+  midV.addColorStop(Math.min(0.76, titleY + 0.125), "rgba(255, 255, 255, 0)");
   midV.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midV;
   deepCtx.fillRect(0, 0, cw, ch);

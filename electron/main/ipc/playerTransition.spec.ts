@@ -1,4 +1,3 @@
-import { setImmediate } from "node:timers/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { JsPlayerEvent } from "@splayer/audio-engine";
 
@@ -29,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   jocStatus: vi.fn(),
   recreatePlayer: () => {},
   vocalEnabled: false,
+  setVocalBalance: vi.fn(),
   separate: vi.fn(),
   close: vi.fn(),
   pushVocalSegment: vi.fn(),
@@ -61,7 +61,7 @@ vi.mock("@main/services/engine", () => {
       generation: mocks.generation || 1,
       position: 0,
     }),
-    setVocalBalance: vi.fn(),
+    setVocalBalance: mocks.setVocalBalance,
     pushVocalSegment: mocks.pushVocalSegment,
     getCoverRaw: () => null,
     getStatus: () => ({ state: "playing" }),
@@ -115,7 +115,7 @@ vi.mock("@main/services/playerPreload", () => ({
   getTransitionEndMs: (end: number) => end,
 }));
 vi.mock("@main/utils/logger", () => ({
-  playerLog: { info: vi.fn(), debug: vi.fn(), error: vi.fn() },
+  playerLog: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
   systemLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@main/services/media", () => ({
@@ -252,24 +252,17 @@ describe("交接响应的主进程竞态保护", () => {
     registerPlayerIpc();
   });
 
-  it("关闭人声分离时停止推理，迟到的调节和分片不能重新生效", async () => {
+  it("关闭人声分离时恢复原声，后续调节不能重新开启", async () => {
     const { registerVocalBalanceIpc, syncVocalSettings } = await import("./vocalBalance");
     registerVocalBalanceIpc();
-    const pending = Promise.withResolvers<Float32Array>();
-    mocks.separate.mockReturnValueOnce(pending.promise);
     mocks.vocalEnabled = true;
     await invoke("vocalBalance:setBalance", 1);
-    await setImmediate();
-    expect(mocks.separate).toHaveBeenCalledOnce();
+    expect(mocks.setVocalBalance).toHaveBeenLastCalledWith(1);
 
-    const late = invoke("vocalBalance:setBalance", -1);
     mocks.vocalEnabled = false;
     syncVocalSettings();
-    await expect(late).rejects.toThrow("人声分离已关闭");
-    pending.resolve(new Float32Array(2));
-    await setImmediate();
-    expect(mocks.close).toHaveBeenCalledOnce();
-    expect(mocks.pushVocalSegment).not.toHaveBeenCalled();
+    expect(mocks.setVocalBalance).toHaveBeenLastCalledWith(0);
+    await expect(invoke("vocalBalance:setBalance", -1)).rejects.toThrow("人声分离已关闭");
     expect(await invoke("vocalBalance:getState")).toMatchObject({ balance: 0, status: "idle" });
   });
 

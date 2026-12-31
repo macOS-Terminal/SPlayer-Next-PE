@@ -7,7 +7,9 @@ use super::preload::PreparedPlayback;
 use super::{InnerPlayer, PlayerState};
 use crate::decoder::buffer::Shared;
 use crate::decoder::transition_source::{MixEnvelope, TransitionPlan};
-use crate::dsp::{equalizer::Equalizer, tempo::StretchProcessor};
+use crate::dsp::{
+    equalizer::Equalizer, tempo::StretchProcessor, transition_mix::AutoMixProDspConfig,
+};
 use crate::metadata::AudioMetadata;
 use parking_lot::Mutex;
 
@@ -51,6 +53,7 @@ pub struct AutoMixSettings {
     pub rate: f32,
     pub level_ratio: f32,
     pub envelopes: Vec<MixEnvelope>,
+    pub pro_dsp: Option<AutoMixProDspConfig>,
 }
 
 /// 已交给输出回调、等待音频边界完成的备用槽位
@@ -182,21 +185,24 @@ impl InnerPlayer {
         let mut auto_start_sample = None;
         let mut auto_rate = 1.0;
         if let Some(plan) = &automix {
+            let max_rate = if plan.pro_dsp.is_some() { 1.16 } else { 1.08 };
+            let min_rate = if plan.pro_dsp.is_some() { 0.84 } else { 0.92 };
             // 区间判断已拒绝 NaN 与无穷，起点只参与可能放过 NaN 的比较，需单独校验
             ensure!(
                 plan.out_start.is_finite()
                     && plan.in_start.is_finite()
                     && (0.5..=2.0).contains(&plan.level_ratio)
-                    && (0.92..=1.08).contains(&plan.rate)
+                    && (min_rate..=max_rate).contains(&plan.rate)
                     && (1.0..=18.0).contains(&plan.duration),
                 "无效的 AutoMix 计划"
             );
             ensure!(
-                plan.envelopes.len() == 8
-                    && plan
-                        .envelopes
-                        .iter()
-                        .all(|span| span.start >= 0.0 && span.end <= 1.0 && span.end > span.start),
+                (plan.pro_dsp.is_some() && plan.envelopes.is_empty())
+                    || (plan.envelopes.len() == 8
+                        && plan
+                            .envelopes
+                            .iter()
+                            .all(|span| span.start >= 0.0 && span.end <= 1.0 && span.end > span.start)),
                 "无效的混音声部包络"
             );
             if plan.out_start < self.position() + 0.25
@@ -230,9 +236,14 @@ impl InnerPlayer {
                 quiet_windows_required,
                 auto_start_sample,
                 level_ratio: automix.as_ref().map(|plan| plan.level_ratio),
-                envelopes: automix
-                    .as_ref()
-                    .map(|plan| plan.envelopes.as_slice().try_into().unwrap()),
+                envelopes: automix.as_ref().and_then(|plan| {
+                    if plan.envelopes.len() == 8 {
+                        plan.envelopes.as_slice().try_into().ok()
+                    } else {
+                        None
+                    }
+                }),
+                pro_dsp: automix.as_ref().and_then(|plan| plan.pro_dsp),
                 output_sample_rate,
                 gapless,
             },

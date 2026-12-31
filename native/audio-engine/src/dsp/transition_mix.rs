@@ -131,12 +131,13 @@ pub(crate) struct BandCrossover {
 }
 
 impl BandCrossover {
-    /// 在控制线程按输出采样率与声道数预分配低高频分裂状态
+    /// 按自定义分频点预分配低高频分裂状态（供默认 170Hz 与 AutoMix Pro 150Hz Sub-Bass Swap 复用）
     /// @param sample_rate - 输出采样率
     /// @param channels - 输出声道数
-    pub(crate) fn new(sample_rate: u32, channels: usize) -> Self {
+    /// @param cutoff_hz - 分频截止频率（Hz）
+    pub(crate) fn with_cutoff(sample_rate: u32, channels: usize, cutoff_hz: f32) -> Self {
         let sr = sample_rate.max(8_000) as f32;
-        let omega = TAU * 170.0_f32.min(sr * 0.25) / sr;
+        let omega = TAU * cutoff_hz.clamp(60.0, sr * 0.25) / sr;
         let alpha = omega.sin() / (2.0 * FRAC_1_SQRT_2);
         let b0 = (1.0 + omega.cos()) / 2.0 / (1.0 + alpha);
         Self {
@@ -294,6 +295,298 @@ impl KickSplit {
         let high = b0 * sample + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
         *slot = [sample, x1, high, y1];
         sample - high
+    }
+}
+
+/// AutoMix Pro 实时 DSP 链配置（控制线程构建，音频回调零分配读取）
+#[derive(Clone, Copy, Debug)]
+pub struct AutoMixProDspConfig {
+    pub sub_bass_swap: bool,
+    pub sub_bass_crossover_hz: f32,
+    pub sub_bass_depth: f32,
+    pub filter_sweep: bool,
+    pub sweep_start_hz: f32,
+    pub sweep_end_hz: f32,
+    pub sweep_q: f32,
+    pub loop_enabled: bool,
+    pub loop_beat_ms: f32,
+    pub loop_repetitions: u8,
+    pub reverb_wet: f32,
+    pub delay_wet: f32,
+    pub delay_ms: f32,
+}
+
+/// 预分配双二阶扫频低通滤波器（用于 iOS 26 / iOS 27 经典与增强预设的淡出滤波）
+pub(crate) struct ProSweepFilter {
+    sample_rate: f32,
+    start_hz: f32,
+    end_hz: f32,
+    q: f32,
+    coefficients: [f32; 5],
+    history: Vec<[f32; 4]>,
+    last_progress: f32,
+    active: bool,
+}
+
+impl ProSweepFilter {
+    /// 在控制线程预分配声道历史并初始化起始截止频率
+    /// @param sample_rate - 输出采样率
+    /// @param channels - 声道数
+    /// @param start_hz - 起始截止频率
+    /// @param end_hz - 结束截止频率
+    /// @param q - 谐振 Q 值
+    /// @param active - 是否启用扫频
+    pub(crate) fn new(
+        sample_rate: u32,
+        channels: usize,
+        start_hz: f32,
+        end_hz: f32,
+        q: f32,
+        active: bool,
+    ) -> Self {
+        let mut filter = Self {
+            sample_rate: sample_rate.max(8_000) as f32,
+            start_hz: start_hz.clamp(200.0, 22_000.0),
+            end_hz: end_hz.clamp(200.0, 22_000.0),
+            q: q.clamp(0.5, 4.0),
+            coefficients: [1.0, 0.0, 0.0, 0.0, 0.0],
+            history: vec![[0.0; 4]; channels.max(1)],
+            last_progress: -1.0,
+            active: active && sample_rate >= 8_000,
+        };
+        if filter.active {
+            filter.update(0.0);
+        }
+        filter
+    }
+
+    /// 按对数频率轨迹更新扫频系数（每 64 帧更新一次避免逐采样三角函数开销）
+    /// @param progress - 归一化过渡进度（0~1）
+    #[inline]
+    pub(crate) fn update(&mut self, progress: f32) {
+        if !self.active {
+            return;
+        }
+        let p = progress.clamp(0.0, 1.0);
+        if (p - self.last_progress).abs() < 0.008 && self.last_progress >= 0.0 {
+            return;
+        }
+        self.last_progress = p;
+        let ratio = (self.end_hz / self.start_hz).max(0.02);
+        let cutoff = (self.start_hz * ratio.powf(p)).min(self.sample_rate * 0.44);
+        let omega = TAU * cutoff / self.sample_rate;
+        let cos_w = omega.cos();
+        let alpha = omega.sin() / (2.0 * self.q);
+        let a0 = 1.0 + alpha;
+        let b1 = (1.0 - cos_w) / a0;
+        let b0 = b1 * 0.5;
+        self.coefficients = [b0, b1, b0, (-2.0 * cos_w) / a0, (1.0 - alpha) / a0];
+    }
+
+    /// 对当前采样执行低通扫频
+    /// @param sample - 输入采样
+    /// @param channel - 声道索引
+    /// @returns 滤波后的采样
+    #[inline]
+    pub(crate) fn process(&mut self, sample: f32, channel: usize) -> f32 {
+        if !self.active {
+            return sample;
+        }
+        let [b0, b1, b2, a1, a2] = self.coefficients;
+        let len = self.history.len();
+        let slot = &mut self.history[channel % len];
+        let [x1, x2, y1, y2] = *slot;
+        let y = b0 * sample + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        *slot = [sample, x1, y, y1];
+        y
+    }
+}
+
+/// 预分配节拍细分循环器（1 → 1/2 → 1/4 拍，4 次重复，边界 3ms 微淡防爆音）
+pub(crate) struct ProBarLoop {
+    buffer: Vec<f32>,
+    channels: usize,
+    beat_frames: usize,
+    fade_frames: usize,
+    captured_frames: usize,
+    capturing: bool,
+    replaying: bool,
+    play_frame: usize,
+    segment_frames: usize,
+    repeats_done: u8,
+    max_repeats: u8,
+    active: bool,
+}
+
+impl ProBarLoop {
+    /// 在控制线程按一拍长度预分配循环缓冲，回调内零分配
+    /// @param sample_rate - 输出采样率
+    /// @param channels - 声道数
+    /// @param beat_ms - 单拍毫秒数
+    /// @param repetitions - 重复次数
+    /// @param enabled - 是否启用节拍循环
+    pub(crate) fn new(
+        sample_rate: u32,
+        channels: usize,
+        beat_ms: f32,
+        repetitions: u8,
+        enabled: bool,
+    ) -> Self {
+        let ch = channels.max(1);
+        let active = enabled && repetitions > 0 && sample_rate >= 8_000;
+        let beat_frames = if active {
+            ((sample_rate as f32 * beat_ms.clamp(220.0, 950.0) / 1000.0).round() as usize)
+                .clamp(256, (sample_rate as usize).min(192_000))
+        } else {
+            0
+        };
+        let fade_frames = ((sample_rate as f32 * 0.003).round() as usize).clamp(8, 256);
+        Self {
+            buffer: if active {
+                vec![0.0; beat_frames * ch]
+            } else {
+                Vec::new()
+            },
+            channels: ch,
+            beat_frames,
+            fade_frames,
+            captured_frames: 0,
+            capturing: false,
+            replaying: false,
+            play_frame: 0,
+            segment_frames: beat_frames,
+            repeats_done: 0,
+            max_repeats: repetitions,
+            active,
+        }
+    }
+
+    /// 在过渡后半段采集一拍干净节拍并以 1 → 1/2 → 1/4 细分回放消散
+    /// @param sample - 当前淡出曲采样
+    /// @param channel - 声道索引
+    /// @param progress - 归一化过渡进度
+    /// @returns 经过节拍微循环处理后的淡出样本
+    #[inline]
+    pub(crate) fn process(&mut self, sample: f32, channel: usize, progress: f32) -> f32 {
+        if !self.active || self.beat_frames == 0 {
+            return sample;
+        }
+        let ch = channel % self.channels;
+        if !self.capturing && !self.replaying && progress >= 0.48 && ch == 0 {
+            self.capturing = true;
+            self.captured_frames = 0;
+        }
+        if self.capturing {
+            let idx = self.captured_frames * self.channels + ch;
+            if idx < self.buffer.len() {
+                self.buffer[idx] = sample;
+            }
+            if ch + 1 == self.channels {
+                self.captured_frames += 1;
+                if self.captured_frames >= self.beat_frames {
+                    self.capturing = false;
+                    self.replaying = true;
+                    self.play_frame = 0;
+                    self.segment_frames = self.beat_frames;
+                    self.repeats_done = 0;
+                }
+            }
+            return sample;
+        }
+        if !self.replaying || self.repeats_done >= self.max_repeats {
+            return sample;
+        }
+        let idx = self.play_frame * self.channels + ch;
+        let raw = self.buffer.get(idx).copied().unwrap_or(sample);
+        // 段首尾施加 3ms 线性微淡消除循环接缝喀哒声
+        let env = if self.play_frame < self.fade_frames {
+            (self.play_frame + 1) as f32 / self.fade_frames as f32
+        } else if self.play_frame + self.fade_frames >= self.segment_frames {
+            (self.segment_frames.saturating_sub(self.play_frame)) as f32 / self.fade_frames as f32
+        } else {
+            1.0
+        };
+        let decay = 1.0 - (self.repeats_done as f32 / (self.max_repeats as f32 + 1.0)) * 0.55;
+        let out = raw * env.clamp(0.0, 1.0) * decay;
+        if ch + 1 == self.channels {
+            self.play_frame += 1;
+            if self.play_frame >= self.segment_frames {
+                self.play_frame = 0;
+                self.repeats_done = self.repeats_done.saturating_add(1);
+                // 严格按 1 -> 1/2 -> 1/4 拍递进切分
+                let div = match self.repeats_done {
+                    0 | 1 => 1,
+                    2 => 2,
+                    _ => 4,
+                };
+                self.segment_frames = (self.beat_frames / div).max(self.fade_frames * 2);
+            }
+        }
+        out
+    }
+}
+
+/// 预分配节拍同步立体声延迟线（高通滤除底鼓并带柔和反馈阻尼）
+pub(crate) struct ProTempoDelay {
+    buffers: Vec<Vec<f32>>,
+    indices: Vec<usize>,
+    lp_state: Vec<f32>,
+    channels: usize,
+    active: bool,
+}
+
+impl ProTempoDelay {
+    /// 在控制线程按节拍延迟毫秒预分配环形缓冲，回调内零分配
+    /// @param sample_rate - 输出采样率
+    /// @param channels - 声道数
+    /// @param delay_ms - 延迟时间（毫秒）
+    /// @param enabled - 是否启用延迟
+    pub(crate) fn new(sample_rate: u32, channels: usize, delay_ms: f32, enabled: bool) -> Self {
+        let ch = channels.max(1);
+        let active = enabled && sample_rate >= 8_000;
+        let mut buffers = Vec::new();
+        if active {
+            let base = ((sample_rate as f32 * delay_ms.clamp(120.0, 750.0) / 1000.0).round()
+                as usize)
+                .max(64);
+            for c in 0..ch {
+                // 左右声道错开 12% 产生立体声宽度
+                let len = if c % 2 == 1 {
+                    (base * 112 / 100).max(base + 16)
+                } else {
+                    base
+                };
+                buffers.push(vec![0.0; len]);
+            }
+        }
+        Self {
+            buffers,
+            indices: vec![0; if active { ch } else { 0 }],
+            lp_state: vec![0.0; if active { ch } else { 0 }],
+            channels: ch,
+            active,
+        }
+    }
+
+    /// 吸收淡出曲中高频能量并输出节拍同步回声
+    /// @param dry_send - 送入延迟的淡出样本
+    /// @param channel - 声道索引
+    /// @param wet_gain - 湿声比例
+    /// @returns 叠加到混音的延迟样本
+    #[inline]
+    pub(crate) fn process(&mut self, dry_send: f32, channel: usize, wet_gain: f32) -> f32 {
+        if !self.active || wet_gain <= 0.0 {
+            return 0.0;
+        }
+        let ch = channel % self.channels;
+        let buf = &mut self.buffers[ch];
+        let pos = self.indices[ch];
+        let delayed = buf[pos];
+        let damped = self.lp_state[ch] * 0.45 + delayed * 0.55;
+        self.lp_state[ch] = damped;
+        buf[pos] = dry_send * 0.55 + damped * 0.42;
+        self.indices[ch] = if pos + 1 >= buf.len() { 0 } else { pos + 1 };
+        damped * wet_gain
     }
 }
 

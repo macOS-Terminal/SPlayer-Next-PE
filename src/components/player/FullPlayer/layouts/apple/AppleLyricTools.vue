@@ -204,9 +204,12 @@ const normalizeInlineSvg = (rawSvg: string): string =>
 const wrapSvgIcon = (rawSvg: string, wrapperClass: string): string =>
   `<span class="${wrapperClass}">${normalizeInlineSvg(rawSvg)}</span>`;
 
-/** 与底栏功能图标保持协调的紧凑工具按钮尺寸 */
-const toolSizePx = computed(() => 40);
-const karaokeExpandedHeightPx = computed(() => 90);
+const { height: windowHeight } = useWindowSize();
+/** 按视口高度自适应工具按钮尺寸（常规屏 40px，Windows 高 DPI 紧凑逻辑高度同步缩放防碰撞） */
+const toolSizePx = computed(() =>
+  Math.round(Math.min(40, Math.max(28, windowHeight.value * 0.043))),
+);
+const karaokeExpandedHeightPx = computed(() => Math.round(toolSizePx.value * 2.25));
 
 /** 销毁已挂载的 K歌组件与滚轮监听 */
 const teardownKaraoke = (): void => {

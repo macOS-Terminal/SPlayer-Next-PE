@@ -91,11 +91,15 @@ const toggleAutoplayHeart = (): void => {
   }
 };
 
-const isAutoMix = computed(() => settings.player.transitionMode === "automix");
+const isAutoMix = computed(
+  () =>
+    settings.player.transitionMode === "automix" ||
+    settings.player.transitionMode === "automix-pro",
+);
 
-/** 切换队列头部 AutoMix 智能混音模式 */
+/** 切换队列头部 AutoMix 智能混音模式（默认启用免模型的 AutoMix Pro） */
 const toggleAutoMix = (): void => {
-  settings.player.transitionMode = isAutoMix.value ? "none" : "automix";
+  settings.player.transitionMode = isAutoMix.value ? "none" : "automix-pro";
 };
 
 const repeatLabel = computed(() =>
@@ -140,7 +144,7 @@ const repeatLabel = computed(() =>
           :class="[
             props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             shuffleMode === 'on'
-              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              ? 'bg-white/90 text-[#1c1c1e]/85 border-white/80 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
               : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
           ]"
           :title="t(shuffleMode === 'on' ? 'player.shuffleMode.on' : 'player.shuffleMode.off')"
@@ -148,8 +152,7 @@ const repeatLabel = computed(() =>
           :aria-pressed="shuffleMode === 'on'"
           @click="player.toggleShuffleMode()"
         >
-          <IconSpAmShuffleActive v-if="shuffleMode === 'on'" class="size-4.5" />
-          <IconSpAmShuffle v-else class="size-4.5" />
+          <IconSpAmShuffle class="size-5.5" />
         </button>
 
         <button
@@ -158,7 +161,7 @@ const repeatLabel = computed(() =>
           :class="[
             props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             repeatMode === 'one' || repeatMode === 'list'
-              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              ? 'bg-white/90 text-[#1c1c1e]/85 border-white/80 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
               : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
           ]"
           :title="repeatLabel"
@@ -166,8 +169,8 @@ const repeatLabel = computed(() =>
           :aria-pressed="repeatMode === 'one' || repeatMode === 'list'"
           @click="player.cycleRepeatMode()"
         >
-          <IconSpAmRepeatOne v-if="repeatMode === 'one'" class="size-4.5" />
-          <IconSpAmRepeatActive v-else class="size-4.5" />
+          <IconSpAmRepeatOneGlyph v-if="repeatMode === 'one'" class="size-5.5" />
+          <IconSpAmRepeat v-else class="size-5.5" />
         </button>
 
         <button
@@ -176,7 +179,7 @@ const repeatLabel = computed(() =>
           :class="[
             props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             heartMode
-              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              ? 'bg-white/90 text-[#1c1c1e]/85 border-white/80 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
               : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
           ]"
           :title="t('home.quick.heartMode.title')"
@@ -193,7 +196,7 @@ const repeatLabel = computed(() =>
           :class="[
             props.compact ? 'h-[clamp(36px,4.8vh,48px)]' : 'h-9.5',
             isAutoMix
-              ? 'bg-white/88 text-[#565351] border-white/75 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
+              ? 'bg-white/90 text-[#1c1c1e]/85 border-white/80 shadow-[0_2px_14px_rgba(255,255,255,0.22)]'
               : 'bg-white/10 border-white/18 text-white/92 hover:bg-white/18',
           ]"
           :title="t('player.automix')"

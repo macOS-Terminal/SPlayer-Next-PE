@@ -9,7 +9,8 @@ use super::buffer::Shared;
 use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
 use crate::dsp::transition_mix::{
-    level_curve, soft_clip, stem_gains, BandCrossover, KickSplit, MixCurve, TransitionTailFx,
+    level_curve, soft_clip, stem_gains, AutoMixProDspConfig, BandCrossover, KickSplit, MixCurve,
+    ProBarLoop, ProSweepFilter, ProTempoDelay, TransitionTailFx,
 };
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
@@ -52,6 +53,10 @@ struct TransitionCommand {
     crossover_a: BandCrossover,
     crossover_b: BandCrossover,
     tail_fx: TransitionTailFx,
+    pro_dsp: Option<AutoMixProDspConfig>,
+    pro_sweep: ProSweepFilter,
+    pro_loop: ProBarLoop,
+    pro_delay: ProTempoDelay,
     gain_smooth_alpha: f32,
     sample_rate: u32,
     real_audio: bool,
@@ -92,6 +97,8 @@ pub struct TransitionPlan {
     pub auto_start_sample: Option<u64>,
     pub level_ratio: Option<f32>,
     pub envelopes: Option<[MixEnvelope; 8]>,
+    /// AutoMix Pro 实时 DSP 效果链配置，省略时沿用原有路径
+    pub pro_dsp: Option<AutoMixProDspConfig>,
     /// 提交时输出流的实际采样率，用于校验预载格式是否仍与设备一致
     pub output_sample_rate: u32,
     /// 接续点为源音频终点
@@ -178,12 +185,43 @@ impl TransitionControl {
             "下一曲采样率与输出流不一致，放弃自动混音"
         );
         let ch = shared.channels() as usize;
+        let pro = plan.pro_dsp;
+        let crossover_hz = pro
+            .filter(|cfg| cfg.sub_bass_swap)
+            .map(|cfg| cfg.sub_bass_crossover_hz)
+            .unwrap_or(170.0);
         let command = TransitionCommand {
             intro_frame: vec![0.0; ch],
             kick: KickSplit::new(sample_rate, ch),
-            crossover_a: BandCrossover::new(sample_rate, ch),
-            crossover_b: BandCrossover::new(sample_rate, ch),
+            crossover_a: BandCrossover::with_cutoff(sample_rate, ch, crossover_hz),
+            crossover_b: BandCrossover::with_cutoff(sample_rate, ch, crossover_hz),
             tail_fx: TransitionTailFx::new(sample_rate, ch),
+            pro_dsp: pro,
+            pro_sweep: match pro {
+                Some(cfg) => ProSweepFilter::new(
+                    sample_rate,
+                    ch,
+                    cfg.sweep_start_hz,
+                    cfg.sweep_end_hz,
+                    cfg.sweep_q,
+                    cfg.filter_sweep,
+                ),
+                None => ProSweepFilter::new(sample_rate, ch, 18_000.0, 3_500.0, 0.9, false),
+            },
+            pro_loop: match pro {
+                Some(cfg) => ProBarLoop::new(
+                    sample_rate,
+                    ch,
+                    cfg.loop_beat_ms,
+                    cfg.loop_repetitions,
+                    cfg.loop_enabled,
+                ),
+                None => ProBarLoop::new(sample_rate, ch, 500.0, 0, false),
+            },
+            pro_delay: match pro {
+                Some(cfg) => ProTempoDelay::new(sample_rate, ch, cfg.delay_ms, cfg.delay_wet > 0.0),
+                None => ProTempoDelay::new(sample_rate, ch, 250.0, false),
+            },
             gain_smooth_alpha: if sample_rate >= 8_000 {
                 1.0 - (-1.0 / (sample_rate as f32 * 0.004)).exp()
             } else {
@@ -594,15 +632,43 @@ impl TransitionSource {
             && transition.command.envelopes.is_none()
             && !cancel_requested
         {
-            // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
-            let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
-            let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
-            let low_out_p = ((progress_now - 0.12) / 0.44).clamp(0.0, 1.0);
-            let low_in_p = ((progress_now - 0.44) / 0.44).clamp(0.0, 1.0);
-            let low_a_gain = (low_out_p * FRAC_PI_2).cos();
-            let low_b_gain = (low_in_p * FRAC_PI_2).sin();
-            (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
-                + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+            if let Some(pro) = transition.command.pro_dsp {
+                // AutoMix Pro 实时链：ios27_pro 取消全局低通改用 150Hz Sub-Bass Swap + 人声安全节拍微循环；
+                // ios26 / ios27 启用对应斜率的低通滤波扫频
+                let looped_a = transition
+                    .command
+                    .pro_loop
+                    .process(sample, channel_idx, progress_now);
+                if frame_start {
+                    transition.command.pro_sweep.update(progress_now);
+                }
+                let swept_a = transition.command.pro_sweep.process(looped_a, channel_idx);
+                if pro.sub_bass_swap {
+                    let (low_a, high_a) = transition.command.crossover_a.split(swept_a, channel_idx);
+                    let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
+                    let depth = pro.sub_bass_depth.clamp(0.0, 1.0);
+                    let low_out_p = ((progress_now - 0.14) / 0.36).clamp(0.0, 1.0);
+                    let low_in_p = ((progress_now - 0.48) / 0.36).clamp(0.0, 1.0);
+                    let swap_a = (low_out_p * FRAC_PI_2).cos();
+                    let swap_b = (low_in_p * FRAC_PI_2).sin();
+                    let low_a_gain = g[0][3] * (1.0 - depth) + swap_a * depth;
+                    let low_b_gain = g[1][3] * (1.0 - depth) + swap_b * depth;
+                    (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
+                        + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+                } else {
+                    swept_a * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+                }
+            } else {
+                // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
+                let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
+                let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
+                let low_out_p = ((progress_now - 0.12) / 0.44).clamp(0.0, 1.0);
+                let low_in_p = ((progress_now - 0.44) / 0.44).clamp(0.0, 1.0);
+                let low_a_gain = (low_out_p * FRAC_PI_2).cos();
+                let low_b_gain = (low_in_p * FRAC_PI_2).sin();
+                (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
+                    + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+            }
         } else {
             sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
         };
@@ -616,24 +682,34 @@ impl TransitionSource {
                 * transition.levels[1];
         }
         if transition.command.real_audio && !gapless && !cancel_requested {
-            // 分轨模式下仅把旧曲旋律伴奏层送入扩散尾音，避免底鼓/人声浑浊；普通交叉淡化采用克制湿声
+            // AutoMix Pro 按预设精确控制混响与节拍延迟湿声，其余路径沿用原扩散尾音
             let send_gain = ((progress_now - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
-            let wet_scale = if transition.command.envelopes.is_some() {
-                0.12
+            let tail_fade = 1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0);
+            let (wet_scale, delay_scale) = if let Some(pro) = transition.command.pro_dsp {
+                (pro.reverb_wet.clamp(0.0, 0.5), pro.delay_wet.clamp(0.0, 0.5))
+            } else if transition.command.envelopes.is_some() {
+                (0.12, 0.0)
             } else {
-                0.18
+                (0.18, 0.0)
             };
-            let wet_gain = (1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0)) * wet_scale;
             let fx_source = if transition.command.envelopes.is_some() {
                 raw_sample - stems_a[0] - stems_a[1] - stems_a[2]
             } else {
                 raw_sample
             };
             let dry_for_fx = fx_source * g[0][3] * transition.levels[0] * send_gain;
-            mixed += transition
-                .command
-                .tail_fx
-                .process(dry_for_fx, channel_idx, wet_gain);
+            if wet_scale > 0.0 {
+                mixed += transition
+                    .command
+                    .tail_fx
+                    .process(dry_for_fx, channel_idx, tail_fade * wet_scale);
+            }
+            if delay_scale > 0.0 {
+                mixed += transition
+                    .command
+                    .pro_delay
+                    .process(dry_for_fx, channel_idx, tail_fade * delay_scale);
+            }
         }
         if cancel_requested {
             // 先在仍持有过渡状态时算出本采样，再交还借用去做取消，避免同一时刻两次可变借用

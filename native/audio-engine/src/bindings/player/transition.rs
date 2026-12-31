@@ -93,6 +93,23 @@ impl AudioPlayer {
                                     end: (span.end_seconds / plan.duration_seconds) as f32,
                                 })
                                 .collect(),
+                            pro_dsp: plan.pro_dsp.map(|cfg| {
+                                crate::dsp::transition_mix::AutoMixProDspConfig {
+                                    sub_bass_swap: cfg.sub_bass_swap,
+                                    sub_bass_crossover_hz: cfg.sub_bass_crossover_hz as f32,
+                                    sub_bass_depth: cfg.sub_bass_depth as f32,
+                                    filter_sweep: cfg.filter_sweep,
+                                    sweep_start_hz: cfg.sweep_start_hz as f32,
+                                    sweep_end_hz: cfg.sweep_end_hz as f32,
+                                    sweep_q: cfg.sweep_q as f32,
+                                    loop_enabled: cfg.loop_enabled,
+                                    loop_beat_ms: cfg.loop_beat_ms as f32,
+                                    loop_repetitions: cfg.loop_repetitions.min(8) as u8,
+                                    reverb_wet: cfg.reverb_wet as f32,
+                                    delay_wet: cfg.delay_wet as f32,
+                                    delay_ms: cfg.delay_ms as f32,
+                                }
+                            }),
                         }),
                     )
                     .into_napi()?;

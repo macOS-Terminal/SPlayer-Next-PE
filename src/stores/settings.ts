@@ -204,6 +204,7 @@ export const useSettingsStore = defineStore(
       barLyricMode: "translation",
       preloadNextTrack: false,
       transitionMode: "none",
+      automixProPreset: "ios27_pro",
       transitionPreference: "standard",
       automixCrossfadeFallback: true,
       searchPlayBehavior: "current",
@@ -670,8 +671,19 @@ export const useSettingsStore = defineStore(
         if (!isImmersiveMode(player.landscapeImmersiveCover)) {
           player.landscapeImmersiveCover = "dynamic";
         }
-        if (player.transitionMode !== "crossfade" && player.transitionMode !== "automix") {
+        if (
+          player.transitionMode !== "crossfade" &&
+          player.transitionMode !== "automix" &&
+          player.transitionMode !== "automix-pro"
+        ) {
           player.transitionMode = "none";
+        }
+        if (
+          player.automixProPreset !== "ios27_pro" &&
+          player.automixProPreset !== "ios27" &&
+          player.automixProPreset !== "ios26"
+        ) {
+          player.automixProPreset = "ios27_pro";
         }
         if (
           player.transitionPreference !== "conservative" &&

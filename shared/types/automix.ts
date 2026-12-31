@@ -1,8 +1,29 @@
 /** 用户选择的歌曲过渡模式 */
-export type TransitionMode = "none" | "crossfade" | "automix";
+export type TransitionMode = "none" | "crossfade" | "automix" | "automix-pro";
+
+/** AutoMix Pro 引擎预设档位 */
+export type AutoMixProPresetId = "ios27_pro" | "ios27" | "ios26";
 
 /** 原生输出流实际执行的接续方式 */
-export type PlaybackTransitionMode = "gapless" | "crossfade" | "automix";
+export type PlaybackTransitionMode = "gapless" | "crossfade" | "automix" | "automix-pro";
+
+/** 提交给原生音频引擎的 AutoMix Pro 实时 DSP 链参数（音频回调零分配） */
+export interface AutoMixProDspPlan {
+  preset: AutoMixProPresetId;
+  subBassSwap: boolean;
+  subBassCrossoverHz: number;
+  subBassDepth: number;
+  filterSweep: boolean;
+  sweepStartHz: number;
+  sweepEndHz: number;
+  sweepQ: number;
+  loopEnabled: boolean;
+  loopBeatMs: number;
+  loopRepetitions: number;
+  reverbWet: number;
+  delayWet: number;
+  delayMs: number;
+}
 
 /** 用户分别管理的分析模型和运行时 */
 export type AutoMixComponentId = "beat" | "demucs" | "runtime";
@@ -66,20 +87,24 @@ export interface AutoMixPlan {
   outgoingRate: number;
   /** 两个实际重叠窗口的电平比，在交接两端恢复原始增益 */
   levelRatio: number;
-  /** 顺序为当前曲与下一曲各自的鼓、贝斯、人声、伴奏，均在音频回调按帧执行 */
+  /** 顺序为当前曲与下一曲各自的鼓、贝斯、人声、伴奏，均在音频回调按帧执行（AutoMix Pro 纯 DSP 模式可为空数组） */
   envelopes: AutoMixEnvelope[];
   /** 对拍乐句、短旋律交接或鼓不重叠的原速桥接 */
   strategy: "phrase" | "handoff" | "bridge";
-  stems: { outgoing: AutoMixStemWindow; incoming: AutoMixStemWindow };
+  stems?: { outgoing: AutoMixStemWindow; incoming: AutoMixStemWindow };
+  /** AutoMix Pro 实时 DSP 效果链配置，省略时沿用分轨混音路径 */
+  proDsp?: AutoMixProDspPlan;
 }
 
 /** 分轨窗口绑定前的声部编排 */
-export type AutoMixArrangement = Omit<AutoMixPlan, "stems">;
+export type AutoMixArrangement = Omit<AutoMixPlan, "stems" | "proDsp">;
 
 /** 随预载提交的 AutoMix 范围，不包含服务器凭据 */
 export interface AutoMixPrepareOptions {
   mode: PlaybackTransitionMode;
   endMs?: number;
+  /** AutoMix Pro 模式使用的预设档位 */
+  proPreset?: AutoMixProPresetId;
 }
 
 /** 分析组件管理接口，不会在查询状态时自动下载 */

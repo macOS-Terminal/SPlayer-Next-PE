@@ -524,9 +524,10 @@ export const registerPlayerIpc = (): void => {
       const seq = loadSeq;
       const current = getPlayer();
       try {
-        const automix = mode === "automix" ? getPreparedAutoMixPlan(id) : undefined;
+        const isAutoMixMode = mode === "automix" || mode === "automix-pro";
+        const automix = isAutoMixMode ? getPreparedAutoMixPlan(id) : undefined;
         if (
-          mode === "automix" &&
+          isAutoMixMode &&
           (!automix ||
             !canAutoMix(current.getSpeed(), current.getPitch()) ||
             !(await installPreparedAutoMixStems(id)))
@@ -570,6 +571,7 @@ export const registerPlayerIpc = (): void => {
                   startSeconds: span.startMs / 1000,
                   endSeconds: span.endMs / 1000,
                 })),
+                proDsp: automix.proDsp,
               }
             : undefined,
           mode === "gapless" ? true : undefined,

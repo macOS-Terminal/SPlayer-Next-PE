@@ -25,7 +25,7 @@ export interface NextTrackPreloadResult {
   /** 仅在 AutoMix 就绪时存在，使用当前曲的展示时间轴 */
   autoMixStartMs?: number;
   /** 高克制策略判定的实际过渡模式（例如同专辑连播强制 gapless） */
-  resolvedMode?: "automix" | "crossfade" | "gapless";
+  resolvedMode?: "automix" | "automix-pro" | "crossfade" | "gapless";
   source: ResolvedTrackSource | null;
   contextKey: string;
 }
@@ -117,7 +117,15 @@ const buildContextKey = (track: Track): string => {
     settings.player.transitionPreference,
     ...(settings.player.transitionMode === "automix"
       ? [isAutoMixReady(), status.speed, status.pitch, status.currentTrack?.id, status.shuffleMode]
-      : []),
+      : settings.player.transitionMode === "automix-pro"
+        ? [
+            settings.player.automixProPreset,
+            status.speed,
+            status.pitch,
+            status.currentTrack?.id,
+            status.shuffleMode,
+          ]
+        : []),
     settings.player.allowTrialPlay,
     streaming.activeServerId ?? "",
     plugins.list
@@ -353,31 +361,38 @@ export const scheduleNextTrackPreload = (): void => {
       }
       let preparedId: string | undefined;
       let autoMixStartMs: number | undefined;
-      let resolvedMode: "automix" | "crossfade" | "gapless" | undefined;
+      let resolvedMode: "automix" | "automix-pro" | "crossfade" | "gapless" | undefined;
       if (source.provider === "local" || source.provider === "download" || source.fromCache) {
-        const effectiveAutoMix =
-          settings.player.transitionMode === "automix"
-            ? resolveRestrainedTransition(status.currentTrack, candidateTrack)
-            : null;
-        resolvedMode = effectiveAutoMix?.mode;
+        const isPro = settings.player.transitionMode === "automix-pro";
+        const isAutoMixKind = settings.player.transitionMode === "automix" || isPro;
+        const effectiveAutoMix = isAutoMixKind
+          ? resolveRestrainedTransition(status.currentTrack, candidateTrack)
+          : null;
+        resolvedMode =
+          effectiveAutoMix?.mode === "automix" && isPro ? "automix-pro" : effectiveAutoMix?.mode;
         const effectivePreference =
           effectiveAutoMix?.preference ??
           (settings.player.transitionMode !== "none"
             ? settings.player.transitionPreference
             : undefined);
         const { cueStartMs, cueEndMs } = candidateTrack;
-        const effectiveOptions =
-          settings.player.transitionMode === "automix"
-            ? effectiveAutoMix!.mode === "gapless"
-              ? { mode: "gapless" as const, endMs: cueEndMs }
-              : effectiveAutoMix!.mode === "crossfade"
-                ? { mode: "crossfade" as const, endMs: cueEndMs }
+        const effectiveOptions = isAutoMixKind
+          ? effectiveAutoMix!.mode === "gapless"
+            ? { mode: "gapless" as const, endMs: cueEndMs }
+            : effectiveAutoMix!.mode === "crossfade"
+              ? { mode: "crossfade" as const, endMs: cueEndMs }
+              : isPro
+                ? {
+                    mode: "automix-pro" as const,
+                    endMs: cueEndMs,
+                    proPreset: settings.player.automixProPreset,
+                  }
                 : { mode: "automix" as const, endMs: cueEndMs }
-            : settings.player.transitionMode === "none"
-              ? { mode: "gapless" as const, endMs: cueEndMs }
-              : cueEndMs != null
-                ? { mode: settings.player.transitionMode, endMs: cueEndMs }
-                : undefined;
+          : settings.player.transitionMode === "none"
+            ? { mode: "gapless" as const, endMs: cueEndMs }
+            : cueEndMs != null
+              ? { mode: settings.player.transitionMode, endMs: cueEndMs }
+              : undefined;
         const result = await window.api.player.prepareNext(
           id,
           source.source,
@@ -476,10 +491,13 @@ export const installNextTrackPreloadWatchers = (): void => {
       settings.player.motionCoverSource,
       settings.player.portraitImmersiveCover,
       settings.player.transitionMode,
+      settings.player.automixProPreset,
       settings.player.transitionPreference,
       ...(settings.player.transitionMode === "automix"
         ? [isAutoMixReady(), status.speed, status.pitch]
-        : []),
+        : settings.player.transitionMode === "automix-pro"
+          ? [status.speed, status.pitch]
+          : []),
       settings.system.cache.songCache.enabled,
       settings.system.cache.songCache.cacheStreaming,
       settings.player.songLevel,
