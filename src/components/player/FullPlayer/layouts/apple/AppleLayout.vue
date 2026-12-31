@@ -127,12 +127,13 @@ const portraitBrightScrimStyle = computed(() => {
 });
 
 const landscapeVars = computed(() => ({
+  "--apple-imm-w": "min(48.5vw, 67.5vh)",
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(20px, 4.8vw, 84px)"
+    ? "clamp(18px, min(4.3vw, 5.6vh), 60px)"
     : "clamp(24px, 4.8vw, 72px)",
-  "--apple-right-inset": "clamp(12px, 2.5vw, 34px)",
+  "--apple-right-inset": "clamp(16px, 2.8vw, 40px)",
   "--apple-col-w": landscapeImmersive.value
-    ? "min(41.4vw, 68vh)"
+    ? "calc(var(--apple-imm-w) - var(--apple-left-inset) * 1.6)"
     : "min(46vh, 36vw, max(150px, calc(100vh - var(--apple-controls-h) - clamp(90px, 14vh, 140px))))",
   "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 260}px`,
 }));
@@ -177,11 +178,15 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 <template>
   <PlayerTopBar :compact="isPortrait" />
 
-  <!-- 收起把手（横屏对齐 iPadOS 顶部 ~3.2vh，竖屏对齐 iOS 27 顶部胶囊） -->
+  <!-- 收起把手（横屏对齐 iPadOS 顶部 ~2.6vh，Android 端自动避让前置摄像头挖孔，挖孔左右保留流体背景） -->
   <div
     ref="collapseHandleRef"
     class="app-no-drag absolute left-1/2 -translate-x-1/2 z-30"
-    :class="isPortrait ? 'top-[clamp(6px,1.3vh,14px)]' : 'top-[clamp(10px,2.8vh,28px)]'"
+    :class="
+      isPortrait
+        ? 'top-[calc(var(--app-cutout-bottom,0px)+clamp(8px,1.3vh,14px))]'
+        : 'top-[calc(var(--app-cutout-bottom,0px)+clamp(10px,2.6vh,26px))]'
+    "
     @mouseenter="onBarEnter"
     @mouseleave="onBarLeave"
   >
@@ -218,7 +223,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       v-if="status.fullQueueOpen"
       class="absolute inset-0 flex flex-col pb-[var(--portrait-footer-h)] bg-black/28 backdrop-blur-md"
     >
-      <div class="shrink-0 px-[7.8vw] pt-[clamp(34px,4.8vh,50px)] pb-[clamp(4px,0.8vh,10px)]">
+      <div
+        class="shrink-0 px-[7.5vw] pt-[calc(var(--app-cutout-bottom,0px)+clamp(30px,4.2vh,46px))] pb-[clamp(4px,0.8vh,10px)]"
+      >
         <AppleControls portrait header-only mini>
           <template #leading>
             <button
@@ -231,16 +238,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(48px,min(14.5vw,6.6vh),66px)] shrink-0 rounded-[clamp(8px,2.2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
+                class="size-[clamp(44px,min(12.2vw,5.4vh),56px)] shrink-0 rounded-[clamp(7px,2vw,10px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
               />
             </button>
           </template>
         </AppleControls>
       </div>
-      <div class="flex-1 min-h-0 px-[7.8vw]">
+      <div class="flex-1 min-h-0 px-[7.5vw]">
         <QueuePanel compact @close="status.fullQueueOpen = false" />
       </div>
-      <div class="shrink-0 h-[var(--portrait-controls-h)] px-[7.8vw] flex flex-col">
+      <div class="shrink-0 h-[var(--portrait-controls-h)] px-[7.5vw] flex flex-col">
         <AppleControls portrait controls-only show-quality spread />
       </div>
     </div>
@@ -250,7 +257,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       v-else-if="lyricVisible"
       class="absolute inset-0 flex flex-col pb-[var(--portrait-footer-h)]"
     >
-      <div class="shrink-0 px-[7.8vw] pt-[clamp(34px,4.8vh,50px)] pb-[clamp(6px,0.8vh,10px)]">
+      <div
+        class="shrink-0 px-[7.5vw] pt-[calc(var(--app-cutout-bottom,0px)+clamp(30px,4.2vh,46px))] pb-[clamp(4px,0.7vh,8px)]"
+      >
         <AppleControls portrait header-only mini>
           <template #leading>
             <button
@@ -263,21 +272,26 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
               <SImg
                 :src="media.track?.cover"
                 :alt="media.track?.title ?? ''"
-                class="size-[clamp(48px,min(14.5vw,6.6vh),66px)] shrink-0 rounded-[clamp(8px,2.2vw,12px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
+                class="size-[clamp(44px,min(12.2vw,5.4vh),56px)] shrink-0 rounded-[clamp(7px,2vw,10px)] object-cover shadow-[0_3px_10px_rgba(0,0,0,0.22)]"
               />
             </button>
           </template>
         </AppleControls>
       </div>
 
-      <!-- 歌词主体与底缘工具（扣除 16px 水平溢出缓冲以与 7.8vw 全局左右基准线严格齐平，防止间奏三点缩放与激活行字形在边界被裁切） -->
+      <!-- 歌词主体与底缘工具（扣除 16px 水平溢出缓冲以与 7.5vw 全局左右基准线严格齐平，防止间奏三点缩放与激活行字形在边界被裁切） -->
       <div
-        class="group relative flex-1 min-h-0 flex flex-col px-[max(0px,calc(7.8vw-16px))] pt-0.5 pb-0"
+        class="group relative flex-1 min-h-0 flex flex-col px-[max(0px,calc(7.5vw-16px))] pt-0.5 pb-0"
       >
-        <PlayerLyric :visible="lyricVisible" :enable-blur="true" portrait />
+        <PlayerLyric
+          :visible="lyricVisible"
+          :enable-blur="true"
+          :align-position-cap="0.18"
+          portrait
+        />
         <LyricActions placement="portrait" />
         <div
-          class="pointer-events-none absolute inset-x-[7.8vw] bottom-[clamp(14px,2.8vh,30px)] z-20 transition-[opacity,transform] duration-300"
+          class="pointer-events-none absolute inset-x-[7.5vw] bottom-[clamp(14px,2.5vh,28px)] z-20 transition-[opacity,transform] duration-300"
           :class="isImmersive ? 'opacity-0 translate-y-2 [&_*]:!pointer-events-none' : ''"
         >
           <AppleLyricTools mode="portrait" :hidden="isImmersive" />
@@ -286,7 +300,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 底部播控与音量：与竖屏封面页共用 --portrait-controls-h 锁定同一组纵坐标，切页零跳动 -->
       <div
-        class="shrink-0 px-[7.8vw] overflow-hidden flex flex-col transition-[height,opacity] duration-300"
+        class="shrink-0 px-[7.5vw] overflow-hidden flex flex-col transition-[height,opacity] duration-300"
         :class="
           isImmersive
             ? 'h-0 opacity-0 pointer-events-none'
@@ -323,10 +337,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
 
       <div
-        class="pointer-events-none relative flex h-full flex-col px-[7.8vw] pb-[var(--portrait-footer-h)]"
+        class="pointer-events-none relative flex h-full flex-col px-[7.5vw] pb-[var(--portrait-footer-h)]"
       >
         <div
-          class="pointer-events-none flex-1 min-h-0 flex flex-col justify-end mb-[clamp(16px,2.4vh,26px)]"
+          class="pointer-events-none flex-1 min-h-0 flex flex-col justify-end mb-[clamp(22px,3.2vh,34px)]"
         >
           <div class="pointer-events-auto">
             <AppleControls portrait header-only />
@@ -338,9 +352,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：对齐正版 iOS 27 iPhone 22.5% / 50% / 77.5% 与 cy≈92.0% -->
+    <!-- 竖屏共享固定底栏：对齐正版 iOS 27 iPhone 24% / 50% / 76% 与 cy≈91.8% -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 flex h-[var(--portrait-footer-h)] items-center justify-center pt-[clamp(0px,0.2vh,4px)] pb-[clamp(16px,2.8vh,30px)]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 flex h-[var(--portrait-footer-h)] items-center justify-center pt-[clamp(0px,0.2vh,4px)] pb-[calc(var(--app-safe-bottom,0px)+clamp(8px,1.8vh,20px))]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -400,9 +414,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 全屏（inset: 0）下半区同源色柔化收敛层（y=50%→100% 长缓动无硬边，既护住歌名与浅亮封面对比度又让进度条底色温润深沉） -->
+      <!-- 全屏（inset: 0）下半区同源色柔化收敛层：仅在无歌词沉浸态启用；横屏歌词态统一由 AppleMusicNextBackground v14 唯一二维 scrim 承担，避免双层叠暗 -->
       <div
-        v-if="landscapeImmersive"
+        v-if="landscapeImmersive && !lyricVisible"
         class="pointer-events-none absolute inset-0 transition-[background] duration-500"
         :style="landscapeBottomToneScrimStyle"
         aria-hidden="true"
@@ -421,7 +435,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
       <!-- 右侧工具、歌词与队列（顶底安全区按 vh 缩放，杜绝 Windows 高 DPI 下空间挤压与重叠） -->
       <div
-        class="pointer-events-none absolute top-[clamp(28px,5.5vh,56px)] inset-x-0 bottom-[clamp(40px,9.2vh,90px)]"
+        class="pointer-events-none absolute top-[clamp(24px,4.6vh,48px)] inset-x-0 bottom-[clamp(22px,4.8vh,48px)]"
       >
         <!-- 右上竖排工具：与底栏待播列表按钮共享 --apple-right-inset 实现右缘严格对齐 -->
         <div
@@ -430,26 +444,26 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
           <AppleLyricTools />
         </div>
 
-        <!-- 右侧歌词（沉浸封面下左起点对齐 iPadOS 26 顶部横条附近 ~49%，右侧预留悬浮工具区留白） -->
+        <!-- 右侧歌词（沉浸封面下紧随封面右缘衔接，杜绝宽屏中缝空档并预留右上悬浮工具区留白） -->
         <div
-          class="group absolute inset-y-0 right-0 flex flex-col transition-[opacity,width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
+          class="group absolute inset-y-0 right-0 flex flex-col transition-[opacity,left,width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
           :class="[
             landscapeImmersive
-              ? 'w-[51%] pl-[clamp(10px,1.2vw,20px)] pr-[calc(var(--apple-right-inset)+clamp(38px,5.4vh,52px))]'
+              ? 'left-[calc(var(--apple-imm-w)+clamp(8px,2.0vw,36px))] pr-[calc(var(--apple-right-inset)+clamp(38px,5.4vh,52px))]'
               : 'w-[55%] pl-6 pr-[calc(var(--apple-right-inset)+clamp(38px,5.4vh,52px))]',
             lyricVisible ? 'pointer-events-auto opacity-100' : 'opacity-0 pointer-events-none',
           ]"
         >
-          <PlayerLyric :visible="lyricVisible" :enable-blur="true" />
+          <PlayerLyric :visible="lyricVisible" :enable-blur="true" :align-position-cap="0.22" />
           <LyricActions placement="below-tools" />
         </div>
 
         <!-- 播放队列（与歌词区统一按 --apple-right-inset + 响应式工具宽预留右上 K 歌/翻译安全区，杜绝与 AutoMix 按钮重叠） -->
         <div
-          class="absolute inset-y-0 right-0 py-[clamp(12px,2.4vh,24px)] flex items-center transition-[width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
+          class="absolute inset-y-0 right-0 py-[clamp(12px,2.4vh,24px)] flex items-center transition-[left,width,padding] duration-500 ease-[cubic-bezier(0.5,0,0.5,1)]"
           :class="[
             landscapeImmersive
-              ? 'w-[51%] pl-[clamp(10px,1.2vw,20px)] pr-[calc(var(--apple-right-inset)+clamp(44px,6.0vh,58px))]'
+              ? 'left-[calc(var(--apple-imm-w)+clamp(8px,2.0vw,36px))] pr-[calc(var(--apple-right-inset)+clamp(44px,6.0vh,58px))]'
               : 'w-[55%] pl-6 pr-[calc(var(--apple-right-inset)+clamp(44px,6.0vh,58px))]',
             status.fullQueueOpen ? 'pointer-events-auto' : 'pointer-events-none',
           ]"
@@ -467,9 +481,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：与上方音量条保持与暂停键-音量条严格对称的间距（音量 cy≈85.6%，AirPlay cy≈92.6%），左缘严格对齐 --apple-left-inset -->
+      <!-- 底栏：消除底部多余空环，紧贴底缘保留克制安全区（AirPlay cy≈94.2%），左缘严格对齐 --apple-left-inset -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(14px,4.8vh,48px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,4.2vh,42px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(14px,3.1vh,32px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(28px,5.2vh,52px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -479,8 +493,8 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 
 <style scoped>
 .portrait-root {
-  --portrait-footer-h: clamp(68px, 13vh, 132px);
-  --portrait-controls-h: clamp(166px, 24.2vh, 266px);
+  --portrait-footer-h: clamp(60px, 11.4vh, 112px);
+  --portrait-controls-h: clamp(174px, 24.8vh, 258px);
 }
 
 .portrait-cover-stage {
@@ -513,7 +527,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   top: 0;
   left: 0;
   width: 100%;
-  height: 63.5%;
+  height: 64.5%;
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   transform: scale(1);
@@ -560,12 +574,6 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   );
   --apple-solo-shift: calc(50vw - var(--apple-col-w) / 2 - var(--apple-left-inset));
   --apple-col-cx: calc(var(--apple-left-inset) + var(--apple-col-w) / 2);
-  --apple-imm-w: min(
-    47.2vw,
-    calc(var(--apple-col-w) + 6vw),
-    calc((var(--apple-col-cx) - 0.6vw) * 2),
-    73vh
-  );
 }
 
 .landscape-cover-stage {
@@ -601,12 +609,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面保持居中比例与顶部拱顶构图，底边落至进度条上方与光学毛玻璃层无缝衔接 */
+/* 横屏沉浸封面左缘贴齐 x=0 全幅衔接（由底层 CoverEdgeBlurCanvas 补齐满不透明度暖柔焦），宽度按 vh 锚定防止 16:9 宽屏放大，高宽比 <= 0.98 杜绝 1:1 封面左右裁切 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
-  left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
+  left: 0;
   width: var(--apple-imm-w);
-  height: min(69.5vh, calc(var(--apple-imm-w) * 1.22));
+  height: min(65.5vh, calc(var(--apple-imm-w) * 0.98));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -628,66 +636,63 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 /* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩，1:1 复刻正版 iPadOS 左/下/右三边融合：
-   - 顶 0%→79%（y≈0%→54.9vh）保持 100% 锐利饱和，完整保住拱顶、人物大衣、双手与苹果顶部清晰度；
-   - 左 0%→10.5% 平滑渐入，下方由 CoverEdgeBlurCanvas 补齐真实向外延伸的高斯柔焦；
-   - 右 74%→96% 宽缓柔出，保住右侧彩窗与瀑布主体清晰度后再无缝移交给底层 48px 大气散景光晕；
-   - 底 79%→93%（y≈54.9vh→64.6vh）紧贴歌名上缘切入底层光学毛玻璃，在歌名/歌手背后保留饱满原画色彩散景 */
+   - 左 0%→7.5% 平滑过渡至底层满不透明度光学模糊边缘（保住左彩窗与暖光直达 x=0，绝不露出裸流体底）；
+   - 右 76%→97% 宽缓柔出，保住右侧彩窗与瀑布主体清晰度后再无缝移交给底层大气散景光晕；
+   - 底 76%→94% 紧贴歌名上缘切入底层光学毛玻璃，在歌名/歌手背后保留饱满原画色彩散景 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.06) 1.6%,
-      rgba(0, 0, 0, 0.2) 3.4%,
-      rgba(0, 0, 0, 0.44) 5.2%,
-      rgba(0, 0, 0, 0.72) 7.2%,
-      rgba(0, 0, 0, 0.92) 9%,
-      rgba(0, 0, 0, 1) 10.8%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.93) 78%,
-      rgba(0, 0, 0, 0.76) 82%,
-      rgba(0, 0, 0, 0.5) 86%,
-      rgba(0, 0, 0, 0.24) 90%,
-      rgba(0, 0, 0, 0.07) 93.5%,
-      rgba(0, 0, 0, 0) 96.5%
+      rgba(0, 0, 0, 0.14) 1.4%,
+      rgba(0, 0, 0, 0.42) 3%,
+      rgba(0, 0, 0, 0.74) 4.8%,
+      rgba(0, 0, 0, 0.94) 6.4%,
+      rgba(0, 0, 0, 1) 7.8%,
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.93) 80%,
+      rgba(0, 0, 0, 0.76) 84%,
+      rgba(0, 0, 0, 0.48) 88%,
+      rgba(0, 0, 0, 0.22) 92%,
+      rgba(0, 0, 0, 0.06) 95.5%,
+      rgba(0, 0, 0, 0) 98%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.86) 79%,
-      rgba(0, 0, 0, 0.56) 83.5%,
-      rgba(0, 0, 0, 0.24) 87.5%,
-      rgba(0, 0, 0, 0.06) 90.5%,
-      rgba(0, 0, 0, 0) 92.5%
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.86) 80%,
+      rgba(0, 0, 0, 0.56) 84.5%,
+      rgba(0, 0, 0, 0.24) 88.5%,
+      rgba(0, 0, 0, 0.06) 91.5%,
+      rgba(0, 0, 0, 0) 93.8%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.06) 1.6%,
-      rgba(0, 0, 0, 0.2) 3.4%,
-      rgba(0, 0, 0, 0.44) 5.2%,
-      rgba(0, 0, 0, 0.72) 7.2%,
-      rgba(0, 0, 0, 0.92) 9%,
-      rgba(0, 0, 0, 1) 10.8%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.93) 78%,
-      rgba(0, 0, 0, 0.76) 82%,
-      rgba(0, 0, 0, 0.5) 86%,
-      rgba(0, 0, 0, 0.24) 90%,
-      rgba(0, 0, 0, 0.07) 93.5%,
-      rgba(0, 0, 0, 0) 96.5%
+      rgba(0, 0, 0, 0.14) 1.4%,
+      rgba(0, 0, 0, 0.42) 3%,
+      rgba(0, 0, 0, 0.74) 4.8%,
+      rgba(0, 0, 0, 0.94) 6.4%,
+      rgba(0, 0, 0, 1) 7.8%,
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.93) 80%,
+      rgba(0, 0, 0, 0.76) 84%,
+      rgba(0, 0, 0, 0.48) 88%,
+      rgba(0, 0, 0, 0.22) 92%,
+      rgba(0, 0, 0, 0.06) 95.5%,
+      rgba(0, 0, 0, 0) 98%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.86) 79%,
-      rgba(0, 0, 0, 0.56) 83.5%,
-      rgba(0, 0, 0, 0.24) 87.5%,
-      rgba(0, 0, 0, 0.06) 90.5%,
-      rgba(0, 0, 0, 0) 92.5%
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.86) 80%,
+      rgba(0, 0, 0, 0.56) 84.5%,
+      rgba(0, 0, 0, 0.24) 88.5%,
+      rgba(0, 0, 0, 0.06) 91.5%,
+      rgba(0, 0, 0, 0) 93.8%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
@@ -709,9 +714,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   left: calc(50vw - var(--apple-col-w) / 2);
 }
 
-/* 严格对齐正版 iPadOS 左栏播控纵坐标（音量 cy≈85.9%，AirPlay cy≈92.8%，上下间隙对称且高 DPI 等比缩放无挤压） */
+/* 严格对齐正版 iPadOS 左栏播控纵坐标（歌名 cy≈62%、进度条 cy≈69.5%、暂停键 cy≈78%、音量 cy≈86%、AirPlay cy≈94.2%，上下间隙对称无多余空环） */
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(58px, 13vh, 130px) - var(--apple-controls-h));
+  top: calc(100vh - clamp(62px, 13.4vh, 136px) - var(--apple-controls-h));
 }
 
 [data-reduced-motion="true"] {

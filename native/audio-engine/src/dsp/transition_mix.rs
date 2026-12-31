@@ -397,6 +397,150 @@ pub struct AutoMixProDspConfig {
     pub reverb_wet: f32,
     pub delay_wet: f32,
     pub delay_ms: f32,
+    /// 前导效果窗占总过渡跨度的比例（0~0.5，对应 Section 6.1 的 5–8s 前导效果窗）
+    pub effect_lead_ratio: f32,
+}
+
+/// AutoMix Pro Section 6.1 前导效果窗处理器（零回调堆分配，严格保护 B 曲前奏零丢帧）：
+/// - 捕获 B 曲起始 2 秒进入预分配环形缓冲，在前导窗内通过 2.5 kHz 高通往返播放 0→0.18 空气/踩镲层；
+/// - 同步对 A 曲 10 kHz 以上高频做 0→35% 温和滚降，并为 280 Hz 扩散尾音提供 0→0.12 渐起发送量；
+/// - 进入双曲乐句交接后按原序逐样本回放已捕获的 B 曲前奏样本，确保 B 曲播放指针零偏移
+pub(crate) struct TransitionPreRoll {
+    air_buf: Vec<f32>,
+    channels: usize,
+    cap_frames: usize,
+    captured_frames: usize,
+    drain_pos: usize,
+    ping_frame: usize,
+    ping_forward: bool,
+    a_shelf: BandCrossover,
+    b_air_hp: BandCrossover,
+    lead_ratio: f32,
+    active: bool,
+}
+
+impl TransitionPreRoll {
+    /// 在控制线程按采样率预分配 2 秒往返前奏缓冲与 10 kHz / 2.5 kHz 分频状态
+    /// @param sample_rate - 输出采样率
+    /// @param channels - 声道数
+    /// @param lead_ratio - 前导窗占总过渡跨度比例（<= 0.02 时关闭）
+    pub(crate) fn new(sample_rate: u32, channels: usize, lead_ratio: f32) -> Self {
+        let ch = channels.max(1);
+        let ratio = if lead_ratio.is_finite() {
+            lead_ratio.clamp(0.0, 0.5)
+        } else {
+            0.0
+        };
+        let active = sample_rate >= 8_000 && ratio > 0.02;
+        let cap_frames = if active {
+            (sample_rate as usize * 2).clamp(2_048, 384_000)
+        } else {
+            0
+        };
+        Self {
+            air_buf: if active {
+                vec![0.0; cap_frames * ch]
+            } else {
+                Vec::new()
+            },
+            channels: ch,
+            cap_frames,
+            captured_frames: 0,
+            drain_pos: 0,
+            ping_frame: 0,
+            ping_forward: true,
+            a_shelf: BandCrossover::with_cutoff(sample_rate, ch, 10_000.0),
+            b_air_hp: BandCrossover::with_cutoff(sample_rate, ch, 2_500.0),
+            lead_ratio: if active { ratio } else { 0.0 },
+            active,
+        }
+    }
+
+    /// 前导窗占总跨度的归一化终点（未启用时为 0）
+    #[inline]
+    pub(crate) fn lead_ratio(&self) -> f32 {
+        self.lead_ratio
+    }
+
+    /// 是否仍需从 B 曲拉取前 2 秒前奏样本填满往返窗
+    #[inline]
+    pub(crate) fn needs_capture(&self) -> bool {
+        self.active && self.captured_frames < self.cap_frames
+    }
+
+    /// 将 B 曲前奏样本压入预分配缓冲，并按通道推进捕获计数
+    /// @param sample - B 曲原始样本
+    /// @param channel - 声道索引
+    #[inline]
+    pub(crate) fn push_capture(&mut self, sample: f32, channel: usize) {
+        if !self.active || self.captured_frames >= self.cap_frames {
+            return;
+        }
+        let ch = channel % self.channels;
+        let idx = self.captured_frames * self.channels + ch;
+        if idx < self.air_buf.len() {
+            self.air_buf[idx] = sample;
+        }
+        if ch + 1 == self.channels {
+            self.captured_frames += 1;
+        }
+    }
+
+    /// 进入正式乐句交接后按原序吐出已捕获的 B 曲前奏样本，吐尽后返回 None 交还实时流
+    /// @returns 待交接的 B 曲原始样本
+    #[inline]
+    pub(crate) fn pop_captured(&mut self) -> Option<f32> {
+        let total = self.captured_frames * self.channels;
+        if !self.active || self.drain_pos >= total {
+            return None;
+        }
+        let sample = self.air_buf[self.drain_pos];
+        self.drain_pos += 1;
+        Some(sample)
+    }
+
+    /// 前导窗单样本处理：A 曲 >10 kHz 缓降 0→35%，B 曲 2 秒往返 >2.5 kHz 空气层 0→0.18 渗入
+    /// @param a_sample - 当前曲原始样本
+    /// @param channel - 声道索引
+    /// @param pre_progress - 前导窗局部进度（0~1）
+    /// @returns `(processed_a_plus_air, tail_wet)` 处理后样本与扩散尾音湿声权重
+    #[inline]
+    pub(crate) fn process_preroll(
+        &mut self,
+        a_sample: f32,
+        channel: usize,
+        pre_progress: f32,
+    ) -> (f32, f32) {
+        let p = smooth_step(pre_progress.clamp(0.0, 1.0));
+        let ch = channel % self.channels;
+        let (a_body, a_top) = self.a_shelf.split(a_sample, ch);
+        let a_shaped = a_body + a_top * (1.0 - 0.35 * p);
+
+        let air_sample = if self.captured_frames > 0 {
+            let frame = self.ping_frame.min(self.captured_frames - 1);
+            let raw_b = self.air_buf[frame * self.channels + ch];
+            if ch + 1 == self.channels {
+                if self.ping_forward {
+                    if self.ping_frame + 1 >= self.captured_frames {
+                        self.ping_forward = false;
+                        self.ping_frame = self.captured_frames.saturating_sub(2);
+                    } else {
+                        self.ping_frame += 1;
+                    }
+                } else if self.ping_frame == 0 {
+                    self.ping_forward = true;
+                    self.ping_frame = 1.min(self.captured_frames - 1);
+                } else {
+                    self.ping_frame -= 1;
+                }
+            }
+            let (_b_low, b_air) = self.b_air_hp.split(raw_b, ch);
+            b_air * (0.18 * p)
+        } else {
+            0.0
+        };
+        (a_shaped + air_sample, 0.12 * p)
+    }
 }
 
 /// 预分配双二阶扫频低通滤波器（用于 iOS 26 / iOS 27 经典与增强预设的淡出滤波）
@@ -777,5 +921,31 @@ mod tests {
             }
         }
         assert!(steady_bass_energy > steady_drums_energy * 4.0);
+    }
+
+    #[test]
+    /// Section 6.1 前导效果窗在 0..lead_ratio 内保持 B 曲前奏零丢帧，并在回放时逐样本原序还原
+    fn transition_preroll_preserves_b_intro_samples_and_shapes_air_layer() {
+        let mut pre = TransitionPreRoll::new(48_000, 2, 0.35);
+        assert!((pre.lead_ratio() - 0.35).abs() < 1e-6);
+        let mut pushed = Vec::new();
+        for frame in 0..480 {
+            let l = (TAU * 5_000.0 * frame as f32 / 48_000.0).sin() * 0.5;
+            let r = (TAU * 6_000.0 * frame as f32 / 48_000.0).sin() * 0.5;
+            assert!(pre.needs_capture());
+            pre.push_capture(l, 0);
+            pre.push_capture(r, 1);
+            pushed.push(l);
+            pushed.push(r);
+            let (out_l, tail_w) = pre.process_preroll(0.25, 0, frame as f32 / 480.0);
+            let (out_r, _) = pre.process_preroll(0.25, 1, frame as f32 / 480.0);
+            assert!(out_l.is_finite() && out_r.is_finite());
+            assert!(tail_w >= 0.0 && tail_w <= 0.121);
+        }
+        let mut drained = Vec::new();
+        while let Some(s) = pre.pop_captured() {
+            drained.push(s);
+        }
+        assert_eq!(drained, pushed);
     }
 }

@@ -44,7 +44,8 @@ const selectLayout = (layout: PlayerLayout): void => {
 <template>
   <div
     data-player-layout="top-bar"
-    class="absolute top-0 inset-x-0 z-20 app-drag-region transition-opacity duration-400 flex items-center justify-between"
+    class="absolute inset-x-0 z-20 app-drag-region transition-opacity duration-400 flex items-center justify-between"
+    :style="{ top: 'var(--app-cutout-bottom, 0px)' }"
     :class="[
       compact ? 'h-10 px-2' : 'h-14 px-3',
       immersive && !layoutPopoverOpen ? 'opacity-0 pointer-events-none' : 'opacity-100',

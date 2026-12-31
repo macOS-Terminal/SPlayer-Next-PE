@@ -206,9 +206,9 @@ export class LyricLineGroup extends LyricLineGroupBase<LyricLineEl> {
 			this.element.toggleAttribute("data-amll-active", this.isActive);
 		}
 
-		// 量化并封顶渐进景深模糊半径（0 ~ 7.5px，1.5px 分级步进），保留景深渐变观感的同时大幅减少模糊纹理重绘
-		const clampedBlur = Math.min(7.5, this.blur);
-		const blurVal = clampedBlur <= 0.2 ? 0 : Math.round(clampedBlur / 1.5) * 1.5;
+		// 以 0.5px 细腻步进量化渐进景深模糊半径（0 ~ 6.5px），配合 CSS filter 缓动实现正版平滑景深过渡
+		const clampedBlur = Math.min(6.5, this.blur);
+		const blurVal = clampedBlur <= 0.15 ? 0 : Math.round(clampedBlur * 2) / 2;
 		if (blurVal !== this.lastBlurNum) {
 			this.lastBlurNum = blurVal;
 			style.filter = blurVal === 0 ? "" : `blur(${blurVal}px)`;

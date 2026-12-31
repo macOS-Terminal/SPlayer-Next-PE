@@ -26,9 +26,9 @@ export const parseBridgeJson = <T>(raw: unknown): T | undefined => {
 };
 
 /**
- * 从 Android 桥接读取并规范化安全区边距
+ * 从 Android 桥接读取并规范化安全区、前置摄像头挖孔与输入法边距
  * @param bridge - Android 原生桥接实例
- * @returns 四周安全区像素值
+ * @returns 四周安全区、挖孔底缘及软键盘高度（CSS 像素）
  */
 export const readSafeAreaInsets = (bridge?: AndroidBridge): AndroidSafeAreaInsets => {
   const fromDevice = parseBridgeJson<AndroidDeviceInfo>(bridge?.getDeviceInfo?.())?.insets;
@@ -36,16 +36,56 @@ export const readSafeAreaInsets = (bridge?: AndroidBridge): AndroidSafeAreaInset
   const merged = { ...DEFAULT_INSETS, ...fromDevice, ...fromInsets };
   const sanitize = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0;
+  const top = sanitize(merged.top);
+  const right = sanitize(merged.right);
+  const bottom = sanitize(merged.bottom);
+  const left = sanitize(merged.left);
+  const cutoutTop = sanitize(merged.cutoutTop);
+  const cutoutRight = sanitize(merged.cutoutRight);
+  const cutoutLeft = sanitize(merged.cutoutLeft);
+  const hasCutout = Boolean(
+    merged.hasCutout ||
+    cutoutTop > 0 ||
+    sanitize(merged.cutoutBottom) > 0 ||
+    cutoutLeft > 0 ||
+    cutoutRight > 0,
+  );
+  const rawCutoutBottom = sanitize(merged.cutoutBottom);
+  const cutoutBottom =
+    rawCutoutBottom > 0 ? rawCutoutBottom : hasCutout ? Math.max(cutoutTop, top) : 0;
+  const imeBottom = sanitize(merged.imeBottom);
   return {
-    top: sanitize(merged.top),
-    right: sanitize(merged.right),
-    bottom: sanitize(merged.bottom),
-    left: sanitize(merged.left),
+    top,
+    right,
+    bottom,
+    left,
+    cutoutTop,
+    cutoutRight,
+    cutoutBottom,
+    cutoutLeft,
+    hasCutout,
+    imeBottom,
   };
 };
 
 /**
- * 同步 Android 平台标记、形态（手机/平板）、屏幕方向及安全区 CSS 变量到根节点
+ * 结合原生 IME 高度与 VisualViewport 回退计算软键盘抬升高度
+ * @param win - 目标 Window 对象
+ * @param nativeImeBottom - 原生上报的软键盘高度（CSS 像素）
+ * @returns 应抬升的软键盘高度（CSS 像素）
+ */
+const resolveImeHeight = (win: Window, nativeImeBottom: number): number => {
+  if (nativeImeBottom > 0) return nativeImeBottom;
+  const vv = win.visualViewport;
+  if (!vv || !Number.isFinite(vv.height) || vv.height <= 0) return 0;
+  const layoutH = win.innerHeight || win.document?.documentElement?.clientHeight || 0;
+  const diff = Math.round(layoutH - vv.height - (vv.offsetTop || 0));
+  // 过滤小于 80px 的地址栏/手势条微抖，仅在真实输入法弹起时抬升底栏
+  return diff >= 80 ? diff : 0;
+};
+
+/**
+ * 同步 Android 平台标记、形态（手机/平板）、屏幕方向、前置摄像头挖孔及输入法 CSS 变量到根节点
  * @param win - 目标 Window 对象
  */
 export const applyAndroidDocumentAttributes = (win: Window): void => {
@@ -58,14 +98,21 @@ export const applyAndroidDocumentAttributes = (win: Window): void => {
   const formFactor = deviceInfo?.formFactor ?? detectAndroidFormFactor(w, h);
   const orientation = deviceInfo?.orientation ?? detectAndroidOrientation(w, h);
   const insets = readSafeAreaInsets(bridge);
+  const imeHeight = resolveImeHeight(win, insets.imeBottom ?? 0);
 
   docEl.dataset.platform = "android";
   docEl.dataset.formFactor = formFactor;
   docEl.dataset.orientation = orientation;
+  docEl.dataset.hasCutout = insets.hasCutout ? "true" : "false";
   docEl.style.setProperty("--android-safe-top", `${insets.top}px`);
   docEl.style.setProperty("--android-safe-right", `${insets.right}px`);
   docEl.style.setProperty("--android-safe-bottom", `${insets.bottom}px`);
   docEl.style.setProperty("--android-safe-left", `${insets.left}px`);
+  docEl.style.setProperty("--android-cutout-top", `${insets.cutoutTop ?? 0}px`);
+  docEl.style.setProperty("--android-cutout-right", `${insets.cutoutRight ?? 0}px`);
+  docEl.style.setProperty("--android-cutout-bottom", `${insets.cutoutBottom ?? 0}px`);
+  docEl.style.setProperty("--android-cutout-left", `${insets.cutoutLeft ?? 0}px`);
+  docEl.style.setProperty("--android-ime-height", `${imeHeight}px`);
 };
 
 /** 调用 Android 原生桥接，若原生未实现该通道则退回 Web 兜底逻辑 */
@@ -579,6 +626,8 @@ export const installAndroidRuntime = (
   win.addEventListener("splayer:android-insets", syncLayout as EventListener);
   win.addEventListener("backbutton", handleBack);
   win.addEventListener("splayer:android-back", handleBack);
+  win.visualViewport?.addEventListener("resize", syncLayout, { passive: true });
+  win.visualViewport?.addEventListener("scroll", syncLayout, { passive: true });
 
   return {
     active: true,
@@ -588,6 +637,8 @@ export const installAndroidRuntime = (
       win.removeEventListener("splayer:android-insets", syncLayout as EventListener);
       win.removeEventListener("backbutton", handleBack);
       win.removeEventListener("splayer:android-back", handleBack);
+      win.visualViewport?.removeEventListener("resize", syncLayout);
+      win.visualViewport?.removeEventListener("scroll", syncLayout);
     },
   };
 };

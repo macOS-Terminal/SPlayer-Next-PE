@@ -122,6 +122,47 @@ const coverRef = ref<HTMLDivElement>();
 const videoElements = new Map<number, HTMLVideoElement>();
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
 let pruneTimer: ReturnType<typeof setTimeout> | null = null;
+let stallWatchTimer: ReturnType<typeof setInterval> | null = null;
+let lastWatchedId = -1;
+let lastWatchedTime = -1;
+let stalledTicks = 0;
+
+/** 停止动态封面卡顿看门狗 */
+const stopStallWatchdog = (): void => {
+  if (stallWatchTimer) {
+    clearInterval(stallWatchTimer);
+    stallWatchTimer = null;
+  }
+  lastWatchedId = -1;
+  lastWatchedTime = -1;
+  stalledTicks = 0;
+};
+
+/**
+ * 尝试唤醒发生解码/缓冲停滞的动态封面视频（如 fMP4 分片交界处卡帧）
+ * @param id - 视频层 ID
+ */
+const recoverStalledVideo = (id: number): void => {
+  const layer = motionLayers.value.find((item) => item.id === id);
+  const video = videoElements.get(id);
+  if (!layer || !video || layer.hiddenForReplay) return;
+  if (
+    !props.active ||
+    !status.isPlaying ||
+    visibility.value !== "visible" ||
+    !focused.value ||
+    !status.isPlayerExpanded
+  ) {
+    return;
+  }
+  const dur = Number.isFinite(video.duration) ? video.duration : 0;
+  if (dur > 0.4 && video.currentTime >= dur - 0.12 && !layer.replay) {
+    video.currentTime = 0;
+  } else if (dur > 0.6 && video.readyState >= 2) {
+    video.currentTime = Math.min(dur - 0.08, video.currentTime + 0.05);
+  }
+  void video.play().catch(() => {});
+};
 
 /** 清理待机保持定时器 */
 const clearHoldTimer = (): void => {
@@ -436,6 +477,44 @@ watch(
     }
     const latest = layersSnapshot[layersSnapshot.length - 1];
     if (shouldPlay && latest?.hiddenForReplay) startReplay();
+
+    stopStallWatchdog();
+    if (shouldPlay && latest && latest.ready && !latest.hiddenForReplay) {
+      lastWatchedId = latest.id;
+      lastWatchedTime = videoElements.get(latest.id)?.currentTime ?? -1;
+      stalledTicks = 0;
+      stallWatchTimer = setInterval(() => {
+        const current = motionLayers.value[motionLayers.value.length - 1];
+        if (!current || !current.ready || current.hiddenForReplay) return;
+        const video = videoElements.get(current.id);
+        if (!video) return;
+        const nowTime = video.currentTime;
+        if (current.id !== lastWatchedId || Math.abs(nowTime - lastWatchedTime) > 0.02) {
+          lastWatchedId = current.id;
+          lastWatchedTime = nowTime;
+          stalledTicks = 0;
+          return;
+        }
+        stalledTicks += 1;
+        if (stalledTicks === 2) {
+          recoverStalledVideo(current.id);
+        } else if (stalledTicks >= 4) {
+          // 连续停滞超过 ~4.8 秒时温和重载并从当前进度续播，避免永久定格
+          stalledTicks = 0;
+          const resumeAt =
+            Number.isFinite(video.duration) && nowTime < video.duration - 0.25 ? nowTime : 0;
+          video.load();
+          if (resumeAt > 0.05) {
+            try {
+              video.currentTime = resumeAt;
+            } catch {
+              // 首帧未就绪时由 0 开始播放
+            }
+          }
+          void video.play().catch(() => {});
+        }
+      }, 1200);
+    }
   },
   { immediate: true, flush: "post" },
 );
@@ -462,6 +541,7 @@ const releaseVideo = (el: Element): void => {
 // 切换布局时组件直接卸载，不经过离场过渡
 onBeforeUnmount(() => {
   isUnmounting = true;
+  stopStallWatchdog();
   clearHoldTimer();
   clearPruneTimer();
   stopReplay();
@@ -553,6 +633,7 @@ defineExpose({
         @canplay="onVideoLoadedData(layer.id)"
         @canplaythrough="onVideoLoadedData(layer.id)"
         @playing="onVideoLoadedData(layer.id)"
+        @stalled="recoverStalledVideo(layer.id)"
         @error="onVideoError(layer.id, layer.key)"
         @ended="onVideoEnded(layer.id)"
       />

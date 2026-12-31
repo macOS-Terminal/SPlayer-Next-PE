@@ -10,7 +10,7 @@ use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
 use crate::dsp::transition_mix::{
     level_curve, soft_clip, stem_gains, AutoMixProDspConfig, BandCrossover, KickSplit, MixCurve,
-    ProBarLoop, ProSweepFilter, ProTempoDelay, StemSplitter, TransitionTailFx,
+    ProBarLoop, ProSweepFilter, ProTempoDelay, StemSplitter, TransitionPreRoll, TransitionTailFx,
 };
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
@@ -59,6 +59,7 @@ struct TransitionCommand {
     pro_delay: ProTempoDelay,
     pro_stems_a: StemSplitter,
     pro_stems_b: StemSplitter,
+    pro_preroll: TransitionPreRoll,
     gain_smooth_alpha: f32,
     sample_rate: u32,
     real_audio: bool,
@@ -226,6 +227,11 @@ impl TransitionControl {
             },
             pro_stems_a: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
             pro_stems_b: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
+            pro_preroll: TransitionPreRoll::new(
+                sample_rate,
+                ch,
+                pro.map(|cfg| cfg.effect_lead_ratio).unwrap_or(0.0),
+            ),
             gain_smooth_alpha: if sample_rate >= 8_000 {
                 1.0 - (-1.0 / (sample_rate as f32 * 0.004)).exp()
             } else {
@@ -519,8 +525,67 @@ impl TransitionSource {
             return a;
         }
 
-        let from_intro = transition.head_index < transition.command.intro_frame.len();
-        let b = if from_intro {
+        let lead_ratio = transition.command.pro_preroll.lead_ratio();
+        let pre_progress_now = if !cancel_requested && lead_ratio > 0.0 {
+            (transition.fade_progress / transition.command.fade_samples as f64).min(1.0) as f32
+        } else {
+            1.0
+        };
+        let in_preroll = !cancel_requested
+            && transition.command.real_audio
+            && !gapless
+            && a.is_some()
+            && lead_ratio > 0.0
+            && pre_progress_now < lead_ratio;
+
+        if in_preroll {
+            // Section 6.1 前导效果窗：仅捕获前 2 秒前奏做 2.5 kHz 空气层往返渗入，不推进 B 曲主播放指针
+            if transition.command.pro_preroll.needs_capture() {
+                let cap_b = if transition.head_index < transition.command.intro_frame.len() {
+                    let s = transition.command.intro_frame[transition.head_index];
+                    transition.head_index += 1;
+                    Some(s)
+                } else {
+                    let next_s = transition.command.next.next();
+                    if transition.command.next.is_underrun() {
+                        None
+                    } else {
+                        Some(next_s.unwrap_or(0.0))
+                    }
+                };
+                if let Some(s) = cap_b {
+                    transition.command.pro_preroll.push_capture(s, channel_idx);
+                }
+            }
+            if transition.faded == 0 {
+                let reason = if transition.command.auto_start_sample.is_some() {
+                    TRANSITION_DECISION_BEAT
+                } else {
+                    TRANSITION_DECISION_DEADLINE
+                };
+                transition.command.decision.store(reason, Ordering::Release);
+                transition.command.started.store(true, Ordering::Release);
+            }
+            let local_pre = (pre_progress_now / lead_ratio).clamp(0.0, 1.0);
+            let (shaped, tail_wet) = transition
+                .command
+                .pro_preroll
+                .process_preroll(sample, channel_idx, local_pre);
+            let tail_out = transition
+                .command
+                .tail_fx
+                .process(sample, channel_idx, tail_wet);
+            transition.faded += 1;
+            transition.fade_progress += self.speed_ratio;
+            return Some(soft_clip(shaped + tail_out));
+        }
+
+        let from_captured = transition.command.pro_preroll.pop_captured();
+        let from_intro = from_captured.is_none()
+            && transition.head_index < transition.command.intro_frame.len();
+        let b = if let Some(captured) = from_captured {
+            captured
+        } else if from_intro {
             let sample = transition.command.intro_frame[transition.head_index];
             transition.head_index += 1;
             sample
@@ -534,7 +599,7 @@ impl TransitionSource {
         if sample.abs() > 1e-4 && b.abs() > 1e-4 {
             transition.curve.observe(sample, b);
         }
-        if !from_intro && transition.command.next.is_underrun() {
+        if from_captured.is_none() && !from_intro && transition.command.next.is_underrun() {
             // 下一曲暂时断流时保留当前曲的完整声部，不能只留下主干导致音色突变
             let g = &transition.smoothed_gains;
             let mut mixed = sample * g[0][3] * transition.levels[0];
@@ -634,10 +699,20 @@ impl TransitionSource {
                 } else {
                     transition.smoothed_gains = transition.gains;
                 }
-                // 人声包络不能连带改变已选伴奏的电平曲线
-                transition.levels = level_curve(transition.command.level_ratio, progress_now);
+                // 人声包络不能连带改变已选伴奏的电平曲线；前奏效应窗期间保持 A 原电平，进入交接后再按交接进度过渡
+                let level_p = if lead_ratio > 0.0 && lead_ratio < 0.99 {
+                    ((progress_now - lead_ratio) / (1.0 - lead_ratio)).clamp(0.0, 1.0)
+                } else {
+                    progress_now
+                };
+                transition.levels = level_curve(transition.command.level_ratio, level_p);
             }
         }
+        let handover_p = if lead_ratio > 0.0 && lead_ratio < 0.99 {
+            ((progress_now - lead_ratio) / (1.0 - lead_ratio)).clamp(0.0, 1.0)
+        } else {
+            progress_now
+        };
         let g = &transition.smoothed_gains;
         let use_pro_stems = transition.command.real_audio
             && transition.command.pro_dsp.is_some()
@@ -652,9 +727,9 @@ impl TransitionSource {
                 let looped_a = transition
                     .command
                     .pro_loop
-                    .process(sample, channel_idx, progress_now);
+                    .process(sample, channel_idx, handover_p);
                 if frame_start {
-                    transition.command.pro_sweep.update(progress_now);
+                    transition.command.pro_sweep.update(handover_p);
                 }
                 effective_a = transition.command.pro_sweep.process(looped_a, channel_idx);
                 active_stems_a = transition.command.pro_stems_a.split(effective_a, channel_idx);
@@ -666,9 +741,9 @@ impl TransitionSource {
                     let looped_a = transition
                         .command
                         .pro_loop
-                        .process(sample, channel_idx, progress_now);
+                        .process(sample, channel_idx, handover_p);
                     if frame_start {
-                        transition.command.pro_sweep.update(progress_now);
+                        transition.command.pro_sweep.update(handover_p);
                     }
                     let swept_a = transition.command.pro_sweep.process(looped_a, channel_idx);
                     if pro.sub_bass_swap {
@@ -676,8 +751,8 @@ impl TransitionSource {
                             transition.command.crossover_a.split(swept_a, channel_idx);
                         let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
                         let depth = pro.sub_bass_depth.clamp(0.0, 1.0);
-                        let low_out_p = ((progress_now - 0.14) / 0.36).clamp(0.0, 1.0);
-                        let low_in_p = ((progress_now - 0.48) / 0.36).clamp(0.0, 1.0);
+                        let low_out_p = ((handover_p - 0.14) / 0.36).clamp(0.0, 1.0);
+                        let low_in_p = ((handover_p - 0.48) / 0.36).clamp(0.0, 1.0);
                         let swap_a = (low_out_p * FRAC_PI_2).cos();
                         let swap_b = (low_in_p * FRAC_PI_2).sin();
                         let low_a_gain = g[0][3] * (1.0 - depth) + swap_a * depth;
@@ -716,8 +791,8 @@ impl TransitionSource {
         }
         if transition.command.real_audio && !gapless && !cancel_requested {
             // AutoMix Pro 按预设精确控制混响与节拍延迟湿声，其余路径沿用原扩散尾音
-            let send_gain = ((progress_now - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
-            let tail_fade = 1.0 - ((progress_now - 0.72) / 0.28).clamp(0.0, 1.0);
+            let send_gain = ((handover_p - 0.30) / 0.40).clamp(0.0, 1.0) * (1.0 - g[0][3] * 0.45);
+            let tail_fade = 1.0 - ((handover_p - 0.72) / 0.28).clamp(0.0, 1.0);
             let (wet_scale, delay_scale) = if let Some(pro) = transition.command.pro_dsp {
                 (pro.reverb_wet.clamp(0.0, 0.5), pro.delay_wet.clamp(0.0, 0.5))
             } else if transition.command.envelopes.is_some() {

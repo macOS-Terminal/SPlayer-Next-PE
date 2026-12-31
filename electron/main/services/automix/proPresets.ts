@@ -15,6 +15,8 @@ export interface AutoMixProPreset {
   longBlendMinMs: number;
   /** 长段对拍融合最长时长（毫秒） */
   longBlendMaxMs: number;
+  /** 前导效果窗时长（毫秒，ios26/ios27_pro = 8s，ios27 = 5s，构成约 23s 参考可听过渡跨度） */
+  effectLeadMs: number;
   /** 节奏或调性不兼容时的特效桥接时长（毫秒） */
   fxBridgeMs: number;
   /** 短交叉过渡回退时长（毫秒） */
@@ -59,6 +61,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     cueInAggression: 0.7,
     longBlendMinMs: 8000,
     longBlendMaxMs: 16_000,
+    effectLeadMs: 8000,
     fxBridgeMs: 4000,
     shortCrossfadeMs: 4000,
     subBassSwap: true,
@@ -84,6 +87,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     cueInAggression: 0.45,
     longBlendMinMs: 4000,
     longBlendMaxMs: 8000,
+    effectLeadMs: 5000,
     fxBridgeMs: 4000,
     shortCrossfadeMs: 3000,
     subBassSwap: false,
@@ -109,6 +113,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     cueInAggression: 0.85,
     longBlendMinMs: 8000,
     longBlendMaxMs: 16_000,
+    effectLeadMs: 8000,
     fxBridgeMs: 0,
     shortCrossfadeMs: 4000,
     subBassSwap: false,

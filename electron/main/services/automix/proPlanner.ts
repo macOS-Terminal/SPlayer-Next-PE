@@ -642,11 +642,26 @@ export const planAutoMixPro = async (
     strategy = "bridge";
   }
 
+  // Section 6.1：在双曲乐句交接前叠加 5–8s 前导效果窗（仅当 A 曲前段余量充足且对拍/交接有效时生效）
+  const handoverDurationMs = durationMs;
+  const maxLeadByRoom = Math.max(
+    0,
+    (outStartMs - outgoing.startMs - 500) / Math.max(0.5, outgoingRate),
+  );
+  const effectLeadMs =
+    beatMatched && preset.effectLeadMs > 0
+      ? Math.min(preset.effectLeadMs, maxLeadByRoom, handoverDurationMs * 0.75, 10_000)
+      : 0;
+  const effectiveLeadMs = effectLeadMs >= 1500 ? effectLeadMs : 0;
+  const totalDurationMs = handoverDurationMs + effectiveLeadMs;
+  const finalOutStartMs = outStartMs - effectiveLeadMs * outgoingRate;
+  const effectLeadRatio = totalDurationMs > 0 ? effectiveLeadMs / totalDurationMs : 0;
+
   // 人声安全门控：ios27_pro 下若尾段人声活跃度高于阈值则禁用微循环，避免切碎人声歌词
   const vocalDensity = averageVocalDensity(
     outgoing,
     outStartMs,
-    outStartMs + durationMs * outgoingRate,
+    outStartMs + handoverDurationMs * outgoingRate,
   );
   const allowLoop =
     preset.loopEnabled &&
@@ -654,7 +669,23 @@ export const planAutoMixPro = async (
     (!beatMatched || strategy === "handoff" || strategy === "bridge");
 
   const useReverbDelay = !preset.fxOnlyForIncompatible || strategy === "bridge" || keyCompat < 0.72;
-  const envelopes = buildProEnvelopes(strategy, durationMs, beatPeriodMs, incoming, inStartMs);
+  const rawEnvelopes = buildProEnvelopes(
+    strategy,
+    handoverDurationMs,
+    beatPeriodMs,
+    incoming,
+    inStartMs,
+  );
+  const envelopes =
+    effectiveLeadMs > 0
+      ? rawEnvelopes.map((env) =>
+          clampEnvelope(
+            env.startMs + effectiveLeadMs,
+            env.endMs + effectiveLeadMs,
+            totalDurationMs,
+          ),
+        )
+      : rawEnvelopes;
   const proDsp: AutoMixProDspPlan = {
     preset: preset.id,
     subBassSwap: preset.subBassSwap,
@@ -670,12 +701,13 @@ export const planAutoMixPro = async (
     reverbWet: useReverbDelay ? preset.reverbWet : 0,
     delayWet: useReverbDelay ? preset.delayWet : 0,
     delayMs: Math.min(600, Math.max(180, beatPeriodMs * 0.5)),
+    effectLeadRatio,
   };
 
   return {
-    outStartMs,
+    outStartMs: finalOutStartMs,
     inStartMs,
-    durationMs,
+    durationMs: totalDurationMs,
     outgoingRate,
     levelRatio,
     envelopes,

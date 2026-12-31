@@ -350,6 +350,7 @@ export interface JsAutoMixProDsp {
   reverbWet: number
   delayWet: number
   delayMs: number
+  effectLeadRatio?: number
 }
 
 /** 由主进程根据模型分析结果提交的自动混音计划 */

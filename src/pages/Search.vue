@@ -27,33 +27,32 @@ const isIosGlassSearch = computed(
   () => isPortrait.value && settings.appearance.uiStyle === "liquidGlass",
 );
 
-const portraitSearchInput = ref("");
-const portraitSearchBoxRef = ref<HTMLElement | null>(null);
 const portraitProfileOrbRef = ref<HTMLElement | null>(null);
 const topResultPlayBtnRef = ref<HTMLElement | null>(null);
+const standardPortraitSearchInput = ref("");
+const standardPortraitInputRef = ref<HTMLInputElement | null>(null);
 
-useLiquidGlassEl(portraitSearchBoxRef, { filterId: "lgIos27Search", force: isIosGlassSearch });
 useLiquidGlassEl(portraitProfileOrbRef, { filterId: "lgIos27Circle", force: isIosGlassSearch });
 useLiquidGlassEl(topResultPlayBtnRef, { filterId: "lgIos27Circle", force: isIosGlassSearch });
 
-/** 触发竖屏 iOS 搜索跳转并记录历史 */
+/** 触发竖屏搜索跳转并记录历史 */
 const runPortraitSearch = (term: string): void => {
   const clean = term.trim();
   if (!clean) {
-    portraitSearchInput.value = "";
+    standardPortraitSearchInput.value = "";
     void router.replace("/search");
     return;
   }
   data.addSearchHistory(clean);
-  portraitSearchInput.value = clean;
+  standardPortraitSearchInput.value = clean;
   const nextQuery: typeof route.query = { ...route.query, q: clean };
   delete nextQuery.keyword;
   void router.push({ path: "/search", query: nextQuery });
 };
 
-/** 清空当前竖屏搜索并返回搜索首页 */
-const clearPortraitKeyword = (): void => {
-  portraitSearchInput.value = "";
+/** 清空原生竖屏底部搜索输入 */
+const clearStandardPortraitKeyword = (): void => {
+  standardPortraitSearchInput.value = "";
   const nextQuery = { ...route.query };
   delete nextQuery.q;
   delete nextQuery.keyword;
@@ -100,7 +99,7 @@ const isIosGlassSearchActiveKeyword = computed(() => keyword.value);
 watch(
   isIosGlassSearchActiveKeyword,
   (val) => {
-    portraitSearchInput.value = val;
+    standardPortraitSearchInput.value = val;
   },
   { immediate: true },
 );
@@ -461,31 +460,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
         </div>
       </div>
 
-      <!-- Liquid Glass 内嵌搜索框 -->
-      <form
-        ref="portraitSearchBoxRef"
-        class="flex items-center gap-2.5 h-11 px-3.5 rounded-full bg-surface-panel/70 border border-solid border-on-surface/12 shadow-sm"
-        @submit.prevent="runPortraitSearch(portraitSearchInput)"
-      >
-        <IconLucideSearch class="size-4.5 shrink-0 text-on-surface-variant/75" />
-        <input
-          v-model="portraitSearchInput"
-          type="text"
-          :placeholder="t('nav.searchPlaceholder')"
-          class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-on-surface placeholder:text-on-surface-variant/55"
-        />
-        <button
-          v-if="portraitSearchInput"
-          type="button"
-          class="size-5.5 rounded-full bg-on-surface/15 text-on-surface border-0 flex items-center justify-center cursor-pointer"
-          :aria-label="t('playlist.clear')"
-          @click="clearPortraitKeyword"
-        >
-          <IconLucideX class="size-3.5" />
-        </button>
-      </form>
-
-      <!-- 搜索后：音源切换 + 插件源选择同一行紧凑排列（禁用横向 overflow 裁剪，避免遮挡 Liquid Glass SVG 滤镜） -->
+      <!-- 搜索后：音源切换 + 插件源选择同一行紧凑排列（竖屏仅保留底栏唯一搜索框，禁用横向 overflow 裁剪避免遮挡 SVG 滤镜） -->
       <template v-if="keyword">
         <div class="portrait-search-source flex flex-wrap items-center gap-1.5 min-w-0">
           <div class="portrait-search-tabs shrink-0 overflow-visible">
@@ -781,7 +756,7 @@ const playbackContext = computed<PlaybackContext>(() => ({
           variant="secondary"
           size="small"
           class="mt-4 lg-glass-btn"
-          @click="status.searchOpen = true"
+          @click="standardPortraitInputRef?.focus()"
         >
           <template #icon><IconLucideSearch class="size-3.5" /></template>
           <span>{{ t("nav.search") }}</span>
@@ -880,6 +855,32 @@ const playbackContext = computed<PlaybackContext>(() => ({
         @reach-bottom="onReachBottom('playlists')"
       />
     </div>
+
+    <!-- 原生竖屏唯一底部搜索框（紧贴底部导航栏上方，Android 弹起软键盘时随 --app-ime-height 同步提起） -->
+    <form
+      v-if="isPortrait"
+      class="portrait-bottom-search fixed inset-x-3 z-46 flex items-center gap-2.5 h-11 px-3.5 rounded-full bg-surface-panel/95 backdrop-blur-xl border border-solid border-on-surface/14 shadow-lg"
+      @submit.prevent="runPortraitSearch(standardPortraitSearchInput)"
+    >
+      <IconLucideSearch class="size-4.5 shrink-0 text-on-surface-variant/75" />
+      <input
+        ref="standardPortraitInputRef"
+        v-model="standardPortraitSearchInput"
+        type="search"
+        enterkeyhint="search"
+        :placeholder="t('nav.searchPlaceholder')"
+        class="flex-1 min-w-0 bg-transparent border-0 outline-none text-[15px] text-on-surface placeholder:text-on-surface-variant/55"
+      />
+      <button
+        v-if="standardPortraitSearchInput"
+        type="button"
+        class="size-5.5 rounded-full bg-on-surface/15 text-on-surface border-0 flex items-center justify-center cursor-pointer"
+        :aria-label="t('playlist.clear')"
+        @click="clearStandardPortraitKeyword"
+      >
+        <IconLucideX class="size-3.5" />
+      </button>
+    </form>
   </div>
 </template>
 
@@ -931,5 +932,11 @@ const playbackContext = computed<PlaybackContext>(() => ({
   padding: 0 11px;
   font-size: 13px;
   font-weight: 500;
+}
+
+/* 原生竖屏唯一底部搜索框：常规位于底栏上方，Android 弹起输入法时紧贴软键盘上缘提起 */
+.portrait-bottom-search {
+  bottom: max(calc(4.35rem + var(--app-safe-bottom, 0px)), calc(10px + var(--app-ime-height, 0px)));
+  transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 </style>

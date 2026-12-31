@@ -35,6 +35,7 @@ import {
   isScheme2CoverColorMatch,
   matchVideoUrl,
   MAX_FALLBACK_COVER_DELTA_E,
+  normalizeFragmentedMp4,
   rgbToLab,
 } from "./motionCover";
 import { isRelatedAlbum, selectMotionCoverVideo } from "./motionCoverUtils";
@@ -228,5 +229,123 @@ describe("motionCover 方案 2 封面主色比对", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("规范化 Apple HLS fMP4：归零非零 tfdt、回写总时长、插入标准 sidx 索引并保持幂等", () => {
+    const mkBox = (type: string, payload: Buffer): Buffer => {
+      const header = Buffer.alloc(8);
+      header.writeUInt32BE(8 + payload.length, 0);
+      header.write(type, 4, "ascii");
+      return Buffer.concat([header, payload]);
+    };
+    const mkFullBox = (type: string, version: number, flags: number, body: Buffer): Buffer => {
+      const vf = Buffer.alloc(4);
+      vf.writeUInt32BE(((version & 0xff) << 24) | (flags & 0xffffff), 0);
+      return mkBox(type, Buffer.concat([vf, body]));
+    };
+
+    const timescale = 30000;
+    const ftyp = mkBox("ftyp", Buffer.from("isom\0\0\0\x01isommp41", "ascii"));
+
+    const mvhdBody = Buffer.alloc(96);
+    mvhdBody.writeUInt32BE(timescale, 8);
+    mvhdBody.writeUInt32BE(0, 12); // duration = 0
+    const mvhd = mkFullBox("mvhd", 0, 0, mvhdBody);
+
+    const tkhdBody = Buffer.alloc(80);
+    tkhdBody.writeUInt32BE(1, 8); // track_id = 1
+    tkhdBody.writeUInt32BE(0, 16); // duration = 0
+    const tkhd = mkFullBox("tkhd", 0, 3, tkhdBody);
+
+    const mdhdBody = Buffer.alloc(20);
+    mdhdBody.writeUInt32BE(timescale, 8);
+    mdhdBody.writeUInt32BE(0, 12); // duration = 0
+    const mdhd = mkFullBox("mdhd", 0, 0, mdhdBody);
+    const stco = mkFullBox("stco", 0, 0, Buffer.alloc(4)); // entry_count = 0
+    const stbl = mkBox("stbl", stco);
+    const minf = mkBox("minf", stbl);
+    const mdia = mkBox("mdia", Buffer.concat([mdhd, minf]));
+    const trak = mkBox("trak", Buffer.concat([tkhd, mdia]));
+
+    const trexBody = Buffer.alloc(20);
+    trexBody.writeUInt32BE(1, 0); // track_id = 1
+    trexBody.writeUInt32BE(1000, 8); // default_sample_duration = 1000
+    const trex = mkFullBox("trex", 0, 0, trexBody);
+    const mvex = mkBox("mvex", trex);
+    const moov = mkBox("moov", Buffer.concat([mvhd, trak, mvex]));
+
+    const mkFrag = (baseDecodeTime: number, sampleCount: number): Buffer => {
+      const tfhdBody = Buffer.alloc(4);
+      tfhdBody.writeUInt32BE(1, 0); // track_id = 1 (无 base_data_offset)
+      const tfhd = mkFullBox("tfhd", 0, 0, tfhdBody);
+
+      const tfdtBody = Buffer.alloc(8);
+      tfdtBody.writeBigUInt64BE(BigInt(baseDecodeTime), 0);
+      const tfdt = mkFullBox("tfdt", 1, 0, tfdtBody);
+
+      const trunBody = Buffer.alloc(4);
+      trunBody.writeUInt32BE(sampleCount, 0);
+      const trun = mkFullBox("trun", 0, 0, trunBody);
+
+      const traf = mkBox("traf", Buffer.concat([tfhd, tfdt, trun]));
+      const moof = mkBox("moof", traf);
+      const mdat = mkBox("mdat", Buffer.alloc(32, 0xaa));
+      return Buffer.concat([moof, mdat]);
+    };
+
+    const f1 = mkFrag(300000, 100);
+    const f2 = mkFrag(400000, 100);
+    const f3 = mkFrag(500000, 100);
+    const raw = Buffer.concat([ftyp, moov, f1, f2, f3]);
+
+    const normalized = normalizeFragmentedMp4(raw);
+    expect(normalized).not.toBeNull();
+    const out = normalized!;
+
+    // 扫描顶层盒子，确认顺序为 ftyp -> moov -> sidx -> moof/mdat × 3
+    const boxes: Array<{ type: string; offset: number; size: number }> = [];
+    let cursor = 0;
+    while (cursor + 8 <= out.length) {
+      const size = out.readUInt32BE(cursor);
+      const type = out.toString("ascii", cursor + 4, cursor + 8);
+      boxes.push({ type, offset: cursor, size });
+      cursor += size;
+    }
+    expect(boxes.map((b) => b.type)).toEqual([
+      "ftyp",
+      "moov",
+      "sidx",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+      "moof",
+      "mdat",
+    ]);
+
+    // 校验 sidx 条目覆盖全部分片且 first_offset = 0、每片字节数与时长准确
+    const sidxBox = boxes[2]!;
+    expect(out.readUInt32BE(sidxBox.offset + 12)).toBe(1); // reference_ID
+    expect(out.readUInt32BE(sidxBox.offset + 16)).toBe(timescale);
+    expect(out.readUInt32BE(sidxBox.offset + 20)).toBe(0); // earliest_presentation_time
+    expect(out.readUInt32BE(sidxBox.offset + 24)).toBe(0); // first_offset
+    expect(out.readUInt16BE(sidxBox.offset + 30)).toBe(3); // reference_count
+    expect(out.readUInt32BE(sidxBox.offset + 32) & 0x7fffffff).toBe(f1.length);
+    expect(out.readUInt32BE(sidxBox.offset + 36)).toBe(100000);
+    expect(out.readUInt32BE(sidxBox.offset + 40)).toBe(0x90000000);
+
+    // 校验 mvhd duration 已更新为 300000（10s），且 tfdt 已归零为 0 / 100000 / 200000
+    const moovBox = boxes[1]!;
+    const mvhdDurOffset = moovBox.offset + 8 + 8 + 4 + 12;
+    expect(out.readUInt32BE(mvhdDurOffset)).toBe(300000);
+    const moofOffsets = boxes.filter((b) => b.type === "moof").map((b) => b.offset);
+    const readTfdt = (moofOff: number): bigint => {
+      const idx = out.indexOf(Buffer.from("tfdt", "ascii"), moofOff);
+      return out.readBigUInt64BE(idx + 8);
+    };
+    expect(moofOffsets.map(readTfdt)).toEqual([0n, 100000n, 200000n]);
+
+    // 再次规范化应幂等返回 null
+    expect(normalizeFragmentedMp4(out)).toBeNull();
   });
 });

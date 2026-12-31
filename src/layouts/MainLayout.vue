@@ -364,10 +364,10 @@ const playerBarInnerClass = computed(() => {
 
     <!-- 右侧主区域 -->
     <div class="flex-1 flex flex-col min-w-0 min-h-0" :class="mainMarginClass">
-      <!-- 顶部导航 -->
+      <!-- 顶部导航（Android 端按状态栏与前置摄像头挖孔安全区自动下移，避免内容被顶栏遮挡同时保留全屏播放器边缘穿透） -->
       <header
-        class="relative z-40 shrink-0 flex items-center px-3"
-        :class="isPortrait ? 'h-14 lg-glass-bar' : 'h-16'"
+        class="app-safe-header relative z-40 shrink-0 flex items-center px-3"
+        :class="isPortrait ? 'min-h-14 lg-glass-bar' : 'min-h-16'"
       >
         <NavHeader @toggle-drawer="portraitDrawerOpen = !portraitDrawerOpen" />
       </header>
@@ -394,10 +394,10 @@ const playerBarInnerClass = computed(() => {
     </div>
   </div>
 
-  <!-- 原生 UI 竖屏底部导航栏（保持原版布局） -->
+  <!-- 原生 UI 竖屏底部导航栏（保持原版布局并自动兼容底部手势安全区） -->
   <nav
     v-if="isPortrait && !isLiquidGlass"
-    class="fixed bottom-0 inset-x-0 z-45 h-15 px-2 bg-surface-panel/92 backdrop-blur-xl border-t border-t-solid border-t-on-surface/10 lg-glass-surface grid grid-cols-4 items-center"
+    class="app-safe-bottom-nav fixed bottom-0 inset-x-0 z-45 min-h-15 px-2 bg-surface-panel/92 backdrop-blur-xl border-t border-t-solid border-t-on-surface/10 lg-glass-surface grid grid-cols-4 items-center"
     :class="isPlayerExpanded ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'"
   >
     <button

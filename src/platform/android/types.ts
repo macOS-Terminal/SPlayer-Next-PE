@@ -1,9 +1,21 @@
-/** Android 安全区域边距（像素） */
+/** Android 安全区域、前置摄像头挖孔与输入法边距（CSS 逻辑像素） */
 export interface AndroidSafeAreaInsets {
   top: number;
   right: number;
   bottom: number;
   left: number;
+  /** 顶部挖孔安全区高度 */
+  cutoutTop?: number;
+  /** 右侧挖孔安全区宽度 */
+  cutoutRight?: number;
+  /** 前置摄像头挖孔底边距屏幕顶部距离（关闭条与顶栏据此自动避让） */
+  cutoutBottom?: number;
+  /** 左侧挖孔安全区宽度 */
+  cutoutLeft?: number;
+  /** 设备是否存在前置摄像头挖孔/刘海 */
+  hasCutout?: boolean;
+  /** 当前弹出的软键盘（IME）遮挡高度 */
+  imeBottom?: number;
 }
 
 /** Android 设备形态：手机或平板（基于 sw600dp 标准断点） */

@@ -23,6 +23,8 @@ export interface AutoMixProDspPlan {
   reverbWet: number;
   delayWet: number;
   delayMs: number;
+  /** 前导效果窗占总过渡跨度的归一化比例（0~0.5，对应 23s 参考跨度中的 5–8s 前导窗） */
+  effectLeadRatio?: number;
 }
 
 /** 用户分别管理的分析模型和运行时 */

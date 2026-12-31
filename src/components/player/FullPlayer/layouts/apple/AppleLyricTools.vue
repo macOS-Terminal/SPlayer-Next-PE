@@ -319,7 +319,7 @@ const mountTranslate = (): void => {
       label: " ",
       preferUp: isHorizontalLayout.value,
       align: isSplitLayout.value ? "left" : "right",
-      width: 184,
+      width: 236,
       items: list.map((sw) => ({
         value: sw.key,
         label: `<span class="am-lyric-menu-text">${sw.label}</span>`,
@@ -340,27 +340,36 @@ const mountTranslate = (): void => {
     if (ghostEl) {
       ghostEl.innerHTML = `<span class="am-translate-ghost-icon">${normalizeInlineSvg(AM_TRANSLATE_SVG)}</span>`;
     }
-    let portalGlassApplied = false;
-    /** 仅在每次展开首次生效时挂载滤镜，避免类变化重复重建 SVG 位移图 */
+    let portalGlassKey = "";
+    /** 在展开与动画定格（ready）时按真实最终尺寸挂载高精度光学折射滤镜（32px R 角 + 135° 左上/右下边缘高光 + 强透镜折射） */
     const syncPortalGlass = (): void => {
       if (!mainCard) return;
       const isOpen = platter.classList.contains("open");
-      if (isOpen && !portalGlassApplied) {
-        portalGlassApplied = true;
-        delete mainCard.dataset.lgExactFilter;
-        applyExactGlass(mainCard, "amTranslateMenu", {
-          maxRadius: 34,
-          blur: 10,
-          tier: "fixed",
-          rimMode: "fixed",
-          specOp: 0.62,
-          refr: 1.55,
-          rimBrightness: 1.28,
-          fixed: true,
-        });
-      } else if (!isOpen) {
-        portalGlassApplied = false;
+      if (!isOpen) {
+        portalGlassKey = "";
+        return;
       }
+      const isReady = platter.classList.contains("ready");
+      const key = `${isReady ? "r" : "o"}:${Math.round(mainCard.offsetWidth)}x${Math.round(mainCard.offsetHeight)}`;
+      if (portalGlassKey === key) return;
+      portalGlassKey = key;
+      delete mainCard.dataset.lgExactFilter;
+      applyExactGlass(mainCard, "amTranslateMenu", {
+        maxRadius: 32,
+        bezel: 26,
+        thick: 158,
+        ior: 1.58,
+        blur: 2.6,
+        sat: 2.4,
+        tier: "fixed",
+        rimMode: "fixed",
+        rimAngle: 135,
+        specOp: 0.56,
+        refr: 1.95,
+        rimBoost: 1.24,
+        rimBrightness: 1.18,
+        fixed: true,
+      });
     };
     const classObserver = new MutationObserver(syncPortalGlass);
     classObserver.observe(platter, { attributes: true, attributeFilter: ["class"] });
@@ -542,27 +551,82 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+/* 对标正版 Apple Music 翻译液态玻璃弹出菜单：32px 饱满连续 R 角 + 明显液态透镜折射 + 细腻 1px 左上/右下对角高光 */
 .lg-menu-portal.am-translate-portal .lg-menu-main {
-  background: rgba(28, 30, 38, 0.42) !important;
-  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 32px !important;
+  background: linear-gradient(
+    144deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(40, 32, 26, 0.25) 52%,
+    rgba(255, 255, 255, 0.08) 100%
+  ) !important;
+  border: none !important;
   box-shadow:
-    0 18px 46px rgba(0, 0, 0, 0.44),
-    inset 0 1.2px 1px rgba(255, 255, 255, 0.36),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.14) !important;
+    0 18px 46px rgba(0, 0, 0, 0.36),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18) !important;
+}
+
+/* 1px 细腻连贯对角镜面高光环（左上与右下圆角轻亮通透、四边均匀包裹，还原正版全内反射细边） */
+.lg-menu-portal.am-translate-portal .lg-menu-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    136deg,
+    rgba(255, 255, 255, 0.66) 0%,
+    rgba(255, 255, 255, 0.28) 26%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.26) 74%,
+    rgba(255, 255, 255, 0.58) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.lg-menu-portal.am-translate-portal .lg-menu-inner {
+  padding: 12px 14px !important;
+  gap: 4px !important;
+}
+
+.lg-menu-portal.am-translate-portal .lg-menu-item {
+  padding: 11px 14px !important;
+  gap: 14px !important;
+  border-radius: 18px !important;
+  font-size: 16px !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+.lg-menu-portal.am-translate-portal .lg-menu-item.selected {
+  color: #ffffff !important;
+}
+
+.lg-menu-portal.am-translate-portal .lg-menu-item:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
 }
 
 .lg-menu-portal .am-lyric-menu-text {
-  color: #ffffff;
+  color: inherit;
   font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 .lg-menu-portal .am-translate-item-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: #ffffff;
+  width: 22px;
+  height: 22px;
+  color: inherit;
   flex-shrink: 0;
 }
 

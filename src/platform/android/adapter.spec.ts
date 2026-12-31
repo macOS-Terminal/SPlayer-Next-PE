@@ -11,10 +11,16 @@ describe("Android 运行时与形态适配层", () => {
     delete document.documentElement.dataset.platform;
     delete document.documentElement.dataset.formFactor;
     delete document.documentElement.dataset.orientation;
+    delete document.documentElement.dataset.hasCutout;
     document.documentElement.style.removeProperty("--android-safe-top");
     document.documentElement.style.removeProperty("--android-safe-right");
     document.documentElement.style.removeProperty("--android-safe-bottom");
     document.documentElement.style.removeProperty("--android-safe-left");
+    document.documentElement.style.removeProperty("--android-cutout-top");
+    document.documentElement.style.removeProperty("--android-cutout-right");
+    document.documentElement.style.removeProperty("--android-cutout-bottom");
+    document.documentElement.style.removeProperty("--android-cutout-left");
+    document.documentElement.style.removeProperty("--android-ime-height");
   });
 
   it("仅在 Android UA / SPlayerAndroid / Capacitor Android 下激活", () => {
@@ -122,6 +128,58 @@ describe("Android 运行时与形态适配层", () => {
     const runtime = installAndroidRuntime(fakeWin);
     expect(runtime.active).toBe(true);
     expect(fakeWin.api).toBe(existingApi);
+    runtime.cleanup();
+  });
+
+  it("自动同步前置摄像头挖孔底缘与输入法抬升高度，并在原生未上报 IME 时回退至 VisualViewport", () => {
+    const vvListeners = new Map<string, Set<EventListener>>();
+    const visualViewport = {
+      height: 540,
+      offsetTop: 0,
+      addEventListener: (type: string, fn: EventListener) => {
+        if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+        vvListeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: EventListener) => {
+        vvListeners.get(type)?.delete(fn);
+      },
+    };
+    let imeBottom = 0;
+    const fakeWin = {
+      innerWidth: 412,
+      innerHeight: 915,
+      navigator: { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)" },
+      document,
+      visualViewport,
+      SPlayerAndroid: {
+        getSafeAreaInsets: () =>
+          JSON.stringify({
+            top: 38,
+            bottom: 24,
+            left: 0,
+            right: 0,
+            cutoutTop: 38,
+            cutoutBottom: 42,
+            hasCutout: true,
+            imeBottom,
+          }),
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(() => true),
+    } as unknown as Window;
+
+    const runtime = installAndroidRuntime(fakeWin);
+    expect(document.documentElement.dataset.hasCutout).toBe("true");
+    expect(document.documentElement.style.getPropertyValue("--android-cutout-bottom")).toBe("42px");
+    // 原生 imeBottom=0 时回退至 visualViewport 差值 915 - 540 = 375px
+    expect(document.documentElement.style.getPropertyValue("--android-ime-height")).toBe("375px");
+
+    // 原生上报真实 imeBottom 后优先采用原生值
+    imeBottom = 312;
+    vvListeners.get("resize")?.forEach((fn) => fn(new Event("resize")));
+    expect(document.documentElement.style.getPropertyValue("--android-ime-height")).toBe("312px");
+
     runtime.cleanup();
   });
 });

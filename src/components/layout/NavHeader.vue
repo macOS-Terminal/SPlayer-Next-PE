@@ -154,11 +154,7 @@ const onMenuSelect = (key: string): void => {
           <template #icon><IconLucideChevronRight /></template>
         </SButton>
       </template>
-      <NavSearch
-        :max-width="searchMaxWidth"
-        :hide-compact-trigger="isPortrait && isLiquidGlass"
-        :force-compact="isPortrait && isLiquidGlass"
-      />
+      <NavSearch v-if="!isPortrait" :max-width="searchMaxWidth" />
       <SButton
         v-if="update.hasUpdate && !isPortrait"
         class="app-no-drag shrink-0 lt-md:hidden lg-nav-glass-btn"

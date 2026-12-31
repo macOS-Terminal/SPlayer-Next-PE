@@ -2,15 +2,10 @@ package top.imsyy.splayer_next
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
-import android.view.View
-import android.view.WindowInsets
 import android.webkit.JavascriptInterface
-import android.webkit.WebView
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -62,12 +57,12 @@ class AndroidBridge(private val activity: MainActivity) {
   }
 
   /**
-   * 读取状态栏与导航栏安全区边距
-   * @returns JSON 字符串 `{ top, right, bottom, left }`
+   * 读取状态栏、前置摄像头挖孔与软键盘安全区边距（CSS dp）
+   * @returns JSON 字符串 `{ top, right, bottom, left, cutoutTop, cutoutBottom, hasCutout, imeBottom }`
    */
   @JavascriptInterface
   fun getSafeAreaInsets(): String {
-    return JSONObject(insetsMap()).toString()
+    return activity.currentInsetsSnapshot().toJson().toString()
   }
 
   /**
@@ -81,7 +76,7 @@ class AndroidBridge(private val activity: MainActivity) {
     info.put("orientation", activity.orientation())
     info.put("sdkInt", Build.VERSION.SDK_INT)
     info.put("model", Build.MODEL ?: "")
-    info.put("insets", JSONObject(insetsMap()))
+    info.put("insets", activity.currentInsetsSnapshot().toJson())
     return info.toString()
   }
 
@@ -153,36 +148,5 @@ class AndroidBridge(private val activity: MainActivity) {
     } catch (error: Exception) {
       emptyList()
     }
-  }
-
-  /**
-   * 采集当前窗口的安全区边距
-   * @returns 四周安全区像素值
-   */
-  private fun insetsMap(): Map<String, Int> {
-    val decor = activity.window.decorView
-    var top = 0
-    var bottom = 0
-    var left = 0
-    var right = 0
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-      val insets = decor.rootWindowInsets ?: return emptyMap()
-      val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-      top = bars.top
-      bottom = bars.bottom
-      left = bars.left
-      right = bars.right
-    } else {
-      val insets = decor.rootWindowInsets ?: return emptyMap()
-      @Suppress("DEPRECATION")
-      top = insets.systemWindowInsetTop
-      @Suppress("DEPRECATION")
-      bottom = insets.systemWindowInsetBottom
-      @Suppress("DEPRECATION")
-      left = insets.systemWindowInsetLeft
-      @Suppress("DEPRECATION")
-      right = insets.systemWindowInsetRight
-    }
-    return mapOf("top" to top, "right" to right, "bottom" to bottom, "left" to left)
   }
 }

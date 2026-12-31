@@ -3,21 +3,42 @@
   --android-safe-right: 0px;
   --android-safe-bottom: 0px;
   --android-safe-left: 0px;
+  --android-cutout-top: 0px;
+  --android-cutout-right: 0px;
+  --android-cutout-bottom: 0px;
+  --android-cutout-left: 0px;
+  --android-ime-height: 0px;
   --app-safe-top: max(env(safe-area-inset-top, 0px), var(--android-safe-top));
   --app-safe-right: max(env(safe-area-inset-right, 0px), var(--android-safe-right));
   --app-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-safe-bottom));
   --app-safe-left: max(env(safe-area-inset-left, 0px), var(--android-safe-left));
+  /* 自动检测前置摄像头挖孔底缘：关闭条等顶部控件据此自动下移避让，同时全屏流体背景无缝保留在挖孔左右两侧 */
+  --app-cutout-bottom: max(
+    env(safe-area-inset-top, 0px),
+    var(--android-cutout-bottom, 0px),
+    var(--android-safe-top, 0px)
+  );
+  --app-ime-height: var(--android-ime-height, 0px);
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 保持 body 边到边零内边距，确保全屏播放器流体背景与沉浸封面无缝铺满挖孔左右区域 */
 :root[data-platform="android"] body {
-  padding-top: var(--app-safe-top);
-  padding-right: var(--app-safe-right);
-  padding-bottom: var(--app-safe-bottom);
-  padding-left: var(--app-safe-left);
+  padding: 0;
   touch-action: manipulation;
   -webkit-touch-callout: none;
+}
+
+/* 主壳层顶栏与原生底部导航栏按安全区独立留白，避免内容被状态栏、前置挖孔或底部手势条遮挡 */
+:root[data-platform="android"] .app-safe-header {
+  padding-top: var(--app-cutout-bottom);
+  padding-left: calc(0.75rem + var(--app-safe-left));
+  padding-right: calc(0.75rem + var(--app-safe-right));
+}
+
+:root[data-platform="android"] .app-safe-bottom-nav {
+  padding-bottom: var(--app-safe-bottom);
 }
 
 /* Android 手机与平板竖屏下增大触控可点击舒适度 */

@@ -1140,25 +1140,25 @@ export abstract class LyricPlayerBase
 					: Math.max(1, index - this.visualFrame.latestIndex);
 		}
 
-		// 渐进景深模糊：竖屏适当加重邻近待唱段虚化（约 2.4px）以突出当前演唱句，横屏保持原有梯度
+		// 渐进景深模糊：贴合正版 Apple Music 从邻近句轻柔失焦到远距句逐步加深虚化的连续景深层次
 		if (this.visualFrame.isNarrowViewport) {
 			return distance <= 1
-				? 2.4
+				? 1.35
 				: distance === 2
-					? 3.8
+					? 2.7
 					: distance === 3
-						? 5.2
-						: Math.min(8.0, 5.2 + (distance - 3) * 1.1);
+						? 4.0
+						: Math.min(6.0, 4.0 + (distance - 3) * 0.9);
 		}
 		return distance <= 1
-			? 1.75
+			? 1.25
 			: distance === 2
-				? 3.25
+				? 2.5
 				: distance === 3
-					? 5.0
+					? 3.75
 					: distance === 4
-						? 6.5
-						: Math.min(8.5, 6.5 + (distance - 4));
+						? 5.0
+						: Math.min(6.5, 5.0 + (distance - 4) * 0.75);
 	}
 
 	/**

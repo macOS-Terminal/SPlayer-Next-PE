@@ -366,9 +366,14 @@
   border-color: rgba(var(--s-on-surface), 0.14);
 }
 
-/* 悬浮底座：沿用 v3.2.0 unified-glass 液态融合与 --lg-dock-bg 透明度曲线，同时保持高对比文本可读性 */
+/* 悬浮底座：沿用 v3.2.0 unified-glass 液态融合与 --lg-dock-bg 透明度曲线，同时在 Android 端随软键盘（IME）同步提起 */
 .lg-dock-host .lg-dock-bar {
-  bottom: 16px;
+  bottom: calc(16px + max(var(--app-safe-bottom, 0px), var(--app-ime-height, 0px)));
+  transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lg-dock-host .lg-dock-bar.search-mode {
+  bottom: calc(10px + max(var(--app-safe-bottom, 0px), var(--app-ime-height, 0px)));
 }
 
 .lg-dock-host .lg-mini-title {

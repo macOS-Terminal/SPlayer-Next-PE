@@ -108,6 +108,11 @@ impl AudioPlayer {
                                     reverb_wet: cfg.reverb_wet as f32,
                                     delay_wet: cfg.delay_wet as f32,
                                     delay_ms: cfg.delay_ms as f32,
+                                    effect_lead_ratio: cfg
+                                        .effect_lead_ratio
+                                        .unwrap_or(0.0)
+                                        .clamp(0.0, 0.5)
+                                        as f32,
                                 }
                             }),
                         }),

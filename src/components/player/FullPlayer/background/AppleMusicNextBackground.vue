@@ -83,12 +83,13 @@ const currentScene = computed<AppleMusicNextScene>(() =>
 
 /**
  * 固件逆向真值：原生管线仅 0.5 黑 scrim + 0.1 白 scrim + 32³ 固件 LUT，已保留封面固有明暗层次
- * UI 可读性暗化只在宿主层叠一层纯 CSS 渐变（零额外 GL pass），且横屏沉浸的唯一入口在本组件
+ * 实机同封面同场景标定：前景封面亮度与原生一致（119.9 vs 120.4），差异全部来自宿主 UI 可读性暗化
+ * 横屏沉浸的唯一入口在本组件：二维纯 CSS 渐变（水平护右侧歌词 + 垂直护底部控件），零额外 GL pass
  *
- * 横屏沉浸封面+歌词按封面平均亮度自适应：
- * - 深暗封面（L<=90）：满浓度 k=1.0
- * - 浅粉/纯白封面（L>=195）：k=0.12，歌词区不再发闷
- * - 跨域取色失败时取 k=0.12（浅色优先，避免回退到死黑）
+ * 按封面平均亮度平缓自适应（实机暗封面右半 ~34、浅白封面右半 ~84）：
+ * - 深暗/中暗封面（L<=95）：满浓度 k=1.0
+ * - 浅白封面（L>=210）：k=0.45，避免浅色封面过亮发白
+ * - 跨域取色与代理均失败时取折中 k=0.72，避免浅色封面失去护字暗化
  */
 const MAX_LUMINANCE_CACHE = 64;
 const COVER_LUMINANCE_CACHE = new Map<string, number>();
@@ -207,9 +208,9 @@ watch(
 
 const immersiveScrimFactor = computed(() => {
   const lum = coverLuminance.value;
-  if (lum === null) return 0.12;
-  const t = Math.min(1, Math.max(0, (lum - 90) / 105));
-  return Math.max(0.12, 1 - 0.88 * t);
+  if (lum === null) return 0.72;
+  const t = Math.min(1, Math.max(0, (lum - 95) / 115));
+  return Math.max(0.45, 1 - 0.55 * t);
 });
 
 const artworkScrimStyle = computed(() => {
@@ -218,9 +219,9 @@ const artworkScrimStyle = computed(() => {
   let background = "";
   if (scene === "landscapeLyrics") {
     if (!props.immersive) return null;
-    // 横屏沉浸封面+歌词：唯一一层可读性暗化，按封面亮度自适应浓度
+    // 横屏沉浸封面+歌词：唯一一层二维可读性暗化（水平护歌词 + 垂直护底部控件），按封面亮度自适应
     const k = immersiveScrimFactor.value;
-    background = `linear-gradient(90deg, rgba(10, 10, 14, ${(0.06 * k).toFixed(4)}) 0%, rgba(10, 10, 14, ${(0.24 * k).toFixed(4)}) 55%, rgba(10, 10, 14, ${(0.7 * k).toFixed(4)}) 100%)`;
+    background = `linear-gradient(90deg, rgba(10, 10, 14, ${(0.02 * k).toFixed(4)}) 0%, rgba(10, 10, 14, ${(0.48 * k).toFixed(4)}) 100%), linear-gradient(180deg, rgba(10, 10, 14, 0) 15%, rgba(10, 10, 14, ${(0.62 * k).toFixed(4)}) 100%)`;
   } else if (scene === "portraitLyrics") {
     background = "linear-gradient(180deg, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.38) 100%)";
   } else if (scene === "portraitArtwork") {

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { net, protocol, session } from "electron";
 import { PLUGIN_STREAM_HEADER_ALLOWLIST, PLUGIN_STREAM_SCHEME } from "@shared/utils/pluginStream";
@@ -161,9 +160,70 @@ const parseByteRange = (header: string, size: number): { start: number; end: num
   return { start, end };
 };
 
-/** cache:// 协议的处理函数（原生支持 Range/206 分段读取，保障动态封面 fMP4 完整播放与无缝循环） */
+/** 分段流式读取单次块大小（64 KiB），兼顾低内存与视频拖动快速响应 */
+const CACHE_STREAM_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * 构造可安全中止的拉取式文件切片 ReadableStream，杜绝 Chromium 取消 Range 探测时残留句柄或卡死后续 206 请求
+ * @param filePath - 本地已校验缓存文件路径
+ * @param start - 起始字节偏移（含）
+ * @param end - 结束字节偏移（含）
+ * @returns Web ReadableStream 字节流
+ */
+const createFileSliceStream = (
+  filePath: string,
+  start: number,
+  end: number,
+): ReadableStream<Uint8Array> => {
+  let fh: fsp.FileHandle | null = null;
+  let cursor = start;
+  let closed = false;
+  const closeHandle = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    const handle = fh;
+    fh = null;
+    if (handle) await handle.close().catch(() => {});
+  };
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (closed || cursor > end) {
+        await closeHandle();
+        controller.close();
+        return;
+      }
+      try {
+        fh ??= await fsp.open(filePath, "r");
+        const remaining = end - cursor + 1;
+        const toRead = Math.min(CACHE_STREAM_CHUNK_BYTES, remaining);
+        const buf = Buffer.allocUnsafe(toRead);
+        const { bytesRead } = await fh.read(buf, 0, toRead, cursor);
+        if (closed) return;
+        if (bytesRead <= 0) {
+          await closeHandle();
+          controller.close();
+          return;
+        }
+        cursor += bytesRead;
+        controller.enqueue(bytesRead === toRead ? buf : buf.subarray(0, bytesRead));
+        if (cursor > end) {
+          await closeHandle();
+          controller.close();
+        }
+      } catch (error) {
+        await closeHandle();
+        controller.error(error);
+      }
+    },
+    async cancel() {
+      await closeHandle();
+    },
+  });
+};
+
+/** cache:// 协议的处理函数（原生支持安全 Range/206 分段读取，保障动态封面 fMP4 完整播放与无缝循环） */
 const cacheHandler = async (request: Request): Promise<Response> => {
-  // 剥离查询串：?v=xxx 仅用于封面替换后的缓存失效，不参与路径解析
+  // 剥离查询串：?v=xxx 仅用于封面替换或规范化后的缓存失效，不参与路径解析
   const withoutQuery = request.url.split("?")[0];
   const relativePath = decodeURIComponent(withoutQuery.slice(`${SCHEME}://`.length));
   const root = getAppCacheDir();
@@ -186,9 +246,10 @@ const cacheHandler = async (request: Request): Promise<Response> => {
   const contentType = CACHE_MIME_BY_EXT[ext] ?? "application/octet-stream";
   const rangeHeader = request.headers.get("range");
   const isHead = request.method.toUpperCase() === "HEAD";
+  const isVideo = contentType.startsWith("video/");
 
-  // 普通完整文件读取沿用 net.fetch(file://)，由 Chromium 处理解码与缓存；分段请求才手动流式响应
-  if (!rangeHeader && !isHead) {
+  // 静态图片等普通资源沿用 net.fetch(file://)；视频资源始终显式带 Accept-Ranges 与安全拉取流，避免切换 206 时断流
+  if (!rangeHeader && !isHead && !isVideo) {
     return net.fetch(pathToFileURL(resolved).href);
   }
 
@@ -209,8 +270,7 @@ const cacheHandler = async (request: Request): Promise<Response> => {
       "Accept-Ranges": "bytes",
     };
     if (isHead) return new Response(null, { status: 206, headers });
-    const stream = fs.createReadStream(resolved, { start, end });
-    return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+    return new Response(createFileSliceStream(resolved, start, end), {
       status: 206,
       headers,
     });
@@ -221,9 +281,8 @@ const cacheHandler = async (request: Request): Promise<Response> => {
     "Content-Length": String(totalSize),
     "Accept-Ranges": "bytes",
   };
-  if (isHead) return new Response(null, { status: 200, headers });
-  const stream = fs.createReadStream(resolved);
-  return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+  if (isHead || totalSize === 0) return new Response(null, { status: 200, headers });
+  return new Response(createFileSliceStream(resolved, 0, totalSize - 1), {
     status: 200,
     headers,
   });

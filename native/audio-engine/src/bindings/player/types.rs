@@ -17,6 +17,7 @@ pub struct JsAutoMixProDsp {
     pub reverb_wet: f64,
     pub delay_wet: f64,
     pub delay_ms: f64,
+    pub effect_lead_ratio: Option<f64>,
 }
 
 /// 由主进程根据模型分析结果提交的自动混音计划

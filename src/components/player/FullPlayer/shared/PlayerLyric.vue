@@ -16,10 +16,13 @@ const props = withDefaults(
     enableBlur?: boolean;
     /** 竖屏紧凑排版，按视口宽度自适应歌词字号 */
     portrait?: boolean;
+    /** 布局限定的激活行对齐上限（如 Apple 布局对标正版顶部焦点位） */
+    alignPositionCap?: number;
   }>(),
   {
     enableBlur: undefined,
     portrait: false,
+    alignPositionCap: undefined,
   },
 );
 
@@ -210,6 +213,7 @@ const lyricAreaStyle = computed(() => {
         :playing="status.isPlaying"
         :enable-blur="props.enableBlur"
         :portrait="props.portrait"
+        :align-position-cap="props.alignPositionCap"
         @seek="handleLyricSeek"
         @ready="onReady"
       />
@@ -230,27 +234,25 @@ const lyricAreaStyle = computed(() => {
   -webkit-mask-image: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.38) 3%,
-    rgba(0, 0, 0, 0.86) 7%,
-    #000 11%,
-    #000 65%,
-    rgba(0, 0, 0, 0.84) 73%,
-    rgba(0, 0, 0, 0.52) 82%,
-    rgba(0, 0, 0, 0.2) 90%,
-    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0.36) 2.5%,
+    rgba(0, 0, 0, 0.86) 6.5%,
+    #000 10.5%,
+    #000 74%,
+    rgba(0, 0, 0, 0.82) 82%,
+    rgba(0, 0, 0, 0.44) 90%,
+    rgba(0, 0, 0, 0.12) 96%,
     rgba(0, 0, 0, 0) 100%
   );
   mask-image: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.38) 3%,
-    rgba(0, 0, 0, 0.86) 7%,
-    #000 11%,
-    #000 65%,
-    rgba(0, 0, 0, 0.84) 73%,
-    rgba(0, 0, 0, 0.52) 82%,
-    rgba(0, 0, 0, 0.2) 90%,
-    rgba(0, 0, 0, 0.05) 96%,
+    rgba(0, 0, 0, 0.36) 2.5%,
+    rgba(0, 0, 0, 0.86) 6.5%,
+    #000 10.5%,
+    #000 74%,
+    rgba(0, 0, 0, 0.82) 82%,
+    rgba(0, 0, 0, 0.44) 90%,
+    rgba(0, 0, 0, 0.12) 96%,
     rgba(0, 0, 0, 0) 100%
   );
 }

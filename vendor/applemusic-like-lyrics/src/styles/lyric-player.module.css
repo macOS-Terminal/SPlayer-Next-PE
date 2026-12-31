@@ -16,6 +16,7 @@
 	backface-visibility: hidden;
 	transition:
 		opacity 0.28s ease,
+		filter 0.28s ease-out,
 		background-color 0.2s ease;
 
 	&:not(.bottomLineWrapper):hover {

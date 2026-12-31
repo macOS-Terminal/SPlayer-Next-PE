@@ -187,13 +187,19 @@ impl InnerPlayer {
         if let Some(plan) = &automix {
             let max_rate = if plan.pro_dsp.is_some() { 1.16 } else { 1.08 };
             let min_rate = if plan.pro_dsp.is_some() { 0.84 } else { 0.92 };
+            let max_duration = if plan.pro_dsp.is_some() { 28.0 } else { 18.0 };
+            let lead_ratio = plan
+                .pro_dsp
+                .map(|cfg| f64::from(cfg.effect_lead_ratio.clamp(0.0, 0.5)))
+                .unwrap_or(0.0);
+            let handover_secs = plan.duration * (1.0 - lead_ratio);
             // 区间判断已拒绝 NaN 与无穷，起点只参与可能放过 NaN 的比较，需单独校验
             ensure!(
                 plan.out_start.is_finite()
                     && plan.in_start.is_finite()
                     && (0.5..=2.0).contains(&plan.level_ratio)
                     && (min_rate..=max_rate).contains(&plan.rate)
-                    && (1.0..=18.0).contains(&plan.duration),
+                    && (1.0..=max_duration).contains(&plan.duration),
                 "无效的 AutoMix 计划"
             );
             ensure!(
@@ -208,7 +214,7 @@ impl InnerPlayer {
             if plan.out_start < self.position() + 0.25
                 || plan.out_start + plan.duration * f64::from(plan.rate) > current_end + 0.001
                 || (plan.in_start - ready.start_position).abs() > 0.001
-                || plan.duration + 0.25 > next_remaining
+                || handover_secs + 0.25 > next_remaining
             {
                 return Ok(None);
             }

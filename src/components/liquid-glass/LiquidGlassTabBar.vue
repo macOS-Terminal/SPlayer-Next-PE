@@ -371,6 +371,11 @@ const mountTabBar = (): void => {
 
   const searchInput = barEl.querySelector<HTMLInputElement>(".lg-dock-right input");
   if (searchInput) {
+    searchInput.setAttribute("enterkeyhint", "search");
+    const initialQ = typeof route.query.q === "string" ? route.query.q : "";
+    if (route.path === "/search" && initialQ) {
+      searchInput.value = initialQ;
+    }
     searchInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         clearTimeout(searchCommitTimer);
@@ -417,6 +422,13 @@ watch(
   () => {
     dockView?.setMinimized(false);
     if (activeScrollEl) lastScrollTopByEl.set(activeScrollEl, 0);
+    const searchInput = dockView?.el.querySelector<HTMLInputElement>(".lg-dock-right input");
+    if (searchInput && route.path === "/search") {
+      const nextQ = typeof route.query.q === "string" ? route.query.q : "";
+      if (document.activeElement !== searchInput && searchInput.value !== nextQ) {
+        searchInput.value = nextQ;
+      }
+    }
   },
 );
 

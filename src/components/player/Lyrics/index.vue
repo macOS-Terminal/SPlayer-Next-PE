@@ -15,12 +15,15 @@ const props = withDefaults(
     enableBlur?: boolean;
     /** 竖屏布局模式（收低非当前行不透明度以突出当前句焦点） */
     portrait?: boolean;
+    /** 可选激活行对齐上限（限制焦点位置上移以呈现多行渐进虚化层次） */
+    alignPositionCap?: number;
   }>(),
   {
     initialTime: 0,
     playing: false,
     enableBlur: undefined,
     portrait: false,
+    alignPositionCap: undefined,
   },
 );
 
@@ -49,6 +52,11 @@ const springConfig = computed(() => ({
   stiffness: settings.lyric.springStiffness,
 }));
 
+const effectiveAlignPosition = computed(() => {
+  const cap = props.alignPositionCap ?? (props.portrait ? 0.18 : 1);
+  return Math.min(settings.lyric.alignPosition, cap);
+});
+
 const setCurrentTime = (time: number, isSeeking = false) => {
   activeEngineRef.value?.setCurrentTime(time, isSeeking);
 };
@@ -75,9 +83,7 @@ defineExpose({
     :lyric-lines="props.lyricLines"
     :initial-time="props.initialTime"
     :playing="props.playing"
-    :align-position="
-      props.portrait ? Math.min(settings.lyric.alignPosition, 0.22) : settings.lyric.alignPosition
-    "
+    :align-position="effectiveAlignPosition"
     :word-fade-width="settings.lyric.wordFadeWidth"
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
@@ -103,9 +109,7 @@ defineExpose({
     :lyric-lines="props.lyricLines"
     :initial-time="props.initialTime"
     :playing="props.playing"
-    :align-position="
-      props.portrait ? Math.min(settings.lyric.alignPosition, 0.22) : settings.lyric.alignPosition
-    "
+    :align-position="effectiveAlignPosition"
     :word-fade-width="settings.lyric.wordFadeWidth"
     :spring-config="springConfig"
     :alignment="settings.lyric.alignment"
