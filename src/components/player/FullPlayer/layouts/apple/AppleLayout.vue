@@ -609,12 +609,12 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），最左侧留出 ~3%–4% 实时动态流体背景柔和衔接，高度受限防放大裁切 */
+/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），最左侧留出 ~3.8%–4.5% 实时动态流体背景柔和衔接，底部自然承接歌名行 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
   width: var(--apple-imm-w);
-  height: min(65.5vh, calc(var(--apple-imm-w) * 0.98));
+  height: min(67.5vh, calc(var(--apple-imm-w) * 1.12));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -636,9 +636,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 /* 宽缓多段三次缓动（ease-in-out）双前缀复合遮罩，1:1 复刻正版 iPadOS 左/下/右三边融合：
-   - 左 0%→10.5% 平滑羽化过渡至最左侧真实动态流体背景（保留左侧流体呼吸带且零生硬竖线）；
-   - 右 75%→98.5% 宽缓柔出，保住右侧彩窗与主体清晰度后再无缝移交给底层大气散景光晕；
-   - 底 75%→94% 紧贴歌名上缘切入底层光学毛玻璃，在歌名/歌手背后保留饱满原画色彩散景 */
+   - 左 0%→10.8% 平滑羽化过渡至最左侧真实动态流体背景（保留左侧流体呼吸带且零生硬竖线）；
+   - 右 75%→99% 宽缓柔出，保住右侧彩窗与主体清晰度后再无缝移交给底层大气散景光晕；
+   - 底 86%→97.5% 下移至歌名上缘再介入紧凑渐进模糊，减小底部模糊面积、保持歌名上方主体清晰 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
@@ -660,12 +660,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.85) 79.5%,
-      rgba(0, 0, 0, 0.54) 84%,
-      rgba(0, 0, 0, 0.22) 88.5%,
-      rgba(0, 0, 0, 0.05) 91.5%,
-      rgba(0, 0, 0, 0) 94%
+      rgba(0, 0, 0, 1) 86%,
+      rgba(0, 0, 0, 0.84) 89%,
+      rgba(0, 0, 0, 0.5) 92%,
+      rgba(0, 0, 0, 0.18) 95%,
+      rgba(0, 0, 0, 0) 97.5%
     );
   mask-image:
     linear-gradient(
@@ -687,12 +686,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 75%,
-      rgba(0, 0, 0, 0.85) 79.5%,
-      rgba(0, 0, 0, 0.54) 84%,
-      rgba(0, 0, 0, 0.22) 88.5%,
-      rgba(0, 0, 0, 0.05) 91.5%,
-      rgba(0, 0, 0, 0) 94%
+      rgba(0, 0, 0, 1) 86%,
+      rgba(0, 0, 0, 0.84) 89%,
+      rgba(0, 0, 0, 0.5) 92%,
+      rgba(0, 0, 0, 0.18) 95%,
+      rgba(0, 0, 0, 0) 97.5%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;

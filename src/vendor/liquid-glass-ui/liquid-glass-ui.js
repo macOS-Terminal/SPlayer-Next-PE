@@ -2466,7 +2466,10 @@
       const spaceBelow = window.innerHeight - tr.top - 16;
       const spaceAbove = tr.bottom - 16;
       openUp = opts.preferUp === true || (opts.preferUp !== false && spaceBelow < fullH && spaceAbove > spaceBelow);
-      const rawTop = openUp ? (tr.bottom - fullH) : tr.top;
+      const gap = Number(opts.anchorGap) || 0;
+      const rawTop = openUp
+        ? (gap > 0 ? tr.top - gap - fullH : tr.bottom - fullH)
+        : (gap > 0 ? tr.bottom + gap : tr.top);
       const top = clamp(rawTop, 12, Math.max(12, window.innerHeight - fullH - 12));
       anchorRelX = clamp(tr.left - left, 0, Math.max(0, fullW - anchorW));
       anchorRelY = clamp(tr.top - top, 0, Math.max(0, fullH - anchorH));
@@ -2537,7 +2540,7 @@
           ? '0 14px 34px rgba(0, 0, 0, 0.14), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.68), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.22)'
           : '0 14px 34px rgba(0, 0, 0, 0.34), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.24), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08)';
         platter.style.visibility = 'visible';
-        trigger.style.pointerEvents = 'none';
+        if (!opts.keepTriggerVisible) trigger.style.pointerEvents = 'none';
 
         clearTimeout(pillTid);
         yieldedSiblings.forEach((el) => el.classList.remove('lg-toolbar-yield'));
@@ -2643,7 +2646,7 @@
       // Smoothly transfers ownership to the live trigger button at the end of close with zero pop or capsule linger!
       const blend = menuMotion.renderedSourceBlend;
       const surfaceAlpha = 1 - blend;
-      trigger.style.opacity = blend.toFixed(3);
+      trigger.style.opacity = opts.keepTriggerVisible ? '1' : blend.toFixed(3);
       if (blend > 0.005 && f.sourceLobe) {
         // LiquidMenuMorphSurface.kt L211-215: rendered source rides sourceLobe bounds 1:1 (zero double-image or jump!)
         const sl = f.sourceLobe;

@@ -319,7 +319,9 @@ const mountTranslate = (): void => {
       label: " ",
       preferUp: isHorizontalLayout.value,
       align: isSplitLayout.value ? "left" : "right",
-      width: 232,
+      width: 260,
+      anchorGap: isHorizontalLayout.value ? 0 : 10,
+      keepTriggerVisible: !isHorizontalLayout.value,
       items: list.map((sw) => ({
         value: sw.key,
         label: `<span class="am-lyric-menu-text">${sw.label}</span>`,
@@ -355,7 +357,7 @@ const mountTranslate = (): void => {
       portalGlassKey = key;
       delete mainCard.dataset.lgExactFilter;
       applyExactGlass(mainCard, "amTranslateMenu", {
-        maxRadius: 32,
+        maxRadius: 34,
         bezel: 24,
         thick: 146,
         ior: 1.56,
@@ -552,9 +554,9 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 对标正版 Apple Music 翻译液态玻璃弹出菜单（Glasmio iOS 27 材质：32px 优雅超圆 R 角 + 双射线透镜折射 + 细腻 1px 全周高光细边） */
+/* 对标正版 Apple Music 翻译液态玻璃弹出菜单（Glasmio iOS 27 材质：34px 优雅超圆 R 角 + 双射线透镜折射 + 细腻 1px 全周高光细边） */
 .lg-menu-portal.am-translate-portal .lg-menu-main {
-  border-radius: 32px !important;
+  border-radius: 34px !important;
   background: linear-gradient(
     148deg,
     rgba(255, 255, 255, 0.08) 0%,
@@ -595,16 +597,17 @@ onBeforeUnmount(() => {
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-inner {
-  padding: 13px 16px !important;
-  gap: 4px !important;
+  padding: 16px 24px !important;
+  gap: 6px !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item {
-  padding: 11px 10px !important;
-  gap: 14px !important;
+  padding: 12px 8px !important;
+  gap: 18px !important;
   border-radius: 16px !important;
-  font-size: 16px !important;
-  color: rgba(255, 255, 255, 0.9) !important;
+  font-size: 17.5px !important;
+  line-height: 1.25 !important;
+  color: rgba(255, 255, 255, 0.92) !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item.selected {
@@ -618,15 +621,15 @@ onBeforeUnmount(() => {
 .lg-menu-portal .am-lyric-menu-text {
   color: inherit;
   font-weight: 500;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.015em;
 }
 
 .lg-menu-portal .am-translate-item-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   color: inherit;
   flex-shrink: 0;
 }

@@ -211,6 +211,8 @@ export declare const LiquidGlassUI: {
     align?: 'left' | 'center' | 'right';
     preferUp?: boolean;
     width?: number;
+    anchorGap?: number;
+    keepTriggerVisible?: boolean;
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;
@@ -225,6 +227,8 @@ export declare const LiquidGlassUI: {
     align?: 'left' | 'center' | 'right';
     preferUp?: boolean;
     width?: number;
+    anchorGap?: number;
+    keepTriggerVisible?: boolean;
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;

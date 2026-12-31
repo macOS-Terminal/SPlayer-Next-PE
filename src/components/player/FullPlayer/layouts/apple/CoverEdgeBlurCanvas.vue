@@ -469,9 +469,8 @@ const drawLandscapeExtendedFrame = (
   const rightRel = Math.min(0.54, Math.max(0.36, rightX / cw));
   const titleY = Math.min(0.65, Math.max(0.55, controlsTopRel));
 
-  // 第一级：宽幅大气柔焦溶底层（224px 画布下 blur 9.6px ≈ 54px 光学散景），
-  // 承担左缘满幅暖光、底缘向进度条以下过渡以及右缘跨过间奏三点融入 AMLL 背景的无缝融合
-  const deepBlur = Math.max(9.6, props.blurPx * 4.8);
+  // 第一级：宽幅大气柔焦溶底层（224px 画布下 blur 7.6px），聚焦歌名下方紧凑收敛并保持右缘顺滑溶入背景
+  const deepBlur = Math.max(7.6, props.blurPx * 3.8);
   ctx.save();
   ctx.globalCompositeOperation = "source-over";
   ctx.clearRect(0, 0, cw, ch);
@@ -498,14 +497,13 @@ const drawLandscapeExtendedFrame = (
   ctx.fillStyle = deepH;
   ctx.fillRect(0, 0, cw, ch);
 
-  // 垂直柔出：顶部满不透明度衔接，下方跨歌名/歌手/进度条长缓动消融（y≈58%→78%），消除浅亮封面的底部光坎
+  // 垂直柔出：从歌名行下移并紧凑收敛（titleY+0.015 → titleY+0.105），减小歌名处模糊面积、利落收束在进度条附近
   const deepV = ctx.createLinearGradient(0, 0, 0, ch);
   deepV.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-  deepV.addColorStop(Math.min(0.62, titleY + 0.005), "rgba(255, 255, 255, 0.92)");
-  deepV.addColorStop(Math.min(0.68, titleY + 0.055), "rgba(255, 255, 255, 0.52)");
-  deepV.addColorStop(Math.min(0.735, titleY + 0.105), "rgba(255, 255, 255, 0.18)");
-  deepV.addColorStop(Math.min(0.785, titleY + 0.15), "rgba(255, 255, 255, 0.04)");
-  deepV.addColorStop(Math.min(0.83, titleY + 0.19), "rgba(255, 255, 255, 0)");
+  deepV.addColorStop(Math.min(0.65, titleY + 0.015), "rgba(255, 255, 255, 0.86)");
+  deepV.addColorStop(Math.min(0.688, titleY + 0.048), "rgba(255, 255, 255, 0.38)");
+  deepV.addColorStop(Math.min(0.722, titleY + 0.08), "rgba(255, 255, 255, 0.10)");
+  deepV.addColorStop(Math.min(0.752, titleY + 0.108), "rgba(255, 255, 255, 0)");
   deepV.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepV;
   ctx.fillRect(0, 0, cw, ch);
@@ -513,9 +511,9 @@ const drawLandscapeExtendedFrame = (
   // 柔和椭圆角部柔化：居中对齐封面中轴，消除左右下角水平×垂直梯度相交的方角感
   ctx.save();
   const ellCx = coverX + coverW * 0.46;
-  const ellCy = coverY + coverH * 0.36;
+  const ellCy = coverY + coverH * 0.38;
   const ellRx = Math.max(coverW * 0.94, cw * 0.42);
-  const ellRy = Math.max(coverH * 0.92, ch * 0.62);
+  const ellRy = Math.max(coverH * 0.86, ch * 0.58);
   ctx.translate(ellCx, ellCy);
   ctx.scale(ellRx, ellRy);
   const cornerMask = ctx.createRadialGradient(0, 0, 0.68, 0, 0, 1.12);
@@ -528,15 +526,14 @@ const drawLandscapeExtendedFrame = (
   ctx.restore();
   ctx.restore();
 
-  // 第二级：真实光学毛玻璃层（224px 画布下 blur 3.1px ≈ 17–19px Apple Music 渐进模糊），
-  // 紧贴左缘、歌名/歌手背后（y≈54%→67%）与右缘过渡带（x≈37%→50%）保留饱满通透的原画色彩结构
-  const midBlur = Math.max(3.1, props.blurPx * 1.55);
+  // 第二级：紧凑光学毛玻璃层（224px 画布下 blur 2.5px），紧贴歌名与歌手背后小范围柔化并快速收净
+  const midBlur = Math.max(2.5, props.blurPx * 1.25);
   deepCtx.save();
   deepCtx.globalCompositeOperation = "source-over";
   deepCtx.clearRect(0, 0, cw, ch);
   deepCtx.imageSmoothingEnabled = true;
   deepCtx.imageSmoothingQuality = "medium";
-  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.16) brightness(0.97)`;
+  deepCtx.filter = `blur(${midBlur.toFixed(2)}px) saturate(1.15) brightness(0.97)`;
   deepCtx.drawImage(scratchCanvas, -edgePad, -edgePad, swBuf, shBuf);
   deepCtx.filter = "none";
   deepCtx.globalCompositeOperation = "destination-in";
@@ -556,13 +553,13 @@ const drawLandscapeExtendedFrame = (
   deepCtx.fillStyle = midH;
   deepCtx.fillRect(0, 0, cw, ch);
 
-  // 中度毛玻璃垂直柔出：完整覆盖歌名与歌手名区（y≈54%→67%），抵达进度条时平缓让位给底层重度柔焦
+  // 中度毛玻璃垂直柔出：仅覆在歌名与歌手行局部（titleY+0.02 → titleY+0.086），抵达进度条前利落归零
   const midV = deepCtx.createLinearGradient(0, 0, 0, ch);
   midV.addColorStop(0, "rgba(255, 255, 255, 1)");
-  midV.addColorStop(Math.min(0.64, titleY + 0.025), "rgba(255, 255, 255, 0.96)");
-  midV.addColorStop(Math.min(0.68, titleY + 0.06), "rgba(255, 255, 255, 0.52)");
-  midV.addColorStop(Math.min(0.72, titleY + 0.095), "rgba(255, 255, 255, 0.14)");
-  midV.addColorStop(Math.min(0.76, titleY + 0.125), "rgba(255, 255, 255, 0)");
+  midV.addColorStop(Math.min(0.655, titleY + 0.022), "rgba(255, 255, 255, 0.94)");
+  midV.addColorStop(Math.min(0.685, titleY + 0.05), "rgba(255, 255, 255, 0.42)");
+  midV.addColorStop(Math.min(0.71, titleY + 0.072), "rgba(255, 255, 255, 0.08)");
+  midV.addColorStop(Math.min(0.728, titleY + 0.088), "rgba(255, 255, 255, 0)");
   midV.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midV;
   deepCtx.fillRect(0, 0, cw, ch);

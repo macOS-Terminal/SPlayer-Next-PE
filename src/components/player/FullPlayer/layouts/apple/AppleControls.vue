@@ -615,10 +615,10 @@ const {
       </div>
     </div>
 
-    <!-- 横屏播放控制（1:1 复刻正版 iPadOS 26/27：随机与循环分别向外贴齐进度条两端，暂停键 ~5.65vh、切歌键 ~8.4vh） -->
+    <!-- 横屏播放控制（对齐原版 iPadOS：随机与循环适度内收至时间戳中心下方，暂停键 ~5.65vh、切歌键 ~8.4vh） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(5px,1.15vh,12px)] px-0 flex items-center justify-between text-white"
+      class="mt-[clamp(5px,1.15vh,12px)] px-[clamp(3px,0.45vw,8px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"
@@ -626,7 +626,7 @@ const {
         circle
         size="auto"
         :class="[
-          'size-[clamp(22px,min(4.0vh,3.0vw),40px)] -ml-[clamp(4px,0.7vh,8px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          'size-[clamp(22px,min(4.0vh,3.0vw),40px)] shrink-0 amll-media-btn transition-opacity duration-150',
           shuffleMode === 'on' || heartMode || fmMode
             ? 'text-white opacity-100 hover:opacity-100'
             : 'apple-vibrant-icon opacity-40 hover:opacity-75',
@@ -684,7 +684,7 @@ const {
         circle
         size="auto"
         :class="[
-          'size-[clamp(22px,min(4.0vh,3.0vw),40px)] -mr-[clamp(4px,0.7vh,8px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          'size-[clamp(22px,min(4.0vh,3.0vw),40px)] shrink-0 amll-media-btn transition-opacity duration-150',
           repeatMode === 'one' || repeatMode === 'list' || fmMode
             ? 'text-white opacity-100 hover:opacity-100'
             : 'apple-vibrant-icon opacity-40 hover:opacity-75',
