@@ -1339,7 +1339,7 @@
     },
     "enableExcludeLyrics": {
       "label": "启用歌词排除",
-      "description": "自动清理歌词头尾的元数据行（如词、曲、编曲、制作人等）"
+      "description": "自动清理歌词头尾的歌名-歌手、词曲编曲、制作人等元数据行"
     },
     "excludeLyricsRules": {
       "label": "自定义规则",

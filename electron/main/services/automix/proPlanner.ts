@@ -1,7 +1,12 @@
 import { stat } from "node:fs/promises";
 import { getEngine } from "@main/services/engine";
 import type { JsAutoMixFeatures } from "@splayer/audio-engine";
-import type { AutoMixPlan, AutoMixProDspPlan, AutoMixProPresetId } from "@shared/types/automix";
+import type {
+  AutoMixEnvelope,
+  AutoMixPlan,
+  AutoMixProDspPlan,
+  AutoMixProPresetId,
+} from "@shared/types/automix";
 import type { AnalysisTrack } from "./analysisHost";
 import { resolveAutoMixProPreset } from "./proPresets";
 
@@ -348,7 +353,122 @@ const averageVocalDensity = (summary: ProTrackSummary, fromMs: number, toMs: num
 };
 
 /**
- * 构造 AutoMix Pro 过渡计划：结合预设参数完成对拍、调性、响度对齐与 DSP 特效链决策
+ * 归一化并校验单条声部包络，确保严格满足 0 <= startMs < endMs <= durationMs
+ * @param startMs - 起始毫秒
+ * @param endMs - 结束毫秒
+ * @param durationMs - 过渡总时长毫秒
+ * @returns 安全有界的声部包络区间
+ */
+const clampEnvelope = (startMs: number, endMs: number, durationMs: number): AutoMixEnvelope => {
+  const minSpan = Math.min(40, durationMs * 0.1);
+  let s = Math.max(0, Math.min(durationMs - minSpan, startMs));
+  let e = Math.max(s + minSpan, Math.min(durationMs, endMs));
+  if (e <= s) {
+    s = 0;
+    e = durationMs;
+  }
+  return { startMs: s, endMs: e };
+};
+
+/**
+ * 计算指定时间窗口内的均方根能量，用于候选窗口打分
+ * @param summary - 曲目结构摘要
+ * @param fromMs - 起始毫秒
+ * @param toMs - 结束毫秒
+ * @returns 窗口均方根电平（最小 1e-4）
+ */
+const measureWindowLevel = (summary: ProTrackSummary, fromMs: number, toMs: number): number => {
+  const i0 = Math.max(0, Math.floor((fromMs - summary.startMs) / 100));
+  const i1 = Math.min(summary.levels.length, Math.ceil((toMs - summary.startMs) / 100));
+  if (i1 <= i0) return Math.max(1e-4, summary.bodyRms);
+  let sumSq = 0;
+  for (let i = i0; i < i1; i++) {
+    const v = summary.levels[i] ?? 0;
+    sumSq += v * v;
+  }
+  return Math.max(1e-4, Math.sqrt(sumSq / (i1 - i0)));
+};
+
+/**
+ * 按 AutoMix Pro Section 6 声部错开交接规格生成 8 条声部包络（鼓/贝斯/人声/伴奏 × 淡出/淡入）
+ * @param strategy - 交接策略（phrase / handoff / bridge）
+ * @param durationMs - 过渡总时长（毫秒）
+ * @param beatPeriodMs - 对齐拍周期（毫秒）
+ * @param incoming - 下一曲结构摘要
+ * @param inStartMs - 下一曲切入点（毫秒）
+ * @returns 8 条严格有界的声部包络
+ */
+const buildProEnvelopes = (
+  strategy: AutoMixPlan["strategy"],
+  durationMs: number,
+  beatPeriodMs: number,
+  incoming: ProTrackSummary,
+  inStartMs: number,
+): AutoMixEnvelope[] => {
+  const beat = Math.min(950, Math.max(260, beatPeriodMs));
+  const bar = beat * 4;
+  if (strategy === "bridge") {
+    const target = durationMs * 0.45;
+    const swap =
+      incoming.downbeats
+        .map((t) => t - inStartMs)
+        .filter((t) => t >= durationMs * 0.3 && t <= durationMs * 0.6)
+        .sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0] ?? target;
+    const rhythm = clampEnvelope(swap - 125, swap + 125, durationMs);
+    const vocals = clampEnvelope(swap, swap + 600, durationMs);
+    return [
+      rhythm,
+      rhythm,
+      vocals,
+      clampEnvelope(durationMs * 0.35, durationMs, durationMs),
+      rhythm,
+      rhythm,
+      vocals,
+      clampEnvelope(0, durationMs * 0.6, durationMs),
+    ];
+  }
+
+  const target = Math.max(durationMs * 0.4, durationMs - bar * 2.5);
+  const swaps = incoming.downbeats
+    .map((t) => t - inStartMs)
+    .filter((t) => t >= beat && t <= durationMs * 0.65);
+  const drumAt = swaps.length
+    ? swaps.reduce((best, t) => (Math.abs(t - target) < Math.abs(best - target) ? t : best))
+    : Math.min(durationMs * 0.62, Math.max(durationMs * 0.38, target));
+  const bassAt = Math.min(durationMs * 0.8, drumAt + bar);
+  const width = Math.min(400, beat / 2);
+  const bassOutStart = Math.max(0, bassAt - Math.max(width, beat * 0.9));
+  const bassInEnd = Math.min(durationMs, bassAt + Math.max(width, beat * 0.9));
+
+  const envelopes: AutoMixEnvelope[] = [
+    // 当前曲鼓：drum_at ± width/2
+    clampEnvelope(drumAt - width / 2, drumAt + width / 2, durationMs),
+    // 当前曲贝斯：先平滑退低频
+    clampEnvelope(bassOutStart, bassAt + width * 0.35, durationMs),
+    // 当前曲人声：drum_at → drum_at + bar/2
+    clampEnvelope(drumAt, drumAt + bar / 2, durationMs),
+    // 当前曲伴奏：最后退出
+    clampEnvelope(drumAt - bar * 1.4, durationMs, durationMs),
+    // 下一曲鼓：提前 2 小节 sin² 叠入（底鼓由 150Hz KickSplit 在 drum_at 互补换手）
+    clampEnvelope(drumAt - bar * 2, drumAt + width / 2, durationMs),
+    // 下一曲贝斯：比鼓晚 1 小节切入
+    clampEnvelope(bassAt - width * 0.25, bassInEnd, durationMs),
+    // 下一曲人声：与旧曲人声留出 450ms 呼吸间隙
+    clampEnvelope(Math.min(durationMs - 200, drumAt + bar / 2), drumAt + bar / 2 + 450, durationMs),
+    // 下一曲伴奏
+    clampEnvelope(0, drumAt + bar, durationMs),
+  ];
+
+  if (strategy === "handoff") {
+    const melody = clampEnvelope(bassAt - beat, bassAt + beat, durationMs);
+    envelopes[3] = melody;
+    envelopes[7] = melody;
+  }
+  return envelopes;
+};
+
+/**
+ * 构造 AutoMix Pro 过渡计划：结合预设参数完成 8/4/2 小节候选打分、对拍、调性、响度对齐与 8 声部错开交接编排
  * @param tracks - 当前曲尾与下一曲首音源
  * @param currentEndMs - 当前曲有效终点（毫秒）
  * @param presetId - 预设档位（ios27_pro / ios27 / ios26）
@@ -424,39 +544,79 @@ export const planAutoMixPro = async (
         bestRate = incoming.bpm / candidateBpm;
       }
     }
-    const maxScaleDelta = Math.min(0.08, preset.tempoScaleMax - 1);
+    const maxScaleDelta = Math.min(0.16, Math.max(0.04, preset.tempoScaleMax - 1));
+    const barMs = incoming.periodMs * 4;
     if (bestDiff <= preset.bpmDeltaMax && Math.abs(bestRate - 1) <= maxScaleDelta + 1e-6) {
-      const barMs = incoming.periodMs * 4;
-      const targetMs =
-        keyCompat >= 0.72
-          ? preset.longBlendMaxMs
-          : Math.max(preset.longBlendMinMs, (preset.longBlendMinMs + preset.longBlendMaxMs) * 0.5);
-      const preferredBars = Math.max(2, Math.round(targetMs / barMs));
-      const desiredDur = Math.min(
+      const preferredMs = Math.min(
         preset.longBlendMaxMs,
-        Math.max(preset.longBlendMinMs, preferredBars * barMs),
+        Math.max(preset.longBlendMinMs, keyCompat >= 0.72 ? 16_000 : 8000),
       );
       const inAnchor =
         incoming.downbeats.find((t) => t >= inEntryMs && t <= inEntryMs + barMs * 2) ?? inEntryMs;
-      // 尽量贴近当前曲主体尾部选择强拍起点，保证整段融合自然落幕
-      const idealOutStart = outgoing.bodyEndMs - desiredDur * bestRate;
-      const candidates = outgoing.downbeats.filter(
-        (t) =>
-          t >= outgoing.startMs + 250 &&
-          t + desiredDur * bestRate <= outLimitMs &&
-          t + desiredDur * bestRate >= outgoing.bodyEndMs - barMs * 1.5,
+      let bestScore = Infinity;
+      // 评估 8 / 4 / 2 小节乐句候选（3.5s–18s），综合长度偏离、收尾偏离、段落能量、响度差与调性冲突打分
+      for (const bars of [8, 4, 2]) {
+        const candidateDur = bars * barMs;
+        if (
+          candidateDur < Math.max(3500, preset.longBlendMinMs * 0.75) ||
+          candidateDur > Math.min(18_000, preset.longBlendMaxMs + barMs * 0.5) ||
+          inAnchor + candidateDur > incoming.endMs - 250
+        ) {
+          continue;
+        }
+        for (const chosenOut of outgoing.downbeats) {
+          const finish = chosenOut + candidateDur * bestRate;
+          if (
+            chosenOut < outgoing.startMs + 250 ||
+            finish > outLimitMs ||
+            finish < outgoing.bodyEndMs - barMs * 1.5
+          ) {
+            continue;
+          }
+          const outWinLevel = measureWindowLevel(outgoing, chosenOut, finish);
+          const inWinLevel = measureWindowLevel(incoming, inAnchor, inAnchor + candidateDur);
+          const energyCost =
+            Math.max(0, Math.log(Math.max(1e-4, outgoing.bodyRms) / outWinLevel)) +
+            Math.max(0, Math.log(Math.max(1e-4, incoming.bodyRms) / inWinLevel));
+          const loudnessCost = Math.abs(Math.log(outWinLevel / inWinLevel)) * 0.1;
+          const score =
+            Math.abs(candidateDur - preferredMs) / preferredMs +
+            (Math.abs(finish - outgoing.bodyEndMs) / barMs) * 0.2 +
+            energyCost * 0.4 +
+            loudnessCost +
+            ((1 - keyCompat) * candidateDur) / 8000;
+          if (score < bestScore) {
+            bestScore = score;
+            beatMatched = true;
+            outgoingRate = bestRate;
+            outStartMs = chosenOut;
+            inStartMs = inAnchor;
+            durationMs = candidateDur;
+            beatPeriodMs = incoming.periodMs;
+            strategy = keyCompat >= 0.72 ? "phrase" : "handoff";
+          }
+        }
+      }
+    } else if (Math.abs(bestRate - 1) <= 0.25 + 1e-6) {
+      // 折叠拍速差 <= 25% 时走原速 20 拍桥接（取整到小节），250ms 鼓/贝斯瞬时换手
+      const bridgeRoom = Math.min(
+        incoming.periodMs * 20,
+        18_000,
+        outLimitMs - outgoing.startMs - 250,
+        incoming.endMs - 250 - inEntryMs,
       );
-      const chosenOut = candidates.sort(
-        (a, b) => Math.abs(a - idealOutStart) - Math.abs(b - idealOutStart),
-      )[0];
-      if (chosenOut != null && inAnchor + desiredDur <= incoming.endMs - 250) {
-        beatMatched = true;
-        outgoingRate = bestRate;
-        outStartMs = chosenOut;
-        inStartMs = inAnchor;
-        durationMs = desiredDur;
+      const bridgeDur = Math.floor(bridgeRoom / barMs) * barMs;
+      if (bridgeDur >= Math.max(3500, barMs * 2)) {
+        outStartMs = Math.max(
+          outgoing.startMs + 250,
+          Math.min(outLimitMs, outgoing.bodyEndMs + bridgeDur * 0.5) - bridgeDur,
+        );
+        inStartMs = inEntryMs;
+        durationMs = bridgeDur;
         beatPeriodMs = incoming.periodMs;
-        strategy = keyCompat >= 0.72 ? "phrase" : "handoff";
+        strategy = "bridge";
+        beatMatched = true;
+        outgoingRate = 1.0;
       }
     }
   }
@@ -491,9 +651,10 @@ export const planAutoMixPro = async (
   const allowLoop =
     preset.loopEnabled &&
     (!preset.vocalSafeFx || vocalDensity <= preset.maxVocalDensityForLoop) &&
-    (!beatMatched || strategy === "handoff");
+    (!beatMatched || strategy === "handoff" || strategy === "bridge");
 
-  const useReverbDelay = !preset.fxOnlyForIncompatible || !beatMatched || keyCompat < 0.72;
+  const useReverbDelay = !preset.fxOnlyForIncompatible || strategy === "bridge" || keyCompat < 0.72;
+  const envelopes = buildProEnvelopes(strategy, durationMs, beatPeriodMs, incoming, inStartMs);
   const proDsp: AutoMixProDspPlan = {
     preset: preset.id,
     subBassSwap: preset.subBassSwap,
@@ -517,7 +678,7 @@ export const planAutoMixPro = async (
     durationMs,
     outgoingRate,
     levelRatio,
-    envelopes: [],
+    envelopes,
     strategy,
     proDsp,
   };

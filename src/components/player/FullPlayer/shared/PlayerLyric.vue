@@ -139,9 +139,9 @@ const lyricFontSize = computed(() => {
       ? settings.lyric.portraitFontSize
       : settings.lyric.fontSize;
   if (props.portrait) {
-    // 竖屏下按真实渲染实测对齐正版 iPhone Apple Music（min(8.8vw, 4.15vh)，393×852 约 34.6px，400×884 约 35.2px）
+    // 竖屏下对齐正版 iOS 27 iPhone Apple Music（min(8.2vw, 3.65vh)，430×932 约 34px，393×852 约 31.1px）
     return settings.lyric.adaptiveFontSize
-      ? `clamp(22px, calc((${mainSize} / 48) * min(8.8vw, 4.15vh)), ${Math.round(mainSize * 1.15)}px)`
+      ? `clamp(22px, calc((${mainSize} / 48) * min(8.2vw, 3.65vh)), ${Math.round(mainSize * 1.15)}px)`
       : `${Math.round(mainSize * 0.78)}px`;
   }
   return settings.lyric.adaptiveFontSize

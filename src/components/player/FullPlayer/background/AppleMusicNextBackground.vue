@@ -87,8 +87,8 @@ const currentScene = computed<AppleMusicNextScene>(() =>
  *
  * 横屏沉浸封面+歌词按封面平均亮度自适应：
  * - 深暗封面（L<=90）：满浓度 k=1.0
- * - 浅粉/纯白封面（L>=195）：k=0.34，歌词区不再发闷
- * - 跨域取色失败时取 k=0.34（浅色优先，避免回退到死黑）
+ * - 浅粉/纯白封面（L>=195）：k=0.12，歌词区不再发闷
+ * - 跨域取色失败时取 k=0.12（浅色优先，避免回退到死黑）
  */
 const MAX_LUMINANCE_CACHE = 64;
 const COVER_LUMINANCE_CACHE = new Map<string, number>();
@@ -150,9 +150,36 @@ const readCoverLuminance = (src: string): Promise<number | null> => {
   });
 };
 
+/** 已通过主进程代理取字节的封面地址，避免重复请求 */
+let proxiedCoverUrl = "";
+
+/**
+ * 渲染层 fetch(mode:"cors") 与 crossOrigin 图片对无 CORS 响应头的封面源会失败，
+ * 导致 WebGL 背景一直停在 0x8e8e93 灰占位符，而前景 PlayerCover 正常显示封面，形成左亮右暗灰
+ * 此时由主进程无 CORS 限制地读取封面字节并转成同源 data URL，再交给 WebGL 与亮度采样
+ * @param error - 渲染器抛出的错误对象
+ */
+const resolveCoverViaHost = async (error?: Error): Promise<void> => {
+  const src = props.album;
+  if (!src || src === proxiedCoverUrl || src.startsWith("data:") || src.startsWith("blob:")) return;
+  if (error && !/封面/.test(error.message)) return;
+  const fetchDataUrl = window.api?.albumCovers?.fetchDataUrl;
+  if (!fetchDataUrl) return;
+  proxiedCoverUrl = src;
+  const dataUrl = await fetchDataUrl(src);
+  if (!dataUrl || props.album !== src || !renderer) return;
+  renderer.setCover(dataUrl, true);
+  const lum = await readCoverLuminance(dataUrl);
+  if (lum !== null && props.album === src) {
+    cacheCoverLuminance(src, lum);
+    coverLuminance.value = lum;
+  }
+};
+
 watch(
   () => props.album,
   async (src) => {
+    proxiedCoverUrl = "";
     if (!src) {
       coverLuminance.value = null;
       return;
@@ -163,15 +190,26 @@ watch(
       if (lum !== undefined) cacheCoverLuminance(src, lum);
     }
     if (props.album === src) coverLuminance.value = lum ?? null;
+    // 若 crossOrigin 取色失败，尝试主进程代理后再采样一次，保证亮度自适应准确
+    if (lum === undefined && props.album === src) {
+      const dataUrl = await window.api?.albumCovers?.fetchDataUrl?.(src);
+      if (dataUrl && props.album === src) {
+        const proxiedLum = await readCoverLuminance(dataUrl);
+        if (proxiedLum !== null) {
+          cacheCoverLuminance(src, proxiedLum);
+          coverLuminance.value = proxiedLum;
+        }
+      }
+    }
   },
   { immediate: true },
 );
 
 const immersiveScrimFactor = computed(() => {
   const lum = coverLuminance.value;
-  if (lum === null) return 0.34;
+  if (lum === null) return 0.12;
   const t = Math.min(1, Math.max(0, (lum - 90) / 105));
-  return Math.max(0.34, 1 - 0.66 * t);
+  return Math.max(0.12, 1 - 0.88 * t);
 });
 
 const artworkScrimStyle = computed(() => {
@@ -233,6 +271,7 @@ watch(() => [props.visible, props.playing, props.audioPlaying, props.beatEnabled
 watch(
   () => props.album,
   (url) => {
+    proxiedCoverUrl = "";
     renderer?.setCover(url, true);
   },
 );
@@ -257,6 +296,9 @@ onMounted(() => {
   renderer = createAppleMusicNext(wrapper.value, {
     params: buildParams(),
     audioSource: createHostAudioSource(),
+    onError: (error) => {
+      void resolveCoverViaHost(error);
+    },
   });
   renderer.setCover(props.album, false);
   renderer.setPlaying(props.playing || !props.freezeOnPause, props.audioPlaying);

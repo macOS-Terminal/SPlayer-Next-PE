@@ -157,6 +157,8 @@ export const useMediaStore = defineStore("media", () => {
     const hasExplicitArtists = track.value.artists && track.value.artists.length > 0;
     const cloudQuality = track.value.quality;
     const mergedQuality = mergeEngineQuality(info.quality, cloudQuality);
+    const prevTitle = track.value.title;
+    const prevArtistKey = (track.value.artists ?? []).map((a) => a.name).join("\0");
     track.value = {
       ...track.value,
       title: hasExplicitTitle ? track.value.title : info.title || track.value.title,
@@ -180,10 +182,13 @@ export const useMediaStore = defineStore("media", () => {
     }
 
     const nextCodec = detail.value?.quality?.codec || track.value?.quality?.codec;
+    const nextArtistKey = (track.value.artists ?? []).map((a) => a.name).join("\0");
+    const metadataEnriched = track.value.title !== prevTitle || nextArtistKey !== prevArtistKey;
     if (
-      activeLyric.value?.format === "ttml" &&
+      activeLyric.value &&
       lyricContent.value &&
-      isEAC3Codec(prevCodec) !== isEAC3Codec(nextCodec)
+      (metadataEnriched ||
+        (activeLyric.value.format === "ttml" && isEAC3Codec(prevCodec) !== isEAC3Codec(nextCodec)))
     ) {
       setLyric(activeLyric.value, lyricContent.value);
     }
@@ -220,9 +225,15 @@ export const useMediaStore = defineStore("media", () => {
   /** 简繁转换竞态 token */
   let transformToken = 0;
 
-  // 从原文重新解析，关闭自动生成后不会残留估算时间戳
+  // 从原文重新解析，关闭自动生成或调整歌词排除规则后立即生效且不残留估算时间戳
   watch(
-    () => [useSettingsStore().lyric.cjkTransform, useSettingsStore().lyric.autoGenerateWordByWord],
+    () => [
+      useSettingsStore().lyric.cjkTransform,
+      useSettingsStore().lyric.autoGenerateWordByWord,
+      useSettingsStore().lyric.enableExcludeLyrics,
+      useSettingsStore().lyric.excludeLyricsUserKeywords?.join("\0") ?? "",
+      useSettingsStore().lyric.excludeLyricsUserRegexes?.join("\0") ?? "",
+    ],
     () => {
       if (activeLyric.value && lyricContent.value) {
         setLyric(activeLyric.value, lyricContent.value);

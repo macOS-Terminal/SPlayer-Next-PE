@@ -781,6 +781,9 @@ const api = {
     // 查询数字专辑可选封面列表
     get: (track: Track): Promise<AlbumCoverOption[]> =>
       ipcRenderer.invoke("albumCovers:get", track),
+    // 由主进程代理读取无 CORS 头封面并转成同源 data URL（供 WebGL 动态背景取像素）
+    fetchDataUrl: (url: string): Promise<string | null> =>
+      ipcRenderer.invoke("albumCovers:fetchDataUrl", url),
   },
   theme: {
     // 弹出文件选择框

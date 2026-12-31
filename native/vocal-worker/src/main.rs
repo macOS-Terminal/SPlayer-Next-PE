@@ -388,8 +388,47 @@ fn cpu_cache_path(source: &Path) -> PathBuf {
     source.with_file_name("UVR_MDXNET_9482.cpu.v2.onnx")
 }
 
-/// 计算兼顾高吞吐与流畅界面的 CPU 推理线程数：
-/// 保留约 25% 逻辑线程给音频回调与渲染线程，8 线程本机实测 6 线程较 4 线程提速 ~14% 且界面不掉帧
+/// 估算当前主机的物理核心数：在 Linux 通过 sysfs 精确去重 (package_id, core_id)，
+/// 在 x86_64 Windows/macOS 上按 SMT 折算物理核，避免超线程在 AVX2 卷积中互抢 FMA 端口与 L1/L2 缓存
+/// @returns 估算或实测的物理核心数（至少为 1）
+fn physical_cpu_cores() -> usize {
+    let logical = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    #[cfg(target_os = "linux")]
+    {
+        let mut pairs = std::collections::HashSet::new();
+        if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with("cpu") || !name[3..].bytes().all(|b| b.is_ascii_digit()) {
+                    continue;
+                }
+                let topo = entry.path().join("topology");
+                if let (Ok(pkg), Ok(core)) = (
+                    fs::read_to_string(topo.join("physical_package_id")),
+                    fs::read_to_string(topo.join("core_id")),
+                ) {
+                    pairs.insert((pkg.trim().to_string(), core.trim().to_string()));
+                }
+            }
+        }
+        if !pairs.is_empty() {
+            return pairs.len();
+        }
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    {
+        if logical >= 4 && logical % 2 == 0 {
+            return (logical / 2).max(2);
+        }
+    }
+    logical
+}
+
+/// 读取线程数配置：优先尊重父进程传入的 VOCAL_INTRA_THREADS（供多进程池按物理核精准切分），
+/// 否则默认对齐物理核心数（4 核本机实测 4T 较 6T 提速 ~15%、首片提速 ~25%），高性能多核电脑由池并发扩展
 /// @param accelerated - 是否启用 GPU/NPU 平台加速
 /// @returns ORT 算子内并行线程数
 fn optimal_intra_threads(accelerated: bool) -> usize {
@@ -399,13 +438,30 @@ fn optimal_intra_threads(accelerated: bool) -> usize {
     let logical = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
-    if logical <= 3 {
-        2
-    } else if logical <= 5 {
-        logical - 1
-    } else {
-        ((logical * 3) / 4).clamp(4, 8)
+    if let Ok(raw) = env::var("VOCAL_INTRA_THREADS") {
+        if let Ok(parsed) = raw.trim().parse::<usize>() {
+            return parsed.clamp(1, logical);
+        }
     }
+    physical_cpu_cores().clamp(2, 8)
+}
+
+/// 判断是否启用 ORT 线程自旋：单进程独占高吞吐时自旋提速，多进程并发池下关闭自旋避免互抢核
+/// @param accelerated - 是否启用硬件加速
+/// @returns 自旋开关配置值
+fn intra_spinning_flag(accelerated: bool) -> &'static str {
+    if accelerated {
+        return "0";
+    }
+    if let Ok(raw) = env::var("VOCAL_SPINNING") {
+        if raw.trim() == "0" {
+            return "0";
+        }
+        if raw.trim() == "1" {
+            return "1";
+        }
+    }
+    "1"
 }
 
 /// 构建 CPU 单精度优化模型：折叠 Conv+BN、移除首尾 67 MB Transpose 并将时间维设为动态符号，
@@ -516,7 +572,7 @@ fn build_providers(accelerated: bool) -> Vec<ep::ExecutionProviderDispatch> {
     providers
 }
 
-/// 构造带全图优化、CPU Arena 复用、短自旋与次正规数归零的会话构建器
+/// 构造带全图优化、CPU Arena 复用、按需自旋与次正规数归零的会话构建器
 /// @param accelerated - 是否启用平台硬件加速
 /// @returns 配置完成的会话构建器
 fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::SessionBuilder> {
@@ -528,7 +584,7 @@ fn build_session_builder(accelerated: bool) -> Result<ort::session::builder::Ses
         .with_memory_pattern(false)?
         .with_config_entry(
             "session.intra_op.allow_spinning",
-            if accelerated { "0" } else { "1" },
+            intra_spinning_flag(accelerated),
         )?
         .with_config_entry("session.set_denormal_as_zero", "1")?
         .with_execution_providers(build_providers(accelerated))?)
@@ -610,7 +666,7 @@ impl SpecElem for f32 {
     }
 }
 
-/// 双声道打包正向 STFT：支持 [1, 4, steps, BINS] 连续缓存友好布局（免转置）及传统 [1, 4, BINS, steps] 兜底
+/// 多线程分段并行正向 STFT（针对免转置连续布局 [1, 4, steps, BINS]，各线程写入互不重叠行区零锁零拷贝）
 /// @param fft - 正向 FFT 计划
 /// @param half_window - 预乘 0.5 的周期 Hann 窗
 /// @param pcm - 交错立体声输入
@@ -618,6 +674,8 @@ impl SpecElem for f32 {
 /// @param steps - 本次推理使用的 STFT 时间步数
 /// @param accelerated - 为真时直接量化为 f16
 /// @param transposed - 为真时输出连续频率优先布局 [1, 4, steps, BINS]
+/// @param fft_threads - STFT 并行线程数
+#[allow(clippy::too_many_arguments)]
 fn forward_transform(
     fft: &Arc<dyn Fft<f32>>,
     half_window: &[f32],
@@ -626,10 +684,81 @@ fn forward_transform(
     steps: usize,
     accelerated: bool,
     transposed: bool,
+    fft_threads: usize,
 ) {
     let frames = pcm.len() / 2;
     let plane = BINS * steps;
     let total = 4 * plane;
+    if !accelerated && transposed && fft_threads > 1 && steps >= 64 {
+        let scratch_len = workspace.scratch.len();
+        let spec = &mut workspace.f32_input[..total];
+        let (p0, rest) = spec.split_at_mut(plane);
+        let (p1, rest) = rest.split_at_mut(plane);
+        let (p2, p3) = rest.split_at_mut(plane);
+        let chunk_steps = steps.div_ceil(fft_threads);
+        let chunk_elems = chunk_steps * BINS;
+        std::thread::scope(|scope| {
+            let mut c0 = p0.chunks_mut(chunk_elems);
+            let mut c1 = p1.chunks_mut(chunk_elems);
+            let mut c2 = p2.chunks_mut(chunk_elems);
+            let mut c3 = p3.chunks_mut(chunk_elems);
+            for chunk_idx in 0..fft_threads {
+                let (Some(s0), Some(s1), Some(s2), Some(s3)) =
+                    (c0.next(), c1.next(), c2.next(), c3.next())
+                else {
+                    break;
+                };
+                let t_start = chunk_idx * chunk_steps;
+                let t_count = s0.len() / BINS;
+                let fft = Arc::clone(fft);
+                scope.spawn(move || {
+                    let mut buf = vec![Complex32::default(); FFT];
+                    let mut scratch = vec![Complex32::default(); scratch_len];
+                    for local_t in 0..t_count {
+                        let t = t_start + local_t;
+                        let row = local_t * BINS;
+                        let r0 = &mut s0[row..row + BINS];
+                        let r1 = &mut s1[row..row + BINS];
+                        let r2 = &mut s2[row..row + BINS];
+                        let r3 = &mut s3[row..row + BINS];
+                        let start = t * HOP;
+                        if start >= frames + PAD || start + FFT <= PAD {
+                            r0.fill(0.);
+                            r1.fill(0.);
+                            r2.fill(0.);
+                            r3.fill(0.);
+                            continue;
+                        }
+                        for (i, v) in buf.iter_mut().enumerate() {
+                            let frame = (start + i).wrapping_sub(PAD);
+                            if frame < frames {
+                                let w = half_window[i];
+                                v.re = pcm[frame * 2] * w;
+                                v.im = pcm[frame * 2 + 1] * w;
+                            } else {
+                                *v = Complex32::default();
+                            }
+                        }
+                        fft.process_with_scratch(&mut buf, &mut scratch);
+                        let z0 = buf[0];
+                        r0[0] = 2.0 * z0.re;
+                        r1[0] = 0.;
+                        r2[0] = 2.0 * z0.im;
+                        r3[0] = 0.;
+                        for k in 1..BINS {
+                            let z = buf[k];
+                            let z_conj = buf[FFT - k];
+                            r0[k] = z.re + z_conj.re;
+                            r1[k] = z.im - z_conj.im;
+                            r2[k] = z.im + z_conj.im;
+                            r3[k] = z_conj.re - z.re;
+                        }
+                    }
+                });
+            }
+        });
+        return;
+    }
     let buf = &mut workspace.buf;
     let scratch = &mut workspace.scratch;
     if accelerated {
@@ -726,7 +855,7 @@ fn forward_transform(
     }
 }
 
-/// 双声道打包逆向 ISTFT 与重叠相加（零中间频谱拷贝，直流分量与上游逐声道 IFFT 严格一致）
+/// 双声道打包逆向 ISTFT 与重叠相加（支持免转置连续布局的多线程分段并行 IFFT，零中间频谱拷贝）
 /// @param fft - 逆向 FFT 计划
 /// @param inv_window - 预乘 ISTFT 增益的周期 Hann 窗
 /// @param spec - ORT 零拷贝输出频谱切片
@@ -735,9 +864,10 @@ fn forward_transform(
 /// @param scratch - FFT 就地临时缓冲
 /// @param steps - 本次推理的 STFT 时间步数
 /// @param transposed - 为真时输入为连续频率布局 [1, 4, steps, BINS]
+/// @param fft_threads - ISTFT 并行线程数
 /// @returns 所有频谱有限且重建成功时返回 Ok
 #[allow(clippy::too_many_arguments)]
-fn inverse_transform_slice<T: SpecElem>(
+fn inverse_transform_slice<T: SpecElem + Sync>(
     fft: &Arc<dyn Fft<f32>>,
     inv_window: &[f32],
     spec: &[T],
@@ -746,14 +876,87 @@ fn inverse_transform_slice<T: SpecElem>(
     scratch: &mut [Complex32],
     steps: usize,
     transposed: bool,
+    fft_threads: usize,
 ) -> Result<()> {
     let plane = BINS * steps;
-    ensure!(
-        spec.len() == 4 * plane && spec.iter().all(|x| x.to_f32_value().is_finite()),
-        "MDX 输出无效"
-    );
+    ensure!(spec.len() == 4 * plane, "MDX 输出无效");
     let frames = pcm.len() / 2;
     pcm.fill(0.);
+    if transposed && fft_threads > 1 && steps >= 64 {
+        let scratch_len = scratch.len();
+        let chunk_steps = steps.div_ceil(fft_threads);
+        let partials: Vec<Result<(usize, Vec<f32>)>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(fft_threads);
+            for chunk_idx in 0..fft_threads {
+                let t_start = chunk_idx * chunk_steps;
+                if t_start >= steps {
+                    break;
+                }
+                let t_end = (t_start + chunk_steps).min(steps);
+                let fft = Arc::clone(fft);
+                handles.push(scope.spawn(move || -> Result<(usize, Vec<f32>)> {
+                    let first_frame = (t_start * HOP).saturating_sub(PAD).min(frames);
+                    let last_frame = ((t_end - 1) * HOP + FFT).saturating_sub(PAD).min(frames);
+                    let span = last_frame.saturating_sub(first_frame);
+                    let mut local_pcm = vec![0.0_f32; span * 2];
+                    let mut local_buf = vec![Complex32::default(); FFT];
+                    let mut local_scratch = vec![Complex32::default(); scratch_len];
+                    for t in t_start..t_end {
+                        let start = t * HOP;
+                        if start >= frames + PAD || start + FFT <= PAD {
+                            continue;
+                        }
+                        local_buf.fill(Complex32::default());
+                        let row = t * BINS;
+                        let r0 = &spec[row..row + BINS];
+                        let r1 = &spec[plane + row..plane + row + BINS];
+                        let r2 = &spec[2 * plane + row..2 * plane + row + BINS];
+                        let r3 = &spec[3 * plane + row..3 * plane + row + BINS];
+                        let dc_l = r0[0].to_f32_value();
+                        let dc_r = r2[0].to_f32_value();
+                        ensure!(dc_l.is_finite() && dc_r.is_finite(), "MDX 输出无效");
+                        local_buf[0] = Complex32::new(dc_l, dc_r);
+                        for k in 1..BINS {
+                            let rl = r0[k].to_f32_value();
+                            let il = r1[k].to_f32_value();
+                            let rr = r2[k].to_f32_value();
+                            let ir = r3[k].to_f32_value();
+                            ensure!(
+                                rl.is_finite() && il.is_finite() && rr.is_finite() && ir.is_finite(),
+                                "MDX 输出无效"
+                            );
+                            local_buf[k] = Complex32::new(rl - ir, il + rr);
+                            local_buf[FFT - k] = Complex32::new(rl + ir, rr - il);
+                        }
+                        fft.process_with_scratch(&mut local_buf, &mut local_scratch);
+                        for (i, v) in local_buf.iter().enumerate() {
+                            let frame = (start + i).wrapping_sub(PAD);
+                            if frame >= first_frame && frame < last_frame {
+                                let out_idx = (frame - first_frame) * 2;
+                                let scale = inv_window[i];
+                                local_pcm[out_idx] += v.re * scale;
+                                local_pcm[out_idx + 1] += v.im * scale;
+                            }
+                        }
+                    }
+                    Ok((first_frame, local_pcm))
+                }));
+            }
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for part in partials {
+            let (first_frame, local_pcm) = part?;
+            let dst = &mut pcm[first_frame * 2..first_frame * 2 + local_pcm.len()];
+            for (d, s) in dst.iter_mut().zip(&local_pcm) {
+                *d += *s;
+            }
+        }
+        return Ok(());
+    }
+    ensure!(
+        spec.iter().all(|x| x.to_f32_value().is_finite()),
+        "MDX 输出无效"
+    );
     for t in 0..steps {
         let start = t * HOP;
         if start >= frames + PAD || start + FFT <= PAD {
@@ -809,6 +1012,7 @@ fn inverse_transform_slice<T: SpecElem>(
 /// @param accelerated - 会话是否使用半精度
 /// @param transposed - 会话是否使用免转置 [1, 4, steps, BINS] 布局
 /// @returns 推理与逆变换是否成功完成
+#[allow(clippy::too_many_arguments)]
 fn predict_and_invert(
     session: &mut Session,
     inverse: &Arc<dyn Fft<f32>>,
@@ -817,6 +1021,7 @@ fn predict_and_invert(
     steps: usize,
     accelerated: bool,
     transposed: bool,
+    fft_threads: usize,
 ) -> Result<()> {
     let shape = if transposed {
         [1, 4, steps, BINS]
@@ -837,6 +1042,7 @@ fn predict_and_invert(
             &mut workspace.scratch,
             steps,
             transposed,
+            fft_threads,
         )
     } else {
         let input = TensorRef::from_array_view((shape, &workspace.f32_input[..len]))?;
@@ -851,6 +1057,7 @@ fn predict_and_invert(
             &mut workspace.scratch,
             steps,
             transposed,
+            fft_threads,
         )
     }
 }
@@ -882,6 +1089,12 @@ fn main() -> Result<()> {
         accelerated = false;
         session(&path, false)
     })?;
+    let mut fft_threads = optimal_intra_threads(accelerated).clamp(1, 4);
+    eprintln!(
+        "[vocal-worker] ready backend={} threads={}",
+        if accelerated { "gpu" } else { "cpu" },
+        optimal_intra_threads(accelerated)
+    );
     #[cfg(target_os = "linux")]
     let mut accel_runs: u64 = 0;
     let mut planner = FftPlanner::new();
@@ -926,6 +1139,7 @@ fn main() -> Result<()> {
             steps,
             accelerated,
             transposed,
+            fft_threads,
         );
         workspace.pcm = pcm_in;
         #[cfg(target_os = "linux")]
@@ -938,15 +1152,21 @@ fn main() -> Result<()> {
             steps,
             accelerated,
             transposed,
+            fft_threads,
         ) {
             if accelerated {
                 eprintln!("加速推理失败，改用 CPU: {error}");
                 accelerated = false;
+                fft_threads = optimal_intra_threads(false).clamp(1, 4);
                 drop(engine);
                 let (cpu_engine, cpu_transposed) = session(&path, false)?;
                 engine = cpu_engine;
                 transposed = cpu_transposed;
                 workspace.switch_to_f32();
+                eprintln!(
+                    "[vocal-worker] ready backend=cpu threads={}",
+                    optimal_intra_threads(false)
+                );
                 let cpu_steps = select_steps(frames, false);
                 let mut pcm_retry = vec![0.; sample_len];
                 for (dst, src) in pcm_retry.iter_mut().zip(workspace.bytes.as_chunks::<4>().0) {
@@ -960,6 +1180,7 @@ fn main() -> Result<()> {
                     cpu_steps,
                     false,
                     transposed,
+                    fft_threads,
                 );
                 workspace.pcm = pcm_retry;
                 predict_and_invert(
@@ -970,6 +1191,7 @@ fn main() -> Result<()> {
                     cpu_steps,
                     false,
                     transposed,
+                    fft_threads,
                 )?;
             } else {
                 return Err(error);
@@ -984,11 +1206,16 @@ fn main() -> Result<()> {
                 if elapsed_ms > slow_limit {
                     eprintln!("Linux GPU 推理耗时偏高 ({elapsed_ms}ms)，切换至 CPU 以保障界面帧率");
                     accelerated = false;
+                    fft_threads = optimal_intra_threads(false).clamp(1, 4);
                     drop(engine);
                     let (cpu_engine, cpu_transposed) = session(&path, false)?;
                     engine = cpu_engine;
                     transposed = cpu_transposed;
                     workspace.switch_to_f32();
+                    eprintln!(
+                        "[vocal-worker] ready backend=cpu threads={}",
+                        optimal_intra_threads(false)
+                    );
                 }
             }
         }

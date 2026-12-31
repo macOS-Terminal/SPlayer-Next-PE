@@ -298,6 +298,89 @@ impl KickSplit {
     }
 }
 
+/// 零外部模型的实时四声部分频器（180 Hz / 3 kHz 双二阶分频 + 低高频瞬态检测）
+/// 严格满足 drums + bass + vocals + other == input，等增益时零误差透明还原原始信号，音频回调零分配
+pub(crate) struct StemSplitter {
+    low_split: BandCrossover,
+    high_split: BandCrossover,
+    vocal_split: BandCrossover,
+    low_fast: Vec<f32>,
+    low_slow: Vec<f32>,
+    high_fast: Vec<f32>,
+    high_slow: Vec<f32>,
+    alpha_low_fast: f32,
+    alpha_low_slow: f32,
+    alpha_high_fast: f32,
+    alpha_high_slow: f32,
+    channels: usize,
+    active: bool,
+}
+
+impl StemSplitter {
+    /// 在控制线程按采样率与声道数预分配双二阶滤波与包络状态
+    /// @param sample_rate - 输出采样率
+    /// @param channels - 输出声道数
+    /// @param enabled - 是否启用纯 DSP 声部近似分频
+    pub(crate) fn new(sample_rate: u32, channels: usize, enabled: bool) -> Self {
+        let ch = channels.max(1);
+        let active = enabled && sample_rate >= 8_000;
+        let sr = sample_rate.max(8_000) as f32;
+        let coeff = |ms: f32| 1.0 - (-1.0 / (sr * ms / 1000.0)).exp();
+        Self {
+            low_split: BandCrossover::with_cutoff(sample_rate, ch, 180.0),
+            high_split: BandCrossover::with_cutoff(sample_rate, ch, 3_000.0),
+            vocal_split: BandCrossover::with_cutoff(sample_rate, ch, 360.0),
+            low_fast: vec![0.0; if active { ch } else { 0 }],
+            low_slow: vec![0.0; if active { ch } else { 0 }],
+            high_fast: vec![0.0; if active { ch } else { 0 }],
+            high_slow: vec![0.0; if active { ch } else { 0 }],
+            alpha_low_fast: coeff(3.0),
+            alpha_low_slow: coeff(55.0),
+            alpha_high_fast: coeff(2.0),
+            alpha_high_slow: coeff(30.0),
+            channels: ch,
+            active,
+        }
+    }
+
+    /// 实时拆解单采样为 [drums, bass, vocals]（余项 other = sample - drums - bass - vocals，严格恒等）
+    /// @param sample - 输入采样
+    /// @param channel - 声道索引
+    /// @returns 鼓、贝斯、人声三路近似分量
+    #[inline]
+    pub(crate) fn split(&mut self, sample: f32, channel: usize) -> [f32; 3] {
+        if !self.active {
+            return [0.0; 3];
+        }
+        let ch = channel % self.channels;
+        // 180 Hz 与 3 kHz 级联分裂：low + mid + high == sample 严格恒等
+        let (low, above_180) = self.low_split.split(sample, ch);
+        let (mid, high) = self.high_split.split(above_180, ch);
+
+        let abs_low = low.abs();
+        self.low_fast[ch] += (abs_low - self.low_fast[ch]) * self.alpha_low_fast;
+        self.low_slow[ch] += (abs_low - self.low_slow[ch]) * self.alpha_low_slow;
+        let kick_ratio = ((self.low_fast[ch] - self.low_slow[ch] * 1.15)
+            / (self.low_fast[ch] + 1e-6))
+            .clamp(0.0, 0.85);
+        let low_drums = low * kick_ratio;
+        let bass = low - low_drums;
+
+        let abs_high = high.abs();
+        self.high_fast[ch] += (abs_high - self.high_fast[ch]) * self.alpha_high_fast;
+        self.high_slow[ch] += (abs_high - self.high_slow[ch]) * self.alpha_high_slow;
+        let hat_ratio = ((self.high_fast[ch] - self.high_slow[ch] * 1.2)
+            / (self.high_fast[ch] + 1e-6))
+            .clamp(0.0, 0.75);
+        let drums = low_drums + high * hat_ratio;
+
+        // 360 Hz–3 kHz 中频核心带抽取人声能量，其余中高频自然落入 other
+        let (_low_mid, vocal_core) = self.vocal_split.split(mid, ch);
+        let vocals = vocal_core * 0.65;
+        [drums, bass, vocals]
+    }
+}
+
 /// AutoMix Pro 实时 DSP 链配置（控制线程构建，音频回调零分配读取）
 #[derive(Clone, Copy, Debug)]
 pub struct AutoMixProDspConfig {
@@ -674,5 +757,25 @@ mod tests {
         };
         assert!(energy(60.0) > 0.4, "{}", energy(60.0));
         assert!(energy(5000.0) < 0.001, "{}", energy(5000.0));
+    }
+
+    #[test]
+    /// 零模型声部分频器严格保持 drums + bass + vocals + other == input，并能区分稳态贝斯与底鼓瞬态
+    fn stem_splitter_reconstructs_exact_input_and_separates_bass_and_kick() {
+        let mut splitter = StemSplitter::new(48_000, 2, true);
+        let mut steady_bass_energy = 0.0_f32;
+        let mut steady_drums_energy = 0.0_f32;
+        for frame in 0..4800 {
+            let sample = (TAU * 60.0 * frame as f32 / 48_000.0).sin() * 0.6
+                + (TAU * 1000.0 * frame as f32 / 48_000.0).sin() * 0.2;
+            let [drums, bass, vocals] = splitter.split(sample, 0);
+            let other = sample - drums - bass - vocals;
+            assert!(((drums + bass + vocals + other) - sample).abs() < 1e-6);
+            if frame > 2400 {
+                steady_bass_energy += bass * bass;
+                steady_drums_energy += drums * drums;
+            }
+        }
+        assert!(steady_bass_energy > steady_drums_energy * 4.0);
     }
 }

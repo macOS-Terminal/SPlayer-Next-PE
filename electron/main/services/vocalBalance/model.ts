@@ -5,28 +5,49 @@ import { playerLog } from "@main/utils/logger";
 import { isPackaged, resourcesRoot } from "@main/utils/runtime";
 
 export type VocalSeparator = ReturnType<typeof createVocalSeparator>;
+export type VocalWorkerBackend = "unknown" | "cpu" | "gpu";
+
+export interface VocalSeparatorOptions {
+  /** 覆盖 ORT 算子内并行线程数 */
+  intraThreads?: number;
+  /** 是否开启 ORT 自旋等待 */
+  allowSpinning?: boolean;
+  /** 收到子进程上报推理后端（cpu/gpu）时的回调 */
+  onBackendDetected?: (backend: VocalWorkerBackend) => void;
+}
 
 /**
  * 创建可中断的独立推理进程，在同一进程上连续提交播放窗口
  * @param modelDirectory - 已校验的模型和动态库目录
+ * @param options - 线程数、自旋开关与后端探测回调
  * @returns 一次处理一个窗口的分离器
  */
-export const createVocalSeparator = (modelDirectory: string) => {
+export const createVocalSeparator = (
+  modelDirectory: string,
+  options: VocalSeparatorOptions = {},
+) => {
   const binary = process.platform === "win32" ? "vocal-worker.exe" : "vocal-worker";
   const root =
     isPackaged() || process.env.SPLAYER_RESOURCES_PATH
       ? join(resourcesRoot(), "native")
       : resolve(process.env.CARGO_TARGET_DIR ?? "target", "release");
-  const env =
-    process.platform === "win32"
-      ? { ...process.env, PATH: `${modelDirectory};${process.env.PATH ?? ""}` }
-      : process.env;
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (process.platform === "win32") {
+    env.PATH = `${modelDirectory};${process.env.PATH ?? ""}`;
+  }
+  if (options.intraThreads != null) {
+    env.VOCAL_INTRA_THREADS = String(options.intraThreads);
+  }
+  if (options.allowSpinning != null) {
+    env.VOCAL_SPINNING = options.allowSpinning ? "1" : "0";
+  }
   const child = spawn(join(root, binary), [modelDirectory], {
     windowsHide: true,
     cwd: modelDirectory,
     env,
   });
   let lowPriority = false;
+  let backend: VocalWorkerBackend = "unknown";
   let receiveBuf = new Uint8Array(0);
   let expectedBytes = 0;
   let received = 0;
@@ -64,7 +85,19 @@ export const createVocalSeparator = (modelDirectory: string) => {
   child.on("error", () => stop(new Error("人声分离进程异常")));
   child.stdin.on("error", stop);
   child.stdout.on("error", stop);
-  child.stderr.on("data", (chunk: Buffer) => playerLog.warn("人声分离", chunk.toString().trim()));
+  child.stderr.on("data", (chunk: Buffer) => {
+    const text = chunk.toString().trim();
+    if (!text) return;
+    for (const line of text.split(/\r?\n/)) {
+      const match = line.match(/\[vocal-worker\]\s+ready\s+backend=(cpu|gpu)/);
+      if (match) {
+        backend = match[1] as VocalWorkerBackend;
+        options.onBackendDetected?.(backend);
+        continue;
+      }
+      if (line.trim()) playerLog.warn("人声分离", line.trim());
+    }
+  });
   child.on("exit", (code, signal) => stop(new Error(`人声分离进程已退出 (${signal ?? code})`)));
   child.stdout.on("data", (chunk: Buffer) => {
     if (!pending || received + chunk.length > expectedBytes)
@@ -80,6 +113,12 @@ export const createVocalSeparator = (modelDirectory: string) => {
   });
 
   return {
+    /** 当前进程是否正在推理中 */
+    isBusy: () => Boolean(pending),
+    /** 当前进程是否已退出或关闭 */
+    isClosed: () => Boolean(closed),
+    /** 返回已探测到的推理后端 */
+    getBackend: () => backend,
     /**
      * 分离一个可包含重叠上下文的立体声窗口
      * @param pcm - 44.1 kHz 交错双声道采样

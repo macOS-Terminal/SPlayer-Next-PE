@@ -164,23 +164,48 @@ export const useCoverBottomLuminance = (coverSrc: MaybeRefOrGetter<string>) => {
         darkTintRgb.value = cached.darkTintRgb;
         return;
       }
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.decoding = "async";
-      img.onload = () => {
+      /**
+       * 应用封面采样结果并更新缓存
+       * @param image - 已解码的封面图像元素
+       */
+      const applySample = (image: HTMLImageElement): void => {
         if (token !== requestToken) return;
-        const measured = measureCoverTone(img);
+        const measured = measureCoverTone(image);
         cacheSample(src, measured);
         luminance.value = measured.luminance;
         overallLuminance255.value = measured.overallLuminance255;
         darkTintRgb.value = measured.darkTintRgb;
       };
-      img.onerror = () => {
+      /** 采样失败时回退至默认暗场参数 */
+      const useDefault = (): void => {
         if (token !== requestToken) return;
         luminance.value = DEFAULT_LUMINANCE;
         overallLuminance255.value = null;
         darkTintRgb.value = DEFAULT_DARK_TINT_RGB;
       };
+      /** 无 CORS 头的封面源由主进程代理取字节转成同源 data URL 后再采样 */
+      const sampleViaHost = (): void => {
+        const fetchDataUrl = window.api?.albumCovers?.fetchDataUrl;
+        if (!fetchDataUrl) {
+          useDefault();
+          return;
+        }
+        void fetchDataUrl(src).then((dataUrl) => {
+          if (token !== requestToken || !dataUrl) {
+            useDefault();
+            return;
+          }
+          const proxy = new Image();
+          proxy.onload = () => applySample(proxy);
+          proxy.onerror = () => useDefault();
+          proxy.src = dataUrl;
+        });
+      };
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.decoding = "async";
+      img.onload = () => applySample(img);
+      img.onerror = () => sampleViaHost();
       img.src = src;
     },
     { immediate: true },

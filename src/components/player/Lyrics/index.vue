@@ -75,7 +75,9 @@ defineExpose({
     :lyric-lines="props.lyricLines"
     :initial-time="props.initialTime"
     :playing="props.playing"
-    :align-position="settings.lyric.alignPosition"
+    :align-position="
+      props.portrait ? Math.min(settings.lyric.alignPosition, 0.22) : settings.lyric.alignPosition
+    "
     :word-fade-width="settings.lyric.wordFadeWidth"
     :hide-passed-lines="settings.lyric.hidePassedLines"
     :enable-blur="props.enableBlur ?? settings.lyric.enableBlur"
@@ -101,7 +103,9 @@ defineExpose({
     :lyric-lines="props.lyricLines"
     :initial-time="props.initialTime"
     :playing="props.playing"
-    :align-position="settings.lyric.alignPosition"
+    :align-position="
+      props.portrait ? Math.min(settings.lyric.alignPosition, 0.22) : settings.lyric.alignPosition
+    "
     :word-fade-width="settings.lyric.wordFadeWidth"
     :spring-config="springConfig"
     :alignment="settings.lyric.alignment"

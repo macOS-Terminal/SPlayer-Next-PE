@@ -10,7 +10,7 @@ use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
 use crate::dsp::transition_mix::{
     level_curve, soft_clip, stem_gains, AutoMixProDspConfig, BandCrossover, KickSplit, MixCurve,
-    ProBarLoop, ProSweepFilter, ProTempoDelay, TransitionTailFx,
+    ProBarLoop, ProSweepFilter, ProTempoDelay, StemSplitter, TransitionTailFx,
 };
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
@@ -57,6 +57,8 @@ struct TransitionCommand {
     pro_sweep: ProSweepFilter,
     pro_loop: ProBarLoop,
     pro_delay: ProTempoDelay,
+    pro_stems_a: StemSplitter,
+    pro_stems_b: StemSplitter,
     gain_smooth_alpha: f32,
     sample_rate: u32,
     real_audio: bool,
@@ -222,6 +224,8 @@ impl TransitionControl {
                 Some(cfg) => ProTempoDelay::new(sample_rate, ch, cfg.delay_ms, cfg.delay_wet > 0.0),
                 None => ProTempoDelay::new(sample_rate, ch, 250.0, false),
             },
+            pro_stems_a: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
+            pro_stems_b: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
             gain_smooth_alpha: if sample_rate >= 8_000 {
                 1.0 - (-1.0 / (sample_rate as f32 * 0.004)).exp()
             } else {
@@ -535,8 +539,15 @@ impl TransitionSource {
             let g = &transition.smoothed_gains;
             let mut mixed = sample * g[0][3] * transition.levels[0];
             if transition.command.envelopes.is_some() {
+                let fallback_stems = if transition.command.real_audio
+                    && transition.command.pro_dsp.is_some()
+                {
+                    transition.command.pro_stems_a.split(sample, channel_idx)
+                } else {
+                    stems_a
+                };
                 for index in 0..3 {
-                    mixed += stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
+                    mixed += fallback_stems[index] * (g[0][index] - g[0][3]) * transition.levels[0];
                 }
             }
             return Some(soft_clip(mixed));
@@ -628,13 +639,16 @@ impl TransitionSource {
             }
         }
         let g = &transition.smoothed_gains;
-        let mut mixed = if transition.command.real_audio
-            && transition.command.envelopes.is_none()
-            && !cancel_requested
-        {
-            if let Some(pro) = transition.command.pro_dsp {
-                // AutoMix Pro 实时链：ios27_pro 取消全局低通改用 150Hz Sub-Bass Swap + 人声安全节拍微循环；
-                // ios26 / ios27 启用对应斜率的低通滤波扫频
+        let use_pro_stems = transition.command.real_audio
+            && transition.command.pro_dsp.is_some()
+            && transition.command.envelopes.is_some()
+            && !cancel_requested;
+        let mut active_stems_a = stems_a;
+        let mut active_stems_b = stems_b;
+        let mut effective_a = sample;
+        let mut mixed = if transition.command.real_audio && !cancel_requested {
+            if use_pro_stems {
+                // AutoMix Pro Section 6 声部错开交接：先经人声安全微循环与预设扫频，再用零模型四声部分频器交由 8 包络与 150Hz KickSplit 混音
                 let looped_a = transition
                     .command
                     .pro_loop
@@ -642,42 +656,61 @@ impl TransitionSource {
                 if frame_start {
                     transition.command.pro_sweep.update(progress_now);
                 }
-                let swept_a = transition.command.pro_sweep.process(looped_a, channel_idx);
-                if pro.sub_bass_swap {
-                    let (low_a, high_a) = transition.command.crossover_a.split(swept_a, channel_idx);
+                effective_a = transition.command.pro_sweep.process(looped_a, channel_idx);
+                active_stems_a = transition.command.pro_stems_a.split(effective_a, channel_idx);
+                active_stems_b = transition.command.pro_stems_b.split(b, channel_idx);
+                effective_a * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+            } else if transition.command.envelopes.is_none() {
+                if let Some(pro) = transition.command.pro_dsp {
+                    // AutoMix Pro 无包络兜底：ios27_pro 150Hz Sub-Bass Swap + 微循环，ios26/ios27 低通扫频
+                    let looped_a = transition
+                        .command
+                        .pro_loop
+                        .process(sample, channel_idx, progress_now);
+                    if frame_start {
+                        transition.command.pro_sweep.update(progress_now);
+                    }
+                    let swept_a = transition.command.pro_sweep.process(looped_a, channel_idx);
+                    if pro.sub_bass_swap {
+                        let (low_a, high_a) =
+                            transition.command.crossover_a.split(swept_a, channel_idx);
+                        let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
+                        let depth = pro.sub_bass_depth.clamp(0.0, 1.0);
+                        let low_out_p = ((progress_now - 0.14) / 0.36).clamp(0.0, 1.0);
+                        let low_in_p = ((progress_now - 0.48) / 0.36).clamp(0.0, 1.0);
+                        let swap_a = (low_out_p * FRAC_PI_2).cos();
+                        let swap_b = (low_in_p * FRAC_PI_2).sin();
+                        let low_a_gain = g[0][3] * (1.0 - depth) + swap_a * depth;
+                        let low_b_gain = g[1][3] * (1.0 - depth) + swap_b * depth;
+                        (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
+                            + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+                    } else {
+                        swept_a * g[0][3] * transition.levels[0]
+                            + b * g[1][3] * transition.levels[1]
+                    }
+                } else {
+                    // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
+                    let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
                     let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
-                    let depth = pro.sub_bass_depth.clamp(0.0, 1.0);
-                    let low_out_p = ((progress_now - 0.14) / 0.36).clamp(0.0, 1.0);
-                    let low_in_p = ((progress_now - 0.48) / 0.36).clamp(0.0, 1.0);
-                    let swap_a = (low_out_p * FRAC_PI_2).cos();
-                    let swap_b = (low_in_p * FRAC_PI_2).sin();
-                    let low_a_gain = g[0][3] * (1.0 - depth) + swap_a * depth;
-                    let low_b_gain = g[1][3] * (1.0 - depth) + swap_b * depth;
+                    let low_out_p = ((progress_now - 0.12) / 0.44).clamp(0.0, 1.0);
+                    let low_in_p = ((progress_now - 0.44) / 0.44).clamp(0.0, 1.0);
+                    let low_a_gain = (low_out_p * FRAC_PI_2).cos();
+                    let low_b_gain = (low_in_p * FRAC_PI_2).sin();
                     (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
                         + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
-                } else {
-                    swept_a * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
                 }
             } else {
-                // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
-                let (low_a, high_a) = transition.command.crossover_a.split(sample, channel_idx);
-                let (low_b, high_b) = transition.command.crossover_b.split(b, channel_idx);
-                let low_out_p = ((progress_now - 0.12) / 0.44).clamp(0.0, 1.0);
-                let low_in_p = ((progress_now - 0.44) / 0.44).clamp(0.0, 1.0);
-                let low_a_gain = (low_out_p * FRAC_PI_2).cos();
-                let low_b_gain = (low_in_p * FRAC_PI_2).sin();
-                (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
-                    + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+                sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
             }
         } else {
             sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
         };
         if transition.command.envelopes.is_some() {
             for index in 0..3 {
-                mixed += stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
-                mixed += stems_b[index] * (g[1][index] - g[1][3]) * transition.levels[1];
+                mixed += active_stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
+                mixed += active_stems_b[index] * (g[1][index] - g[1][3]) * transition.levels[1];
             }
-            mixed += transition.command.kick.low(stems_b[0], channel_idx)
+            mixed += transition.command.kick.low(active_stems_b[0], channel_idx)
                 * (g[1][4] - g[1][0])
                 * transition.levels[1];
         }
@@ -693,7 +726,7 @@ impl TransitionSource {
                 (0.18, 0.0)
             };
             let fx_source = if transition.command.envelopes.is_some() {
-                raw_sample - stems_a[0] - stems_a[1] - stems_a[2]
+                effective_a - active_stems_a[0] - active_stems_a[1] - active_stems_a[2]
             } else {
                 raw_sample
             };

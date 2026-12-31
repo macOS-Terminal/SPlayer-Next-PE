@@ -458,6 +458,7 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
     },
     albumCovers: {
       get: (track) => callBridge(bridge, "albumCovers:get", [track], () => []),
+      fetchDataUrl: (url) => callBridge(bridge, "albumCovers:fetchDataUrl", [url], () => null),
     },
     matugen: {
       read: () => callBridge(bridge, "matugen:read", [], () => null),

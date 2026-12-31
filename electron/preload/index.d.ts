@@ -114,6 +114,7 @@ declare global {
       };
       albumCovers: {
         get: (track: Track) => Promise<AlbumCoverOption[]>;
+        fetchDataUrl: (url: string) => Promise<string | null>;
       };
       matugen: {
         read: (custom?: string) => Promise<{ color: string; path: string } | null>;

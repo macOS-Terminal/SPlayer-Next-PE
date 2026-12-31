@@ -1339,7 +1339,7 @@
     },
     "enableExcludeLyrics": {
       "label": "Enable Lyric Exclusion",
-      "description": "Strip metadata lines (e.g. lyricist, composer, arranger, producer) from the head and tail of the lyrics"
+      "description": "Strip opening Title - Artist headers and metadata lines (lyricist, composer, arranger, producer) from lyrics"
     },
     "excludeLyricsRules": {
       "label": "Custom Rules",

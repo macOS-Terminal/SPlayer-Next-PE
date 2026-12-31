@@ -282,9 +282,9 @@ const {
           class="max-w-full tracking-[0.1px]"
           :class="
             props.mini
-              ? 'apple-title-weight py-0 leading-[1.2] text-[clamp(15px,min(4.1vw,1.92vh),22px)] text-white/[0.96]'
+              ? 'apple-title-weight py-0 leading-[1.2] text-[clamp(15px,min(3.9vw,1.82vh),20px)] text-white/[0.96]'
               : props.portrait
-                ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(19px,min(5.3vw,2.5vh),29px)] text-white/[0.96]'
+                ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(18px,min(4.7vw,2.15vh),24px)] text-white/[0.96]'
                 : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(13px,2.5vh,25px)] text-white/[0.96]'
           "
         >
@@ -305,9 +305,9 @@ const {
           class="apple-artist-label w-full min-w-0 tracking-[0.1px]"
           :class="
             props.mini
-              ? 'apple-artist-label--mini mt-[1.5px] font-normal leading-[1.2] text-[clamp(13.5px,min(3.7vw,1.72vh),19.5px)]'
+              ? 'apple-artist-label--mini mt-[1.5px] font-normal leading-[1.2] text-[clamp(13px,min(3.4vw,1.54vh),17px)]'
               : props.portrait
-                ? 'apple-artist-label--portrait mt-[2px] font-normal leading-[1.24] text-[clamp(17px,min(4.8vw,2.25vh),26px)]'
+                ? 'apple-artist-label--portrait mt-[2px] font-normal leading-[1.24] text-[clamp(15.5px,min(4.1vw,1.82vh),21px)]'
                 : 'mt-[2px] font-normal leading-[1.24] text-[clamp(11.5px,2.18vh,22px)]'
           "
         >
@@ -333,7 +333,7 @@ const {
         class="shrink-0 flex items-center"
         :class="
           props.portrait
-            ? 'gap-[clamp(14px,5.0vw,26px)] -mr-[4px]'
+            ? 'gap-[clamp(14px,4.6vw,22px)] -mr-[4px]'
             : 'gap-[clamp(8px,1.7vw,24px)] -mr-[4px]'
         "
       >
@@ -351,7 +351,7 @@ const {
             :active="fav.isLiked(displayTrack)"
             :class="
               props.portrait
-                ? 'size-[clamp(20px,min(6.4vw,2.9vh),32px)]'
+                ? 'size-[clamp(19px,min(5.1vw,2.35vh),26px)]'
                 : 'size-[clamp(16px,2.95vh,30px)]'
             "
           >
@@ -389,7 +389,7 @@ const {
                 viewBox="0 0 24 24"
                 :class="
                   props.portrait
-                    ? 'size-[clamp(20px,min(6.4vw,2.9vh),32px)]'
+                    ? 'size-[clamp(19px,min(5.1vw,2.35vh),26px)]'
                     : 'size-[clamp(16px,2.95vh,30px)]'
                 "
                 fill="currentColor"
@@ -463,7 +463,7 @@ const {
         class="grid grid-cols-[1fr_auto_1fr] items-center"
         :class="
           props.portrait
-            ? 'min-h-[18px] mt-[clamp(6px,1.0vh,11px)]'
+            ? 'min-h-[18px] mt-[clamp(5px,0.9vh,10px)]'
             : 'min-h-[clamp(13px,1.9vh,20px)] mt-[clamp(2px,0.5vh,6px)]'
         "
       >
@@ -471,7 +471,7 @@ const {
           class="apple-time-label justify-self-start text-left cursor-pointer select-none"
           :class="
             props.portrait
-              ? 'apple-time-label--portrait text-[clamp(12px,min(3.25vw,1.5vh),17px)]'
+              ? 'apple-time-label--portrait text-[clamp(11px,min(2.85vw,1.32vh),14.5px)]'
               : 'text-[clamp(8.5px,1.46vh,15px)]'
           "
           @click="toggleTimeFormat"
@@ -486,7 +486,7 @@ const {
           class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
           :class="[
             props.portrait
-              ? 'text-[clamp(12px,min(3.25vw,1.5vh),17px)] font-medium'
+              ? 'text-[clamp(11px,min(2.85vw,1.32vh),14.5px)] font-medium'
               : 'text-[clamp(8.5px,1.46vh,15px)] font-medium',
             status.transitioning
               ? 'overflow-hidden cursor-default px-[6px] py-[2px] rounded-[4px]'
@@ -523,7 +523,7 @@ const {
                 class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none opacity-[0.82]"
                 :class="
                   props.portrait
-                    ? 'h-[clamp(16px,min(4.8vw,2.2vh),24px)]'
+                    ? 'h-[clamp(16px,min(4.4vw,1.98vh),22px)]'
                     : 'h-[clamp(11px,2.2vh,23px)]'
                 "
               />
@@ -553,7 +553,7 @@ const {
           class="apple-time-label justify-self-end text-right cursor-pointer select-none"
           :class="
             props.portrait
-              ? 'apple-time-label--portrait text-[clamp(12px,min(3.25vw,1.5vh),17px)]'
+              ? 'apple-time-label--portrait text-[clamp(11px,min(2.85vw,1.32vh),14.5px)]'
               : 'text-[clamp(8.5px,1.46vh,15px)]'
           "
           @click="toggleTimeFormat"
@@ -564,14 +564,14 @@ const {
       </div>
     </div>
 
-    <!-- 竖屏播放控制（精确按 SVG 墨迹占比对齐 iPhone 官方 22.3% / 50% / 77.7% 锚点与进度条-音量条中点 cy=73.5%） -->
+    <!-- 竖屏播放控制（对齐正版 iOS 27 iPhone 26% / 50% / 74% 水平锚点与 cy≈75.5% 纵向中点，切歌高度为暂停键的 ~66%） -->
     <div
       v-if="!props.headerOnly && props.portrait"
       class="flex items-center justify-center text-white"
-      :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1 pb-[clamp(8px,1.8vh,20px)]'"
+      :class="props.controlsOnly && !props.spread ? 'py-0.5' : 'flex-1'"
     >
       <div
-        class="grid grid-cols-3 items-center justify-items-center w-[82vw] max-w-[480px] mx-auto"
+        class="grid grid-cols-3 items-center justify-items-center w-[72vw] max-w-[420px] mx-auto"
       >
         <SButton
           type="cover"
@@ -581,18 +581,18 @@ const {
           :disabled="!hasTrack || fmMode"
           @click="player.prevTrack()"
         >
-          <IconSpAmRewind class="size-[clamp(56px,min(16.7vw,7.45vh),90px)]" />
+          <IconSpAmRewind class="size-[clamp(48px,min(14.5vw,6.45vh),72px)]" />
         </SButton>
         <SButton
           type="cover"
           variant="text"
           size="auto"
-          class="p-1.5 transition-transform duration-150 active:scale-90"
+          class="p-1 transition-transform duration-150 active:scale-90"
           :disabled="!hasTrack && !isLoading"
           @click="player.togglePlay()"
         >
-          <SLoading v-if="isLoading" class="size-[clamp(34px,min(10.8vw,5.0vh),56px)]" />
-          <SIconSwap v-else :active="isPlaying" class="size-[clamp(34px,min(10.8vw,5.0vh),56px)]">
+          <SLoading v-if="isLoading" class="size-[clamp(34px,min(9.5vw,4.35vh),48px)]" />
+          <SIconSwap v-else :active="isPlaying" class="size-[clamp(34px,min(9.5vw,4.35vh),48px)]">
             <template #on>
               <svg viewBox="0 0 38 38" class="w-full h-full" fill="currentColor" aria-hidden="true">
                 <rect x="5.4" y="0.6" width="10.8" height="36.8" rx="4.2" />
@@ -610,15 +610,15 @@ const {
           :disabled="!hasTrack"
           @click="player.nextTrack()"
         >
-          <IconSpAmForward class="size-[clamp(56px,min(16.7vw,7.45vh),90px)]" />
+          <IconSpAmForward class="size-[clamp(48px,min(14.5vw,6.45vh),72px)]" />
         </SButton>
       </div>
     </div>
 
-    <!-- 横屏播放控制（1:1 复刻正版 iPadOS 26/27：激活态随机/循环为无底托纯白高亮裸图标，紧贴音质铭牌下方 ~1.85% 间距并适配高 DPI） -->
+    <!-- 横屏播放控制（1:1 复刻正版 iPadOS 26/27：激活态随机/循环为无底托纯白高亮裸图标，紧贴音质铭牌下方 ~1.05% 间距并适配高 DPI） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(8px,1.65vh,18px)] px-[clamp(3px,0.9vw,14px)] flex items-center justify-between text-white"
+      class="mt-[clamp(3px,0.85vh,9px)] px-[clamp(3px,0.9vw,14px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"
@@ -653,7 +653,7 @@ const {
         type="cover"
         variant="text"
         size="auto"
-        class="shrink-0 p-0.5 inline-flex items-center justify-center text-white transition-transform duration-150 active:scale-90"
+        class="shrink-0 p-0 inline-flex items-center justify-center text-white transition-transform duration-150 active:scale-90"
         :disabled="!hasTrack && !isLoading"
         @click="player.togglePlay()"
       >
@@ -710,8 +710,8 @@ const {
       :class="
         props.portrait
           ? [
-              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(4px,0.8vh,10px)]',
-              'gap-[clamp(13px,3.6vw,18px)]',
+              props.controlsOnly && !props.spread ? '' : 'mb-[clamp(2px,0.5vh,6px)]',
+              'gap-[clamp(11px,3.1vw,15px)]',
             ]
           : 'mt-[clamp(14px,3.9vh,39px)] gap-[clamp(8px,1.55vw,22px)]'
       "
@@ -855,7 +855,7 @@ const {
 }
 
 .apple-atmos-svg--portrait {
-  --atmos-h: clamp(11.5px, min(3.35vw, 1.56vh), 16.5px);
+  --atmos-h: clamp(11px, min(3.05vw, 1.42vh), 15px);
   height: var(--atmos-h);
   width: calc(var(--atmos-h) * 7.2977);
   transform: translateY(calc(var(--atmos-h) * 0.1));
@@ -895,7 +895,7 @@ const {
 }
 
 .apple-speaker--portrait {
-  --spk-h: clamp(14.5px, min(3.9vw, 1.8vh), 17px);
+  --spk-h: clamp(13px, min(3.4vw, 1.54vh), 16px);
 }
 
 .apple-speaker-low {
