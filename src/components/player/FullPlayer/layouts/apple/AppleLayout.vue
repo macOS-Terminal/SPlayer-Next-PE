@@ -130,14 +130,14 @@ const portraitBrightScrimStyle = computed(() => {
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(26px, 5.0vw, 80px)"
-    : "clamp(24px, 4.8vw, 72px)",
-  "--apple-right-inset": "clamp(16px, 2.8vw, 40px)",
+    ? "clamp(20px, 5.0vw, 110px)"
+    : "clamp(20px, 4.8vw, 96px)",
+  "--apple-right-inset": "clamp(16px, 2.8vw, 56px)",
   "--apple-col-w": landscapeImmersive.value
     ? "min(41.2vw, 58.6vh)"
     : "min(46vh, 36vw, max(150px, calc(100vh - var(--apple-controls-h) - clamp(90px, 14vh, 140px))))",
-  "--apple-imm-w": "calc(var(--apple-col-w) + clamp(10px, 1.3vw, 24px))",
-  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 260}px`,
+  "--apple-imm-w": "calc(var(--apple-col-w) + clamp(8px, 1.3vw, 32px))",
+  "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 240}px`,
 }));
 
 onBeforeUnmount(() => {
@@ -485,9 +485,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：消除底部多余空环，紧贴底缘保留克制安全区（AirPlay cy≈94.2%），左缘严格对齐 --apple-left-inset -->
+      <!-- 底栏：使用统一宽高比安全单位 --apple-u，确保任意窗口比例与 Windows 高 DPI 下隔空投送间隙及右下图标比例始终均衡 -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(14px,3.1vh,32px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(28px,5.2vh,52px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(10px,calc(var(--apple-u)*2.8),34px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,calc(var(--apple-u)*4.6),48px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -566,6 +566,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-root {
+  /* 统一宽高比安全缩放基准：1.42:1/16:10/16:9/21:9 下等价 1vh，窄高横屏（4:3、5:4、近方形）自动按宽收敛防按钮与间隙失衡 */
+  --apple-u: min(1vh, 0.72vw);
+  --apple-controls-bottom: clamp(44px, calc(var(--apple-u) * 11.8), 130px);
+  --apple-controls-top: calc(100vh - var(--apple-controls-bottom) - var(--apple-controls-h));
   --apple-stack-top: max(
     clamp(28px, 5.5vh, 56px),
     calc(
@@ -613,12 +617,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），左缘与底缘均由底层 100% 不透明动态封面渐进模糊无缝承接，杜绝渐进模糊区内漏出流体背景 */
+/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），底缘紧跟实时 --apple-controls-top 锚定，消除 Windows 高 DPI 与窄高比例下封面偏移或脱节 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
   width: var(--apple-imm-w);
-  height: min(68vh, calc(var(--apple-imm-w) * 1.12));
+  height: min(
+    74vh,
+    calc(var(--apple-imm-w) * 1.32),
+    max(54vh, calc(var(--apple-controls-top) + clamp(40px, calc(var(--apple-u) * 8.2), 96px)))
+  );
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -700,14 +708,16 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   mask-composite: intersect;
 }
 
-/* 不使用 isolation/transform/z-index，让内部滑条、歌手名与音质铭牌的 mix-blend-mode: plus-lighter 直接叠加到底层动态背景上 */
+/* 不使用 isolation/transform/z-index，让内部滑条、歌手名与音质铭牌的 mix-blend-mode: plus-lighter 直接叠加到底层动态背景上；统一以 bottom 定位避免冷启动高度未就绪时压到底栏隔空投送 */
 .landscape-controls-stage {
   position: absolute;
-  top: calc(var(--apple-stack-top) + var(--apple-col-w) + 3.2vh);
+  bottom: calc(
+    100vh - var(--apple-stack-top) - var(--apple-col-w) - 3.2vh - var(--apple-controls-h)
+  );
   left: var(--apple-left-inset);
   width: var(--apple-col-w);
   transition:
-    top 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 620ms cubic-bezier(0.22, 1, 0.36, 1),
     left 620ms cubic-bezier(0.22, 1, 0.36, 1),
     width 620ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -716,9 +726,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   left: calc(50vw - var(--apple-col-w) / 2);
 }
 
-/* 严格对齐正版 iPadOS 左栏播控纵坐标（歌名 cy≈62%、进度条 cy≈69.5%、暂停键 cy≈78%、音量 cy≈86%、AirPlay cy≈94.2%，上下间隙对称无多余空环） */
+/* 纯 CSS bottom 锚定播控区与底栏隔空投送间距，跨比例及 Windows 100%–200% 高 DPI 绝不偏移或重叠 */
 .landscape-controls-stage[data-immersive="true"] {
-  top: calc(100vh - clamp(62px, 13.4vh, 136px) - var(--apple-controls-h));
+  bottom: var(--apple-controls-bottom);
 }
 
 [data-reduced-motion="true"] {

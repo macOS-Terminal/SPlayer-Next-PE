@@ -136,6 +136,21 @@ struct RetiredSource {
     _intro_frame: Vec<f32>,
 }
 
+/// 切歌后继续自然消散的 outgoing 余韵（扩散尾音 + 拍同步回声）
+/// 固件 `transitionPlaybackEndState` 在 `endTime` 提交下一曲，尾韵属于切歌后的
+/// 输出来，不再拖延播放状态切换。
+struct OutgoingWash {
+    tail_fx: TransitionTailFx,
+    pro_delay: ProTempoDelay,
+    wet_scale: f32,
+    delay_scale: f32,
+    fade_progress: f64,
+    fade_samples: u64,
+    overlap_end: f32,
+    elapsed: u64,
+    channels: usize,
+}
+
 /// 控制线程向同一条输出流提交下一曲，并回收退役的读取器
 #[derive(Clone)]
 pub struct TransitionControl {
@@ -296,6 +311,8 @@ pub struct TransitionSource {
     output_frame: [f32; 2],
     active: Box<DecoderSampleReader>,
     transition: Option<ActiveTransition>,
+    /// 切歌完成、尚未消散完的 outgoing 尾韵
+    wash: Option<OutgoingWash>,
     control: TransitionControl,
     channels: u64,
     energy_window_samples: u64,
@@ -324,6 +341,7 @@ impl TransitionSource {
             output_frame: [0.0; 2],
             active: Box::new(DecoderSampleReader::new(shared)),
             transition: None,
+            wash: None,
             control: TransitionControl {
                 speed_ratio: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
                 commands: Arc::new(ArrayQueue::new(1)),
@@ -389,47 +407,56 @@ impl TransitionSource {
     /// @returns 下一条输出采样，全部播放完成时为空
     fn next_sample(&mut self) -> Option<f32> {
         if self.transition.is_none() {
-            if let Some(command) = self.control.commands.pop() {
-                let automix = command.auto_start_sample.is_some();
-                let passthrough = automix || command.gapless;
-                let head_index = if passthrough {
-                    command.intro_frame.len()
-                } else {
-                    0
-                };
-                self.speed_ratio = f64::from(f32::from_bits(
-                    self.control.speed_ratio.load(Ordering::Acquire),
-                ));
-                // 曲线在命令移动进过渡状态前按同一采样率建好，避免二次读取已移出的字段
-                let curve = MixCurve::new(command.sample_rate);
-                let mut next = ActiveTransition {
-                    command,
-                    elapsed: 0,
-                    faded: 0,
-                    timeline_elapsed: 0.0,
-                    fade_progress: 0.0,
-                    energy_sum: 0.0,
-                    energy_samples: 0,
-                    quiet_windows: 0,
-                    intro_scanned: 0,
-                    intro_done: passthrough,
-                    head_index,
-                    gains: [[1.0; 5], [0.0; 5]],
-                    smoothed_gains: [[1.0; 5], [0.0; 5]],
-                    levels: [1.0; 2],
-                    curve,
-                    last_a: [0.0; 8],
-                    eof_hold: 1.0,
-                    cancelling: 0,
-                    cancel_gains: [[1.0; 5], [0.0; 5]],
-                    cancel_levels: [1.0; 2],
-                };
-                next.command.next.begin_callback();
-                self.transition = Some(next);
+            // 新的过渡排队时丢弃上一条尾韵，避免两段尾韵叠加
+            if self.wash.is_some() && !self.control.commands.is_empty() {
+                self.wash = None;
+            }
+            if self.wash.is_none() {
+                if let Some(command) = self.control.commands.pop() {
+                    let automix = command.auto_start_sample.is_some();
+                    let passthrough = automix || command.gapless;
+                    let head_index = if passthrough {
+                        command.intro_frame.len()
+                    } else {
+                        0
+                    };
+                    self.speed_ratio = f64::from(f32::from_bits(
+                        self.control.speed_ratio.load(Ordering::Acquire),
+                    ));
+                    // 曲线在命令移动进过渡状态前按同一采样率建好，避免二次读取已移出的字段
+                    let curve = MixCurve::new(command.sample_rate);
+                    let mut next = ActiveTransition {
+                        command,
+                        elapsed: 0,
+                        faded: 0,
+                        timeline_elapsed: 0.0,
+                        fade_progress: 0.0,
+                        energy_sum: 0.0,
+                        energy_samples: 0,
+                        quiet_windows: 0,
+                        intro_scanned: 0,
+                        intro_done: passthrough,
+                        head_index,
+                        gains: [[1.0; 5], [0.0; 5]],
+                        smoothed_gains: [[1.0; 5], [0.0; 5]],
+                        levels: [1.0; 2],
+                        curve,
+                        last_a: [0.0; 8],
+                        eof_hold: 1.0,
+                        cancelling: 0,
+                        cancel_gains: [[1.0; 5], [0.0; 5]],
+                        cancel_levels: [1.0; 2],
+                    };
+                    next.command.next.begin_callback();
+                    self.transition = Some(next);
+                }
             }
         }
 
         let Some(transition) = &mut self.transition else {
+            if self.wash.is_some() {
+                return self.next_wash_sample();
+            }
             return self.active.next();
         };
         let source_position = self.active.source_sample_position();
@@ -891,11 +918,113 @@ impl TransitionSource {
         }
         transition.faded += 1;
         transition.fade_progress += self.speed_ratio;
+        let frame_done = transition.faded % self.channels == 0;
         let fade_done = transition.fade_progress >= transition.command.fade_samples as f64
-            && transition.faded % self.channels == 0;
+            && frame_done;
+        // 固件 `transitionPlaybackEndState`：outgoing 干声在 `endTime`
+        // （overlap 结束）归零，此时就必须提交下一曲；剩余 tail 只作为
+        // 切歌后的尾韵继续衰减，不阻塞播放状态切换。
+        let wash_switch = if frame_done
+            && transition.command.real_audio
+            && !transition.command.gapless
+            && !cancel_requested
+        {
+            let tail_ratio = transition
+                .command
+                .pro_dsp
+                .map(|cfg| cfg.outgoing_tail_ratio.clamp(0.0, 0.35))
+                .unwrap_or(0.0);
+            if tail_ratio > 0.005 {
+                let lead_ratio = transition.command.pro_preroll.lead_ratio();
+                let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
+                let switch_at = f64::from(overlap_end) * transition.command.fade_samples as f64;
+                (transition.fade_progress >= switch_at).then_some(overlap_end)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let out = soft_clip(mixed);
         if fade_done {
             self.finish_transition();
+        } else if let Some(overlap_end) = wash_switch {
+            self.switch_to_next_with_wash(overlap_end);
+        }
+        Some(out)
+    }
+
+    /// 在 `endTime` 提交下一曲，同时保留 outgoing 尾韵作为切歌后的衰减层
+    /// @param overlap_end - outgoing 干声归零时的总线进度
+    fn switch_to_next_with_wash(&mut self, overlap_end: f32) {
+        let Some(mut transition) = self.transition.take() else {
+            return;
+        };
+        transition.command.next.sync_position();
+        let old = std::mem::replace(&mut self.active, transition.command.next);
+        let _ = self.control.retired.push(RetiredSource {
+            _reader: old,
+            _intro_frame: transition.command.intro_frame,
+        });
+        let (wet_scale, delay_scale) = if let Some(pro) = transition.command.pro_dsp {
+            (
+                pro.reverb_wet.max(0.08).clamp(0.0, 0.5),
+                pro.outgoing_delay_wet.max(pro.delay_wet).clamp(0.0, 0.5),
+            )
+        } else if transition.command.envelopes.is_some() {
+            (0.12, 0.0)
+        } else {
+            (0.18, 0.0)
+        };
+        self.wash = Some(OutgoingWash {
+            tail_fx: transition.command.tail_fx,
+            pro_delay: transition.command.pro_delay,
+            wet_scale,
+            delay_scale,
+            fade_progress: transition.fade_progress,
+            fade_samples: transition.command.fade_samples,
+            overlap_end,
+            elapsed: 0,
+            channels: self.channels as usize,
+        });
+        transition.command.completed.store(true, Ordering::Release);
+    }
+
+    /// 切歌后的尾韵输出：下一曲按正常满电平读取，扩散尾音与拍同步回声
+    /// 沿 `tail_ratio` 平滑衰减，尾段结束时自动释放。
+    fn next_wash_sample(&mut self) -> Option<f32> {
+        let decoded = self.active.next();
+        if self.control.cancel_requested.load(Ordering::Acquire) {
+            self.wash = None;
+            return decoded;
+        }
+        let speed = self.speed_ratio;
+        let Some(wash) = self.wash.as_mut() else {
+            return decoded;
+        };
+        let channels = wash.channels.max(1) as u64;
+        let channel_idx = (wash.elapsed % channels) as usize;
+        let progress =
+            (wash.fade_progress / wash.fade_samples.max(1) as f64).min(1.0) as f32;
+        let span = (1.0 - wash.overlap_end).max(1e-4);
+        let tail_local = ((progress - wash.overlap_end) / span).clamp(0.0, 1.0);
+        let tail_fade = (tail_local * FRAC_PI_2).cos().max(0.0);
+        let wash_out = wash
+            .tail_fx
+            .process(0.0, channel_idx, tail_fade * wash.wet_scale)
+            + wash
+                .pro_delay
+                .process(0.0, channel_idx, tail_fade * wash.delay_scale);
+        let out = soft_clip(decoded.unwrap_or(0.0) + wash_out);
+        wash.fade_progress += speed;
+        wash.elapsed += 1;
+        let done =
+            wash.fade_progress >= wash.fade_samples as f64 && wash.elapsed % channels == 0;
+        if done {
+            self.wash = None;
+        }
+        if decoded.is_none() && self.wash.is_none() {
+            return None;
         }
         Some(out)
     }

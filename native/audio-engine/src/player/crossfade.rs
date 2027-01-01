@@ -193,6 +193,13 @@ impl InnerPlayer {
                 .map(|cfg| f64::from(cfg.effect_lead_ratio.clamp(0.0, 0.5)))
                 .unwrap_or(0.0);
             let handover_secs = plan.duration * (1.0 - lead_ratio);
+            // outgoing 干声在 overlap 结束（endTime）归零，之后只有切歌后的尾韵；
+            // 因此当前曲音源只需覆盖到 endTime，不需要为尾段预留 A 曲时长。
+            let tail_ratio = plan
+                .pro_dsp
+                .map(|cfg| f64::from(cfg.outgoing_tail_ratio.clamp(0.0, 0.35)))
+                .unwrap_or(0.0);
+            let outgoing_secs = plan.duration * (1.0 - tail_ratio);
             // 区间判断已拒绝 NaN 与无穷，起点只参与可能放过 NaN 的比较，需单独校验
             ensure!(
                 plan.out_start.is_finite()
@@ -212,7 +219,7 @@ impl InnerPlayer {
                 "无效的混音声部包络"
             );
             if plan.out_start < self.position() + 0.25
-                || plan.out_start + plan.duration * f64::from(plan.rate) > current_end + 0.001
+                || plan.out_start + outgoing_secs * f64::from(plan.rate) > current_end + 0.001
                 || (plan.in_start - ready.start_position).abs() > 0.001
                 || handover_secs + 0.25 > next_remaining
             {

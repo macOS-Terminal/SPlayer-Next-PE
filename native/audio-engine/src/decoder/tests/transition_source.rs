@@ -743,3 +743,129 @@ fn gapless_queued_midframe_preserves_stereo_sample_continuity() {
     assert!(signals.completed.load(Ordering::Acquire));
     assert_eq!(source.next(), None);
 }
+
+/// 构造指定采样率的已处理单声道音源
+fn buffered_at(sample_rate: u32, samples: Vec<f32>) -> Arc<Shared> {
+    let shared = Shared::new(sample_rate, 1);
+    let count = samples.len() as u64;
+    shared.push_output(AudioChunk {
+        normalization_gain: 1.0,
+        stem_samples: None,
+        player_samples: samples,
+        fft_samples: Vec::new(),
+        source_sample_count: count,
+    });
+    shared.mark_output_eof();
+    shared
+}
+
+/// 构造仅启用 outgoing 释放尾段的 Pro 计划
+fn pro_tail_plan(fade_samples: u64, tail_ratio: f32) -> TransitionPlan {
+    TransitionPlan {
+        auto_start_sample: Some(0),
+        fade_samples,
+        pro_dsp: Some(AutoMixProDspConfig {
+            sub_bass_swap: false,
+            sub_bass_crossover_hz: 150.0,
+            sub_bass_depth: 0.0,
+            filter_sweep: false,
+            sweep_start_hz: 20_000.0,
+            sweep_end_hz: 12_000.0,
+            sweep_q: 0.707,
+            loop_enabled: false,
+            loop_beat_ms: 500.0,
+            loop_repetitions: 0,
+            reverb_wet: 0.2,
+            delay_wet: 0.1,
+            delay_ms: 250.0,
+            effect_lead_ratio: 0.0,
+            outgoing_tail_ratio: tail_ratio,
+            pre_roll_handoff_ratio: 0.0,
+            outgoing_delay_feedback: 0.32,
+            outgoing_delay_wet: 0.12,
+            outgoing_delay_ms: 250.0,
+        }),
+        ..Default::default()
+    }
+}
+
+/// 固件 `transitionPlaybackEndState`：切歌在 outgoing 干声归零的 endTime 提交，
+/// 不能等整段 tail 播完才切换播放状态。
+#[test]
+fn pro_tail_commits_track_switch_at_end_time_instead_of_tail_end() {
+    let sr = 48_000u32;
+    let fade = u64::from(sr) * 4;
+    let switch_at = fade * 3 / 4;
+    let mut source = TransitionSource::new(
+        buffered_at(sr, vec![0.5; sr as usize * 6]),
+        Arc::new(FftAnalyzer::new()),
+    );
+    let control = source.control();
+    let signals = control
+        .queue(buffered_at(sr, vec![0.35; sr as usize * 6]), pro_tail_plan(fade, 0.25))
+        .unwrap();
+    source.begin_callback();
+    let mut committed_at = None;
+    let mut count = 0u64;
+    while count < fade + 8 {
+        let _ = source.next();
+        count += 1;
+        let done = signals.completed.load(Ordering::Acquire);
+        if done && committed_at.is_none() {
+            committed_at = Some(count);
+        }
+        if count + 4 < switch_at {
+            assert!(
+                !done,
+                "track switched too early at sample {} (endTime {})",
+                count, switch_at
+            );
+        }
+    }
+    let at = committed_at.expect("transition never committed");
+    let delta = at as i64 - switch_at as i64;
+    assert!(
+        delta.abs() <= 4,
+        "commit at {} expected endTime {} (tail ends at {})",
+        at,
+        switch_at,
+        fade
+    );
+}
+
+/// 切歌之后 outgoing 余韵仍继续衰减，并且不会把正常播放的下一曲截断
+#[test]
+fn pro_tail_keeps_decaying_wash_after_switch() {
+    let sr = 48_000u32;
+    let fade = u64::from(sr) * 4;
+    let switch_at = fade * 3 / 4;
+    let tone: Vec<f32> = (0..sr as usize * 6)
+        .map(|i| (i as f32 / sr as f32 * 440.0 * std::f32::consts::TAU).sin() * 0.3)
+        .collect();
+    let mut source = TransitionSource::new(
+        buffered_at(sr, tone),
+        Arc::new(FftAnalyzer::new()),
+    );
+    let control = source.control();
+    let signals = control
+        .queue(buffered_at(sr, vec![0.0; sr as usize * 6]), pro_tail_plan(fade, 0.25))
+        .unwrap();
+    source.begin_callback();
+    let mut after_switch = Vec::new();
+    for index in 0..fade {
+        let sample = source.next().unwrap_or(0.0);
+        if index >= switch_at {
+            after_switch.push(sample);
+        }
+    }
+    assert!(signals.completed.load(Ordering::Acquire));
+    let rms = |lo: usize, hi: usize| -> f32 {
+        let seg = &after_switch[lo..hi.min(after_switch.len())];
+        (seg.iter().map(|v| v * v).sum::<f32>() / seg.len().max(1) as f32).sqrt()
+    };
+    // B 为静音，切歌后能听到的全部是 A 的尾韵，且逐步衰减
+    let early = rms(0, 4_800);
+    let late = rms(after_switch.len().saturating_sub(4_800), after_switch.len());
+    assert!(early > 1e-4, "wash missing after switch: {}", early);
+    assert!(late < early * 0.35, "wash does not decay: early={} late={}", early, late);
+}

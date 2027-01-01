@@ -1132,14 +1132,14 @@
       "none": "No transition",
       "crossfade": "Crossfade",
       "automix": "AutoMix",
-      "automixPro": "AutoMix Pro (Hi-Res Local DSP)"
+      "automixPro": "AutoMix Pro"
     },
     "automixProPreset": {
       "label": "AutoMix Pro Preset",
       "description": "Switch between beat-matching, sub-bass swap, and FX bridge profiles with native Hi-Res support",
-      "ios27Pro": "iOS 27 Pro (Ultimate, Recommended)",
-      "ios27": "iOS 27.3 (Enhanced FX Chain)",
-      "ios26": "iOS 26 (Classic Long Blend)"
+      "ios27Pro": "iOS 27 Pro",
+      "ios27": "iOS 27.3",
+      "ios26": "iOS 26"
     },
     "automixCrossfadeFallback": {
       "label": "Crossfade when mixing fails",

@@ -142,10 +142,10 @@ const lyricFontSize = computed(() => {
       ? settings.lyric.portraitFontSize
       : settings.lyric.fontSize;
   if (props.portrait) {
-    // 竖屏下对齐正版 iOS 27 iPhone Apple Music（min(8.2vw, 3.65vh)，430×932 约 34px，393×852 约 31.1px）
+    // 竖屏下 48 字号对齐正版 Apple Music（min(9.2vw, 4.35vh)，393×852 约 36.2px，430×932 约 39.6px）
     return settings.lyric.adaptiveFontSize
-      ? `clamp(22px, calc((${mainSize} / 48) * min(8.2vw, 3.65vh)), ${Math.round(mainSize * 1.15)}px)`
-      : `${Math.round(mainSize * 0.78)}px`;
+      ? `clamp(26px, calc((${mainSize} / 48) * min(9.2vw, 4.35vh)), ${Math.round(mainSize * 1.25)}px)`
+      : `${Math.round(mainSize * 0.88)}px`;
   }
   return settings.lyric.adaptiveFontSize
     ? `clamp(24px, calc(${mainSize} / 860 * 100vh), ${Math.round(mainSize * 1.15)}px)`
@@ -162,8 +162,8 @@ const lyricSubFontSize = computed(() => {
       : settings.lyric.translationFontSize;
   if (props.portrait) {
     return settings.lyric.adaptiveFontSize
-      ? `clamp(13px, calc((${subSize} / 24) * min(4.4vw, 2.08vh)), ${Math.round(subSize * 1.15)}px)`
-      : `${Math.round(subSize * 0.78)}px`;
+      ? `clamp(14px, calc((${subSize} / 24) * min(4.9vw, 2.35vh)), ${Math.round(subSize * 1.2)}px)`
+      : `${Math.round(subSize * 0.88)}px`;
   }
   return settings.lyric.adaptiveFontSize
     ? `max(12px, calc(${subSize} / 860 * 100vh))`

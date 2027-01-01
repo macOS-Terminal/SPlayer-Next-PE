@@ -83,7 +83,9 @@ let hasDrawnVideoFrame = false;
 let lastVideoDraw = 0;
 let resizeObserver: ResizeObserver | null = null;
 let observedCoverEl: HTMLElement | null = null;
+let observedControlsEl: HTMLElement | null = null;
 let coverTransitionCleanup: (() => void) | null = null;
+let viewportResizeCleanup: (() => void) | null = null;
 let observedVideoEl: HTMLVideoElement | null = null;
 let videoListenersCleanup: (() => void) | null = null;
 let boxWidth = 88;
@@ -98,25 +100,36 @@ let controlsTopRel = 0.6;
 /** 解析当前激活的动态封面视频元素 */
 const resolveActiveVideo = (): HTMLVideoElement | undefined => props.video ?? props.getVideo?.();
 
-/** 绑定或更新清晰封面舞台元素的尺寸与过渡监听，确保横屏模糊层始终与清晰封面像素对齐 */
+/** 绑定或更新清晰封面舞台与播控栏 DOM 的尺寸及过渡监听，确保横屏模糊层在窗口缩放、高 DPI 与播控栏高度变化后始终像素对齐 */
 const bindCoverElementObserver = (): void => {
   const nextEl = props.landscapeExtend ? (props.getCoverElement?.() ?? null) : null;
-  if (nextEl === observedCoverEl) return;
-  if (observedCoverEl && resizeObserver) {
-    resizeObserver.unobserve(observedCoverEl);
+  if (nextEl !== observedCoverEl) {
+    if (observedCoverEl && resizeObserver) {
+      resizeObserver.unobserve(observedCoverEl);
+    }
+    coverTransitionCleanup?.();
+    coverTransitionCleanup = null;
+    observedCoverEl = nextEl;
+    if (nextEl) {
+      resizeObserver?.observe(nextEl);
+      const onTransitionEnd = (e: TransitionEvent) => {
+        if (e.target !== nextEl) return;
+        syncCanvasSize();
+        drawOnce();
+      };
+      nextEl.addEventListener("transitionend", onTransitionEnd);
+      coverTransitionCleanup = () => nextEl.removeEventListener("transitionend", onTransitionEnd);
+    }
   }
-  coverTransitionCleanup?.();
-  coverTransitionCleanup = null;
-  observedCoverEl = nextEl;
-  if (nextEl) {
-    resizeObserver?.observe(nextEl);
-    const onTransitionEnd = (e: TransitionEvent) => {
-      if (e.target !== nextEl) return;
-      syncCanvasSize();
-      drawOnce();
-    };
-    nextEl.addEventListener("transitionend", onTransitionEnd);
-    coverTransitionCleanup = () => nextEl.removeEventListener("transitionend", onTransitionEnd);
+  const nextControls = props.landscapeExtend ? (props.getControlsElement?.() ?? null) : null;
+  if (nextControls !== observedControlsEl) {
+    if (observedControlsEl && resizeObserver) {
+      resizeObserver.unobserve(observedControlsEl);
+    }
+    observedControlsEl = nextControls;
+    if (nextControls) {
+      resizeObserver?.observe(nextControls);
+    }
   }
 };
 
@@ -402,7 +415,7 @@ const drawLandscapeExtendedFrame = (
   scratchCtx.drawImage(source, sx, sy, sw, sh, bufCoverX, bufCoverY, coverW, coverH);
 
   // 2. 优先直接取用 3:4 竖版动态封面/原图在 coverH 之下的真实底部像素，彻底替代提前截断与假镜像
-  const edgePadB = Math.min(shBuf - bufBottomY, Math.max(24, Math.round(ch * 0.24)));
+  const edgePadB = Math.min(shBuf - bufBottomY, Math.max(28, Math.round(ch * 0.28)));
   const remainSrcH = Math.max(0, srcH - (sy + sh));
   const realExtH =
     edgePadB > 0 && remainSrcH > 0.5 && sh > 0
@@ -870,6 +883,21 @@ onMounted(() => {
   });
   resizeObserver.observe(canvas);
   bindCoverElementObserver();
+  const onViewportResize = () => {
+    const r = canvas.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) {
+      boxWidth = r.width;
+      boxHeight = r.height;
+    }
+    syncCanvasSize();
+    drawOnce();
+  };
+  window.addEventListener("resize", onViewportResize);
+  window.visualViewport?.addEventListener("resize", onViewportResize);
+  viewportResizeCleanup = () => {
+    window.removeEventListener("resize", onViewportResize);
+    window.visualViewport?.removeEventListener("resize", onViewportResize);
+  };
   syncCanvasSize();
   syncPlayback();
 });
@@ -877,12 +905,15 @@ onMounted(() => {
 onBeforeUnmount(() => {
   loadToken++;
   stopLoop();
+  viewportResizeCleanup?.();
+  viewportResizeCleanup = null;
   videoListenersCleanup?.();
   videoListenersCleanup = null;
   observedVideoEl = null;
   coverTransitionCleanup?.();
   coverTransitionCleanup = null;
   observedCoverEl = null;
+  observedControlsEl = null;
   resizeObserver?.disconnect();
   resizeObserver = null;
   if (loadedImage) {
