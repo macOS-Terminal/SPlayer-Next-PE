@@ -17,6 +17,7 @@ import { loadForTrack } from "@/services/lyric/loader";
 import { invalidatePreloadedLyric } from "@/services/lyric/preload";
 import { requestManualLyric } from "@/services/lyric/resolve";
 import { parseMainLines } from "@/services/lyric/verify";
+import { applyLyricExclude } from "@/utils/lyric/lyricStripper";
 import { formatTime } from "@/utils/time";
 
 const props = defineProps<{ open: boolean }>();
@@ -283,7 +284,9 @@ const previewMatch = async (match: LyricSearchCandidate): Promise<void> => {
   previewing.value = false;
   if (!lyric) return;
   const format = lyric.source.format.toUpperCase();
-  const lines = toPreviewLines(parseMainLines(lyric.source.format, lyric.input.content));
+  const lines = toPreviewLines(
+    applyLyricExclude(parseMainLines(lyric.source.format, lyric.input.content), track),
+  );
   previewCache.set(cacheKey, { format, lines });
   if (previewCache.size > MAX_PREVIEW_CACHE) {
     const oldest = previewCache.keys().next().value;

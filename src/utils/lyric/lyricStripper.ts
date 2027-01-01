@@ -17,6 +17,21 @@ import { stripLyricMetadata } from "lyric-kit";
 
 import type { Track } from "@shared/types/player";
 import { useSettingsStore } from "@/stores/settings";
+import {
+  CREDIT_VALUE_ENTITY_RE,
+  hasDomainMorpheme,
+  isCompositeCreditKey,
+  isCreditValuePlausible,
+  isEnglishByCreditLine,
+  isGlobalBoilerplateLine,
+  isMultiCreditSemicolonLine,
+  isOstOrAlbumHeaderLine,
+  isOutroEndMarkerLine,
+  isProtectedSpeakerKey,
+  isSectionOrNoiseLine,
+  isSpaceSeparatedCreditLine,
+  parseKeyValueCredit,
+} from "./nonLyricRules";
 
 /** 用于纯前端同步繁简归一化的常见歌名/歌手/词曲繁体到简体映射（严格成对且无同形字） */
 const TRAD_PAIRS: readonly (readonly [string, string])[] = [
@@ -308,6 +323,50 @@ const TRAD_PAIRS: readonly (readonly [string, string])[] = [
   ["廣", "广"],
   ["營", "营"],
   ["銷", "销"],
+  ["絃", "弦"],
+  ["後", "后"],
+  ["計", "计"],
+  ["設", "设"],
+  ["導", "导"],
+  ["聯", "联"],
+  ["執", "执"],
+  ["獨", "独"],
+  ["構", "构"],
+  ["數", "数"],
+  ["攝", "摄"],
+  ["妝", "妆"],
+  ["廳", "厅"],
+  ["業", "业"],
+  ["務", "务"],
+  ["繫", "系"],
+  ["郵", "邮"],
+  ["嚴", "严"],
+  ["載", "载"],
+  ["盜", "盗"],
+  ["賞", "赏"],
+  ["貼", "贴"],
+  ["縮", "缩"],
+  ["壓", "压"],
+  ["軸", "轴"],
+  ["潤", "润"],
+  ["訂", "订"],
+  ["審", "审"],
+  ["採", "采"],
+  ["擬", "拟"],
+  ["譜", "谱"],
+  ["譯", "译"],
+  ["圖", "图"],
+  ["廠", "厂"],
+  ["紀", "纪"],
+  ["賓", "宾"],
+  ["箏", "筝"],
+  ["豎", "竖"],
+  ["薩", "萨"],
+  ["圓", "圆"],
+  ["銅", "铜"],
+  ["腦", "脑"],
+  ["韻", "韵"],
+  ["唄", "呗"],
 ];
 
 const TRAD_TO_SIMP_MAP = new Map<string, string>(
@@ -715,6 +774,34 @@ export const stripOpeningTitleArtistLines = (
     }
   }
 
+  // 规则 6：曲尾独立「歌名 - 歌手」回声行（仅限最后 2 条非空行且歌名与歌手双向命中，防止误删副歌收尾）
+  if (titleCandidates.length > 0 && artistTokens.length > 0 && strippedLines.length >= 4) {
+    let tailScanned = 0;
+    for (let idx = strippedLines.length - 1; idx >= 0 && tailScanned < 2; idx--) {
+      if (dropIndices.has(idx) || !texts[idx]) continue;
+      tailScanned++;
+      const text = texts[idx];
+      const compactCore = compactKey(normalizeCore(text));
+      const compactRaw = compactKey(text);
+      const matchedTitle = titleCandidates.find(
+        (t) => compactRaw.includes(t) || compactCore.includes(t),
+      );
+      if (!matchedTitle) continue;
+      const hitArtists = artistTokens.filter(
+        (a) => compactRaw.includes(a) || compactCore.includes(a),
+      );
+      if (hitArtists.length === 0) continue;
+      let remainder = compactCore.includes(matchedTitle) ? compactCore : compactRaw;
+      remainder = remainder.replace(matchedTitle, "");
+      for (const artist of hitArtists) remainder = remainder.replaceAll(artist, "");
+      if (albumKey.length >= 2) remainder = remainder.replaceAll(albumKey, "");
+      remainder = remainder.replace(HEADER_FILLER_RE, "");
+      if (remainder.length <= 10 && hasExplicitHeaderSeparator(text)) {
+        dropIndices.add(idx);
+      }
+    }
+  }
+
   if (dropIndices.size === 0) return strippedLines as LyricLine[];
 
   // 联动剔除依附于被过滤主行的背景人声行
@@ -739,9 +826,35 @@ export const stripOpeningTitleArtistLines = (
   return firstContent > 0 ? remaining.slice(firstContent) : remaining;
 };
 
+/** 歌曲中段可能与对唱/诗句撞车的冒号键名（若冒号右侧明显是完整歌词长句，则禁止被 lyric-kit 误删） */
+const MID_SONG_AMBIGUOUS_KEYS: ReadonlySet<string> = new Set([
+  "词",
+  "曲",
+  "编",
+  "唱",
+  "录",
+  "混",
+  "制",
+  "监",
+  "鼓",
+  "阮",
+  "箫",
+  "笙",
+  "埙",
+  "男声",
+  "女声",
+  "主唱",
+  "伴唱",
+  "合唱",
+  "和声",
+  "合声",
+  "童声",
+  "人声",
+]);
+
 /**
  * 结合繁简折叠调用 lyric-kit 元数据清理，确保繁体词曲信息（如「作詞」「編曲」「製作人」）同样被识别，
- * 同时完整保留原始歌词行的未改写文本
+ * 同时保护歌曲中段含冒号的正常诗句/对唱歌词不被过度过滤，并完整保留原始歌词行的未改写文本
  * @param lines - 原始解析歌词行
  * @param options - 传递给 stripLyricMetadata 的选项
  * @returns 保留原始文本对象、清理常规元数据后的歌词行数组
@@ -751,13 +864,29 @@ export const stripMetadataWithCjkFold = (
   options: Parameters<typeof stripLyricMetadata>[1],
 ): LyricLine[] => {
   if (lines.length === 0) return [];
-  const foldedLines: LyricLine[] = lines.map((line) => ({
-    ...line,
-    words: line.words.map((word) => ({
-      ...word,
-      word: foldTradToSimp(word.word),
-    })),
-  }));
+  const shieldedOrigIndices = new Set<number>();
+  const foldedLines: LyricLine[] = lines.map((line, idx) => {
+    const foldedText = foldTradToSimp(getLineText(line).normalize("NFKC"));
+    // 保护歌曲非前奏段「单字词/男声/女声：长句抒情歌词」不被 lyric-kit 静态词表误伤（含结尾行）
+    const isNonIntro = idx >= 2 && line.startTime >= 15_000;
+    if (isNonIntro && foldedText) {
+      const kv = parseKeyValueCredit(foldedText);
+      if (
+        kv &&
+        MID_SONG_AMBIGUOUS_KEYS.has(kv.key.toLowerCase().replace(/\s+/g, "")) &&
+        !isCreditValuePlausible(kv.value, true)
+      ) {
+        shieldedOrigIndices.add(idx);
+      }
+    }
+    return {
+      ...line,
+      words: line.words.map((word) => ({
+        ...word,
+        word: foldTradToSimp(word.word),
+      })),
+    };
+  });
   const foldedToOriginal = new Map<LyricLine, LyricLine>();
   for (let i = 0; i < lines.length; i++) {
     foldedToOriginal.set(foldedLines[i], lines[i]);
@@ -773,13 +902,228 @@ export const stripMetadataWithCjkFold = (
         }
       : undefined,
   });
-  return keptFolded.map((line) => foldedToOriginal.get(line) ?? line);
+  const keptSet = new Set<LyricLine>(keptFolded.map((line) => foldedToOriginal.get(line) ?? line));
+  if (shieldedOrigIndices.size === 0) {
+    return keptFolded.map((line) => foldedToOriginal.get(line) ?? line);
+  }
+  return lines.filter((line, idx) => keptSet.has(line) || shieldedOrigIndices.has(idx));
 };
 
 /**
- * 清理歌词元数据行（含词曲制作人信息与开头「歌名 - 歌手」标题行）
+ * 多层非歌词元数据与杂项行清理：
+ * 1. 全文高置信清理：复合职务 Key:Value、英文制作署名、版权/平台水印/网址邮箱、括号段落标签与纯符号装饰行
+ * 2. 头尾上下文清理：OST/专辑说明、无冒号空格分隔制作人行、连续信用块夹心与邻接延展、结尾结束语
+ * 3. 开头/结尾「歌名 - 歌手」标题行清理与背景行联动回收
+ * @param originalLines - 原始解析歌词行（用于还原被 lyric-kit 清理掉的信用块边界）
+ * @param stage1Lines - 经 lyric-kit 常规清理后的歌词行
+ * @param meta - 当前歌曲的标题、歌手与专辑元信息
+ * @returns 过滤非歌词杂项后的歌词行数组
+ */
+export const stripNonLyricLines = (
+  originalLines: readonly LyricLine[],
+  stage1Lines: readonly LyricLine[],
+  meta: OpeningTitleArtistContext | null,
+): LyricLine[] => {
+  if (stage1Lines.length === 0) return [];
+
+  // 构建全量时间轴视图：标记已被 Stage 1 (lyric-kit) 确认清理的制作人行位置，供后续头尾连续信用块推导使用
+  const stage1Set = new Set<LyricLine>(stage1Lines);
+  const origIdxMap = new Map<LyricLine, number>();
+  const confirmedCreditOrigIdx = new Set<number>();
+
+  for (let i = 0; i < originalLines.length; i++) {
+    const line = originalLines[i];
+    origIdxMap.set(line, i);
+    if (!stage1Set.has(line) && getLineText(line).length > 0) {
+      confirmedCreditOrigIdx.add(i);
+    }
+  }
+
+  const foldedTexts = stage1Lines.map((line) =>
+    foldTradToSimp(getLineText(line).normalize("NFKC")),
+  );
+  const dropIndices = new Set<number>();
+
+  // Pass A：全文高置信规则（复合职务 Key:Value、英文制作署名、版权与平台水印、段落结构标签与纯符号噪声）
+  for (let idx = 0; idx < stage1Lines.length; idx++) {
+    const text = foldedTexts[idx];
+    if (!text) continue;
+    const origIdx = origIdxMap.get(stage1Lines[idx]) ?? idx;
+
+    if (
+      isGlobalBoilerplateLine(text) ||
+      isSectionOrNoiseLine(text) ||
+      isMultiCreditSemicolonLine(text)
+    ) {
+      dropIndices.add(idx);
+      confirmedCreditOrigIdx.add(origIdx);
+      continue;
+    }
+
+    if (isEnglishByCreditLine(text, false)) {
+      dropIndices.add(idx);
+      confirmedCreditOrigIdx.add(origIdx);
+      continue;
+    }
+
+    const kv = parseKeyValueCredit(text);
+    if (kv && isCompositeCreditKey(kv.key)) {
+      const normalizedKey = kv.key.toLowerCase().replace(/\s+/g, "");
+      const isAmbiguousKey = MID_SONG_AMBIGUOUS_KEYS.has(normalizedKey);
+      // 歧义单字/人声键名始终严格校验右侧值；其他明确制作键名在中段也启用严格校验
+      const inEdge =
+        !isAmbiguousKey &&
+        (idx < 18 || idx >= stage1Lines.length - 14 || stage1Lines[idx].startTime <= 25_000);
+      if (isCreditValuePlausible(kv.value, !inEdge)) {
+        dropIndices.add(idx);
+        confirmedCreditOrigIdx.add(origIdx);
+      }
+    }
+  }
+
+  // Pass B1：头尾区域扫描（OST/专辑说明、宽泛英文 by 署名、无冒号空格分隔制作人行）
+  // 头部允许跳过 1 条短标题候选（例如尚未清理的「歌名 - 歌手」），避免挡住紧随其后的 OST/无冒号制作人行；遇到真实正文立即止步
+  let headNonHeaderStreak = 0;
+  for (let idx = 0; idx < stage1Lines.length && idx < 24; idx++) {
+    if (dropIndices.has(idx) || !foldedTexts[idx]) continue;
+    const text = foldedTexts[idx];
+    const origIdx = origIdxMap.get(stage1Lines[idx]) ?? idx;
+    const nearHeadCredit =
+      confirmedCreditOrigIdx.has(origIdx - 1) ||
+      confirmedCreditOrigIdx.has(origIdx + 1) ||
+      confirmedCreditOrigIdx.has(origIdx + 2);
+    if (stage1Lines[idx].startTime > 45_000 && !nearHeadCredit) break;
+
+    if (
+      isOstOrAlbumHeaderLine(text) ||
+      isEnglishByCreditLine(text, true) ||
+      isSpaceSeparatedCreditLine(text)
+    ) {
+      dropIndices.add(idx);
+      confirmedCreditOrigIdx.add(origIdx);
+      headNonHeaderStreak = 0;
+      continue;
+    }
+
+    // 仅允许开头前 2 行中存在 1 条简短无句读标题行作为前导占位，其余视作正文起唱并停止头部扫描
+    const looksLikeShortHeader = idx <= 1 && text.length <= 42 && !SENTENCE_PUNCT_RE.test(text);
+    if (looksLikeShortHeader && headNonHeaderStreak === 0) {
+      headNonHeaderStreak++;
+      continue;
+    }
+    break;
+  }
+
+  // 尾部从后向前推进，遇到第一条真实正文行立即停止，严防侵入副歌正文
+  for (let idx = stage1Lines.length - 1; idx >= 0; idx--) {
+    if (dropIndices.has(idx) || !foldedTexts[idx]) continue;
+    const text = foldedTexts[idx];
+    const origIdx = origIdxMap.get(stage1Lines[idx]) ?? idx;
+    if (
+      isOstOrAlbumHeaderLine(text) ||
+      isEnglishByCreditLine(text, true) ||
+      isSpaceSeparatedCreditLine(text)
+    ) {
+      dropIndices.add(idx);
+      confirmedCreditOrigIdx.add(origIdx);
+      continue;
+    }
+    break;
+  }
+
+  // Pass B2：连续制作人信用块推导（夹心行 + 邻接延展行），兜底捕获冷门自创职务 Key（如「戏腔指导」「录制机构」）
+  for (let pass = 0; pass < 2; pass++) {
+    for (let idx = 0; idx < stage1Lines.length; idx++) {
+      if (dropIndices.has(idx) || !foldedTexts[idx]) continue;
+      const kv = parseKeyValueCredit(foldedTexts[idx]);
+      if (!kv || kv.key.length > 18 || isProtectedSpeakerKey(kv.key)) continue;
+      if (!isCreditValuePlausible(kv.value, true) || !kv.value) continue;
+
+      const origIdx = origIdxMap.get(stage1Lines[idx]) ?? idx;
+      const hasCreditBefore =
+        confirmedCreditOrigIdx.has(origIdx - 1) || confirmedCreditOrigIdx.has(origIdx - 2);
+      const hasCreditAfter =
+        confirmedCreditOrigIdx.has(origIdx + 1) || confirmedCreditOrigIdx.has(origIdx + 2);
+
+      // 情形 1：夹在两条已确认制作人行之间（真实歌词不会插在两条制作人信息中间）
+      if (hasCreditBefore && hasCreditAfter) {
+        dropIndices.add(idx);
+        confirmedCreditOrigIdx.add(origIdx);
+        continue;
+      }
+
+      // 情形 2：紧邻头尾已确认信用块（至少连续 2 条信用行），且 Key 含领域语素或 Value 含工作室/公司/@署名特征
+      const inOpeningOrClosing = origIdx < 24 || origIdx >= originalLines.length - 16;
+      if (!inOpeningOrClosing) continue;
+      const beforeBlock =
+        confirmedCreditOrigIdx.has(origIdx - 1) && confirmedCreditOrigIdx.has(origIdx - 2);
+      const afterBlock =
+        confirmedCreditOrigIdx.has(origIdx + 1) && confirmedCreditOrigIdx.has(origIdx + 2);
+      if (
+        (beforeBlock || afterBlock) &&
+        (hasDomainMorpheme(kv.key) || CREDIT_VALUE_ENTITY_RE.test(kv.value))
+      ) {
+        const neighborOrigIdx = beforeBlock ? origIdx - 1 : origIdx + 1;
+        const neighborLine = originalLines[neighborOrigIdx];
+        const timeDelta = neighborLine
+          ? Math.abs(stage1Lines[idx].startTime - neighborLine.startTime)
+          : 0;
+        if (timeDelta <= 8000) {
+          dropIndices.add(idx);
+          confirmedCreditOrigIdx.add(origIdx);
+        }
+      }
+    }
+  }
+
+  // Pass B3：曲尾独立结束语（仅在剩余正文 >= 3 行时检查最后 2 条非空行）
+  let survivingCount = 0;
+  for (let i = 0; i < stage1Lines.length; i++) {
+    if (!dropIndices.has(i) && foldedTexts[i].length > 0) survivingCount++;
+  }
+  if (survivingCount >= 3) {
+    let tailChecked = 0;
+    for (let i = stage1Lines.length - 1; i >= 0 && tailChecked < 2 && survivingCount >= 3; i--) {
+      if (dropIndices.has(i) || !foldedTexts[i]) continue;
+      tailChecked++;
+      if (isOutroEndMarkerLine(foldedTexts[i])) {
+        dropIndices.add(i);
+        survivingCount--;
+      } else {
+        break;
+      }
+    }
+  }
+
+  // Pass C：背景行联动清理与全曲防误清空保护
+  let stage2Lines: LyricLine[] = stage1Lines as LyricLine[];
+  if (dropIndices.size > 0) {
+    let currentMainIdx = -1;
+    for (let idx = 0; idx < stage1Lines.length; idx++) {
+      if (!stage1Lines[idx].isBG) {
+        currentMainIdx = idx;
+      } else if (currentMainIdx === -1 || dropIndices.has(currentMainIdx)) {
+        dropIndices.add(idx);
+      }
+    }
+    const kept = stage1Lines.filter((_, idx) => !dropIndices.has(idx));
+    if (kept.some((line) => getLineText(line).length > 0)) {
+      let first = 0;
+      while (first < kept.length && getLineText(kept[first]).length === 0) first++;
+      let last = kept.length - 1;
+      while (last >= first && getLineText(kept[last]).length === 0) last--;
+      stage2Lines = kept.slice(first, last + 1);
+    }
+  }
+
+  // Pass D：执行开头与结尾「歌名 - 歌手」标题行清理（沿用已更新的 originalLines 信用块位置上下文）
+  return stripOpeningTitleArtistLines(originalLines, stage2Lines, meta);
+};
+
+/**
+ * 清理歌词元数据行（含词曲制作人、工程/乐器/宣发、版权水印、段落标签及头尾「歌名 - 歌手」标题行）
  * @param lines - 解析后的歌词行
- * @param track - 当前歌曲（用于检测「歌名 - 歌手」首行）
+ * @param track - 当前歌曲（用于检测「歌名 - 歌手」首尾行）
  * @returns 过滤元数据后的歌词行数组
  */
 export const applyLyricExclude = (lines: LyricLine[], track: Track | null): LyricLine[] => {
@@ -800,7 +1144,7 @@ export const applyLyricExclude = (lines: LyricLine[], track: Track | null): Lyri
     },
   });
 
-  return stripOpeningTitleArtistLines(lines, stripped, {
+  return stripNonLyricLines(lines, stripped, {
     title: track?.title || undefined,
     artists: artistNames,
     album: track?.album?.name || undefined,
