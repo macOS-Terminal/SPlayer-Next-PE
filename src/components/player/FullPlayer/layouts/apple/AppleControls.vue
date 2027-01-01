@@ -88,6 +88,8 @@ const sliderVibrancyVars = computed(() => {
     "--apple-slider-fill-alpha": (0.3 - 0.08 * b).toFixed(3),
     "--apple-slider-fill-active-alpha": (0.39 - 0.09 * b).toFixed(3),
     "--apple-slider-aux-alpha": (0.44 - 0.06 * b).toFixed(3),
+    "--apple-slider-glow-base": (0.44 - 0.1 * b).toFixed(3),
+    "--apple-slider-glow-peak": (0.68 - 0.14 * b).toFixed(3),
   };
 });
 
@@ -805,44 +807,45 @@ const {
   background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.39)) !important;
 }
 
-/* 对标正版 iOS 26 / iPadOS 26 Apple Music AutoMix 激活态：仅已播放段切换为纯净高亮白并环绕柔和外发光晕，未播轨道保持低调半透明 */
+/* 对标正版 iOS 26 / iPadOS 26 AM 智能混音激活态：保留 plus-lighter 随封面背景自适应融色，轻度提亮已播放段并附柔和扫光与克制微晕 */
 .apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill {
-  background-color: rgba(255, 255, 255, 0.96) !important;
+  background-color: transparent !important;
   background-image: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    #ffffff 42%,
-    #ffffff 58%,
-    rgba(255, 255, 255, 0.88) 100%
+    rgba(255, 255, 255, var(--apple-slider-glow-base, 0.44)) 0%,
+    rgba(255, 255, 255, var(--apple-slider-glow-base, 0.44)) 28%,
+    rgba(255, 255, 255, var(--apple-slider-glow-peak, 0.68)) 50%,
+    rgba(255, 255, 255, var(--apple-slider-glow-base, 0.44)) 72%,
+    rgba(255, 255, 255, var(--apple-slider-glow-base, 0.44)) 100%
   );
-  background-size: 220% 100%;
-  mix-blend-mode: normal;
-  animation: apple-automix-bar-sweep 2.2s ease-in-out infinite;
+  background-size: 260% 100%;
+  mix-blend-mode: plus-lighter;
+  animation: apple-automix-bar-sweep 2.8s ease-in-out infinite;
 }
 
 .apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill-glow {
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.92))
-    drop-shadow(0 0 11px rgba(255, 255, 255, 0.56)) drop-shadow(0 0 22px rgba(255, 255, 255, 0.24));
-  animation: apple-automix-bar-bloom 1.8s ease-in-out infinite alternate;
+  filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.34))
+    drop-shadow(0 0 8px rgba(255, 255, 255, 0.16));
+  animation: apple-automix-bar-bloom 2.2s ease-in-out infinite alternate;
 }
 
 @keyframes apple-automix-bar-sweep {
   0% {
-    background-position: 120% center;
+    background-position: 125% center;
   }
   100% {
-    background-position: -120% center;
+    background-position: -125% center;
   }
 }
 
 @keyframes apple-automix-bar-bloom {
   from {
-    filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.86))
-      drop-shadow(0 0 10px rgba(255, 255, 255, 0.48)) drop-shadow(0 0 20px rgba(255, 255, 255, 0.2));
+    filter: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.28))
+      drop-shadow(0 0 7px rgba(255, 255, 255, 0.12));
   }
   to {
-    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 1))
-      drop-shadow(0 0 15px rgba(255, 255, 255, 0.68)) drop-shadow(0 0 28px rgba(255, 255, 255, 0.3));
+    filter: drop-shadow(0 0 4.5px rgba(255, 255, 255, 0.48))
+      drop-shadow(0 0 11px rgba(255, 255, 255, 0.22));
   }
 }
 
@@ -1006,34 +1009,35 @@ const {
   line-height: 1;
 }
 
-/* 对标正版 Apple Music AutoMix 混音文字：无底托纯字、自左向右纯净白光流扫并带柔和光晕 */
+/* 对标正版 AM 智能混音文字：无底托纯字、plus-lighter 随背景自适应融色、柔和自左向右流扫并带平静间隔 */
 .apple-transition-shine {
   display: inline-block;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.015em;
   color: transparent;
   -webkit-text-fill-color: transparent;
+  mix-blend-mode: plus-lighter;
   background-image: linear-gradient(
     105deg,
-    rgba(255, 255, 255, 0.54) 20%,
-    rgba(255, 255, 255, 1) 46%,
-    rgba(255, 255, 255, 1) 55%,
-    rgba(255, 255, 255, 0.54) 80%
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(255, 255, 255, 0.26) 36%,
+    rgba(255, 255, 255, 0.82) 50%,
+    rgba(255, 255, 255, 0.26) 64%,
+    rgba(255, 255, 255, 0.26) 100%
   );
-  background-size: 260% 100%;
+  background-size: 340% 100%;
   -webkit-background-clip: text;
   background-clip: text;
-  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.52))
-    drop-shadow(0 0 14px rgba(255, 255, 255, 0.22));
-  animation: apple-transition-shine 2.1s ease-in-out infinite;
+  filter: drop-shadow(0 0 2.5px rgba(255, 255, 255, 0.14));
+  animation: apple-transition-shine 2.8s ease-in-out infinite;
   -webkit-font-smoothing: antialiased;
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;
     background: none;
-    -webkit-text-fill-color: rgba(255, 255, 255, 0.92);
-    color: rgba(255, 255, 255, 0.92);
+    -webkit-text-fill-color: rgba(255, 255, 255, 0.56);
+    color: rgba(255, 255, 255, 0.56);
   }
 }
 
@@ -1041,8 +1045,11 @@ const {
   0% {
     background-position: 115% center;
   }
+  72% {
+    background-position: -15% center;
+  }
   100% {
-    background-position: -115% center;
+    background-position: -15% center;
   }
 }
 </style>

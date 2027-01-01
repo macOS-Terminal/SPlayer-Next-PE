@@ -62,6 +62,108 @@ const CRAYON_COLORS = [
 let overscrollAccum = 0;
 let touchStartY = 0;
 let eggTimers: Array<ReturnType<typeof setTimeout>> = [];
+let peekDelayTimer: ReturnType<typeof setTimeout> | null = null;
+let peekReturnTimer: ReturnType<typeof setTimeout> | null = null;
+let peekRafId = 0;
+let oneShotScrollCancelled = false;
+let pointerDragActive = false;
+let pointerDragStartY = 0;
+let pointerDragStartTop = 0;
+
+/** 清理初始预览滚动演示的定时器与 RAF */
+const clearPeekScroll = (): void => {
+  oneShotScrollCancelled = true;
+  if (peekDelayTimer) {
+    clearTimeout(peekDelayTimer);
+    peekDelayTimer = null;
+  }
+  if (peekReturnTimer) {
+    clearTimeout(peekReturnTimer);
+    peekReturnTimer = null;
+  }
+  if (peekRafId) {
+    cancelAnimationFrame(peekRafId);
+    peekRafId = 0;
+  }
+  if (scrollBoxRef.value) {
+    scrollBoxRef.value.style.scrollBehavior = "";
+  }
+};
+
+/**
+ * 求解 cubic-bezier(0.33, 0, 0.2, 1) 缓动值（与新版 Demo HTML 单次背景滑动演示 1:1 一致）
+ * @param t - 归一化进度（0..1）
+ * @returns 缓动后的进度值
+ */
+const cubicBezier033 = (t: number): number => {
+  const u = Math.max(0, Math.min(1, t));
+  let x = u;
+  for (let i = 0; i < 5; i++) {
+    const bx = 3 * (1 - x) * (1 - x) * x * 0.33 + 3 * (1 - x) * x * x * 0.2 + x * x * x - u;
+    const dbx =
+      3 * (1 - x) * (1 - x) * 0.33 + 6 * (1 - x) * x * (0.2 - 0.33) + 3 * x * x * (1 - 0.2);
+    if (Math.abs(dbx) < 1e-6) break;
+    x = Math.max(0, Math.min(1, x - bx / dbx));
+  }
+  return 3 * (1 - x) * x * x + x * x * x;
+};
+
+/**
+ * 单次平滑滚动预览背景（不循环），用户一旦滚动/点击即立即让出控制权
+ * @param from - 起始 scrollTop
+ * @param to - 目标 scrollTop
+ * @param durationMs - 动画时长（ms）
+ * @param onDone - 结束回调
+ */
+const animatePreviewScrollOnce = (
+  from: number,
+  to: number,
+  durationMs: number,
+  onDone?: () => void,
+): void => {
+  const el = scrollBoxRef.value;
+  if (!el || oneShotScrollCancelled || eggActive.value) return;
+  el.style.scrollBehavior = "auto";
+  const t0 = performance.now();
+  const step = (now: number): void => {
+    peekRafId = 0;
+    const host = scrollBoxRef.value;
+    if (!host || oneShotScrollCancelled || eggActive.value) {
+      if (host) host.style.scrollBehavior = "";
+      return;
+    }
+    const p = Math.min(1, (now - t0) / durationMs);
+    host.scrollTop = from + (to - from) * cubicBezier033(p);
+    if (p < 1) {
+      peekRafId = requestAnimationFrame(step);
+    } else {
+      host.style.scrollBehavior = "";
+      onDone?.();
+    }
+  };
+  peekRafId = requestAnimationFrame(step);
+};
+
+/** 在进入设置页后执行一次 1:1 Glasmio 初始预览背景轻滑展示，直观呈现折射流动效果 */
+const scheduleInitialScrollPeek = (): void => {
+  if (settings.reducedMotion) return;
+  oneShotScrollCancelled = false;
+  peekDelayTimer = setTimeout(() => {
+    peekDelayTimer = null;
+    const el = scrollBoxRef.value;
+    if (!el || oneShotScrollCancelled || eggActive.value) return;
+    const peekDist = Math.min(112, Math.max(0, el.scrollHeight - el.clientHeight));
+    if (peekDist <= 4) return;
+    animatePreviewScrollOnce(0, peekDist, 720, () => {
+      peekReturnTimer = setTimeout(() => {
+        peekReturnTimer = null;
+        const host = scrollBoxRef.value;
+        if (!host || oneShotScrollCancelled || eggActive.value) return;
+        animatePreviewScrollOnce(host.scrollTop, 0, 720);
+      }, 850);
+    });
+  }, 1380);
+};
 
 const clearEggTimers = (): void => {
   for (const timer of eggTimers) clearTimeout(timer);
@@ -451,6 +553,7 @@ const onPreviewScroll = (): void => {
 };
 
 const onPreviewWheel = (e: WheelEvent): void => {
+  clearPeekScroll();
   const el = scrollBoxRef.value;
   if (!el) return;
   const nearBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
@@ -463,6 +566,50 @@ const onPreviewWheel = (e: WheelEvent): void => {
   }
 };
 
+/**
+ * 桌面鼠标按下开始拖拽预览背景，便于无滚轮环境下直接观察液态玻璃实时折射
+ * @param e - 指针按下事件
+ */
+const onPreviewPointerDown = (e: PointerEvent): void => {
+  clearPeekScroll();
+  if (e.pointerType !== "mouse" || e.button !== 0 || eggActive.value) return;
+  const el = scrollBoxRef.value;
+  if (!el) return;
+  pointerDragActive = true;
+  pointerDragStartY = e.clientY;
+  pointerDragStartTop = el.scrollTop;
+  el.style.scrollBehavior = "auto";
+  el.setPointerCapture?.(e.pointerId);
+};
+
+/**
+ * 拖拽过程中同步更新预览区滚动位置并在底部超拉时触发彩蛋
+ * @param e - 指针移动事件
+ */
+const onPreviewPointerMove = (e: PointerEvent): void => {
+  if (!pointerDragActive) return;
+  const el = scrollBoxRef.value;
+  if (!el) return;
+  const dy = pointerDragStartY - e.clientY;
+  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  const target = pointerDragStartTop + dy;
+  el.scrollTop = Math.max(0, Math.min(maxTop, target));
+  if (target > maxTop + 55 && !eggActive.value) {
+    pointerDragActive = false;
+    el.style.scrollBehavior = "";
+    triggerMoofEgg();
+  }
+};
+
+/** 结束鼠标拖拽并恢复预览区默认滚动行为 */
+const onPreviewPointerUp = (): void => {
+  if (!pointerDragActive) return;
+  pointerDragActive = false;
+  if (scrollBoxRef.value) {
+    scrollBoxRef.value.style.scrollBehavior = "";
+  }
+};
+
 const onEggWheel = (e: WheelEvent): void => {
   if (eggActive.value && e.deltaY < -20) {
     e.preventDefault();
@@ -471,6 +618,7 @@ const onEggWheel = (e: WheelEvent): void => {
 };
 
 const onPreviewTouchStart = (e: TouchEvent): void => {
+  clearPeekScroll();
   touchStartY = e.touches[0]?.clientY ?? 0;
 };
 
@@ -505,9 +653,11 @@ onMounted(() => {
     LiquidGlassUI.applyGlass(searchPillRef.value, "lgIos27Search", { fixed: true });
     LiquidGlassUI.setGlassActive(searchPillRef.value, true);
   }
+  scheduleInitialScrollPeek();
 });
 
 onBeforeUnmount(() => {
+  clearPeekScroll();
   clearEggTimers();
   clearExactGlass(floatMenuRef.value);
   clearExactGlass(searchPillRef.value);
@@ -565,6 +715,10 @@ onBeforeUnmount(() => {
             class="ios27-scroll"
             @scroll="onPreviewScroll"
             @wheel="onPreviewWheel"
+            @pointerdown="onPreviewPointerDown"
+            @pointermove="onPreviewPointerMove"
+            @pointerup="onPreviewPointerUp"
+            @pointercancel="onPreviewPointerUp"
           >
             <img :src="previewBgUrl" alt="SPlayer-Next Pro 预览长图" decoding="async" />
             <div class="ios27-scroll-footer">

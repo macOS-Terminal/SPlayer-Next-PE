@@ -50,6 +50,8 @@ const emit = defineEmits<{
   "motion-ready": [ready: boolean];
   /** 当前激活可采样的动态封面视频元素（供边缘渐进模糊层实时同步） */
   "motion-video": [video: HTMLVideoElement | undefined];
+  /** 当前展示封面（静态图或激活动态视频）的实际宽高比（width / height） */
+  "media-aspect": [aspect: number];
 }>();
 const media = useMediaStore();
 const status = useStatusStore();
@@ -89,9 +91,34 @@ const createLayer = () => ({
 });
 
 const layers = shallowRef([createLayer()]);
+/** 静态封面的实际宽高比（默认 1:1，解码完成后更新） */
+const stillAspect = ref(1);
+/** 动态封面视频的实际宽高比（0 表示尚未读取有效尺寸） */
+const videoAspect = ref(0);
+
+/**
+ * 读取已解码静态封面的固有宽高比，供沉浸布局按真实比例构图
+ * @param image - 已完成解码的封面图像元素
+ */
+const onStillReady = (image: HTMLImageElement): void => {
+  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+    stillAspect.value = image.naturalWidth / image.naturalHeight;
+  }
+};
+
+/**
+ * 同步动态封面视频固有宽高比（支持元数据就绪与尺寸变更事件）
+ * @param video - 当前视频元素
+ */
+const syncVideoAspect = (video: HTMLVideoElement | undefined): void => {
+  if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+    videoAspect.value = video.videoWidth / video.videoHeight;
+  }
+};
 
 // 新图解码后才淡入，淡入结束前底层旧图保持不动，最多两层
 watch([coverSrc, () => displayTrack.value?.cover], async () => {
+  stillAspect.value = 1;
   const layer = createLayer();
   const decodes = [layer.src, layer.fallback].filter(Boolean).map((src) => {
     const image = new Image();
@@ -195,6 +222,7 @@ const setVideoRef = (id: number, el: HTMLVideoElement | null): void => {
       videoElements.set(id, el);
       videoElementsVersion.value += 1;
     }
+    if (el.videoWidth > 0 && el.videoHeight > 0) syncVideoAspect(el);
     if (el.readyState >= 2) onVideoLoadedData(id);
   } else if (videoElements.delete(id)) {
     videoElementsVersion.value += 1;
@@ -234,6 +262,24 @@ watch(
   ambientVideo,
   (video) => {
     emit("motion-video", video);
+    if (video) {
+      syncVideoAspect(video);
+    } else {
+      videoAspect.value = 0;
+    }
+  },
+  { immediate: true },
+);
+
+/** 当前生效封面媒体的真实宽高比（优先采用已就绪动态视频尺寸，否则回落静态图） */
+const activeMediaAspect = computed(() =>
+  motionActive.value && videoAspect.value > 0 ? videoAspect.value : stillAspect.value,
+);
+
+watch(
+  activeMediaAspect,
+  (aspect) => {
+    emit("media-aspect", aspect);
   },
   { immediate: true },
 );
@@ -432,12 +478,16 @@ watch(
 
 // 首帧就绪后激活新视频层，并在交叉淡入结束后清理旧层
 const onVideoLoadedData = (id: number): void => {
+  const video = videoElements.get(id);
+  if (video && ambientVideo.value === video) {
+    syncVideoAspect(video);
+  }
   const target = motionLayers.value.find((layer) => layer.id === id);
   if (!target || target.ready) return;
+  syncVideoAspect(video);
   motionLayers.value = motionLayers.value.map((layer) =>
     layer.id === id ? { ...layer, ready: true } : layer,
   );
-  const video = videoElements.get(id);
   if (
     video &&
     props.active &&
@@ -613,6 +663,7 @@ defineExpose({
         :src="layer.src"
         :fallback="layer.fallback"
         class="player-cover-still absolute! inset-0 size-full"
+        @ready="onStillReady"
       />
     </TransitionGroup>
     <!-- 动态封面（双层队列实现视频间无缝交叉淡入与向非动态封面同步淡出） -->
@@ -639,10 +690,12 @@ defineExpose({
           'object-cover object-center',
           layer.ready && !layer.hiddenForReplay ? 'opacity-100' : 'opacity-0',
         ]"
+        @loadedmetadata="syncVideoAspect(videoElements.get(layer.id))"
         @loadeddata="onVideoLoadedData(layer.id)"
         @canplay="onVideoLoadedData(layer.id)"
         @canplaythrough="onVideoLoadedData(layer.id)"
         @playing="onVideoLoadedData(layer.id)"
+        @resize="syncVideoAspect(videoElements.get(layer.id))"
         @stalled="recoverStalledVideo(layer.id)"
         @error="onVideoError(layer.id, layer.key)"
         @ended="onVideoEnded(layer.id)"
