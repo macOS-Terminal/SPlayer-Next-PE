@@ -465,8 +465,8 @@ const {
         class="grid grid-cols-[1fr_auto_1fr] items-center"
         :class="
           props.portrait
-            ? 'min-h-[22px] mt-[clamp(5px,0.75vh,8px)]'
-            : 'min-h-[clamp(16px,calc(var(--apple-u,1vh)*2.72),30px)] mt-[clamp(3px,0.72vh,8px)]'
+            ? 'min-h-[20px] mt-[clamp(4px,0.68vh,7px)]'
+            : 'min-h-[clamp(15px,calc(var(--apple-u,1vh)*2.70),29px)] mt-[clamp(5px,1.02vh,11px)]'
         "
       >
         <span
@@ -523,8 +523,8 @@ const {
                 class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none opacity-[0.95]"
                 :class="
                   props.portrait
-                    ? 'h-[clamp(21px,min(5.6vw,2.52vh),28px)]'
-                    : 'h-[clamp(16px,calc(var(--apple-u,1vh)*2.72),30px)]'
+                    ? 'h-[clamp(17.5px,min(4.85vw,2.18vh),23px)]'
+                    : 'h-[clamp(15px,calc(var(--apple-u,1vh)*2.70),29px)]'
                 "
               />
             </template>
@@ -618,7 +618,7 @@ const {
     <!-- 横屏播放控制（按 --apple-u 等比缩放，纵向间距按 vh 锁定对齐 iPadOS） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(6px,1.5vh,16px)] px-[clamp(3px,0.45vw,8px)] flex items-center justify-between text-white"
+      class="mt-[clamp(4px,1.18vh,13px)] px-[clamp(3px,0.45vw,8px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"

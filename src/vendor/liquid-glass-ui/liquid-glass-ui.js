@@ -422,16 +422,13 @@
     const minExtent = Math.max(12, Math.min(w, h));
     const isClearSurf = surfName === 'clear' || chromatic;
 
-    // Glasmio NavigationGlassGeometry.kt — smooth 3D meniscus bevel bounded cleanly for 8-bit precision
-    const innerH = (isClearSurf ? 18.0 : Math.min(minExtent * 0.30, 26.0)) * scale;
-    const innerA = isClearSurf ? 24.0 : Math.min(minExtent * 0.44, 46.0);
-    const outerH = (isClearSurf ? 6.0 : Math.max(12.0, minExtent * 0.20)) * scale;
-    const outerA = isClearSurf ? 10.0 : Math.max(14.0, minExtent * 0.24);
-    const outerOp = isClearSurf ? 0.14 : 0.48;
-    // Keep maxD <= 32px so 1/127 R/G quantization step stays < 0.25px (zero staircase jaggies!)
-    const maxD = Math.max(10.0, Math.min(32.0, (bezel * 0.72 + innerA * 0.30) * (ior / 1.52)));
+    // Exact 1:1 Glasmio NavigationGlassGeometry.kt (L45-55):
+    // innerHeight = min(extent * 0.25, 20), innerAmount = min(extent * 0.50, 60) (Clear: 18 / 32.5).
+    // SVG feDisplacementMap scale = 2 * one-sided displacement, so maxD encodes full 2 * innerAmount!
+    const innerH = (isClearSurf ? 18.0 : Math.min(minExtent * 0.28, 24.0)) * scale;
+    const innerA = isClearSurf ? 32.5 : Math.min(minExtent * 0.50, 56.0);
+    const maxD = Math.max(20.0, Math.min(64.0, innerA * 2.0 * (ior / 1.52)));
     const invInnerH = 1.0 / Math.max(1.0, innerH);
-    const invOuterH = 1.0 / Math.max(1.0, outerH);
 
     const dispCv = document.createElement('canvas'); dispCv.width = mw; dispCv.height = mh;
     const dCtx = dispCv.getContext('2d'), dImg = dCtx.createImageData(mw, mh), d = dImg.data;
@@ -471,14 +468,10 @@
           const smoothProfile = 1.0 - rounded;
           normDisp = -smoothProfile * 0.88;
         } else {
-          let dispAmt = nativeGlassDisplacement(sd, invInnerH, -innerA);
-          if (outerOp > 0.0) {
-            const ow = nativeGlassRefractionWeight(sd, -2.5 * scale, 0.0, outerOp);
-            if (ow > 0.001) {
-              const outerDisp = nativeGlassDisplacement(sd, invOuterH, outerA);
-              dispAmt = dispAmt * (1.0 - ow) + outerDisp * ow;
-            }
-          }
+          // Exact Glasmio render/effects/Lens.kt L57-59: pure primary inner meniscus ray (-innerA).
+          // Do NOT average opposing +outerA into the displacement vector (Glasmio blends outer ray in color space,
+          // whereas averaging vectors cancels edge refraction to near zero right at the rim!).
+          const dispAmt = nativeGlassDisplacement(sd, invInnerH, -innerA);
           normDisp = clamp(dispAmt / Math.max(innerA, 1.0), -1.0, 1.0);
         }
         const vecX = clamp(-nx * normDisp, -1.0, 1.0);
@@ -607,7 +600,9 @@
     // have sizeProgress=1 -> continuous full-surface Gaussian frost with ZERO sharp-rim/blurred-center seam!
     const isPanel = Math.min(w, h) >= 100 || id.startsWith('lgMenu_');
     const useDualZone = !isPolarVert && !isPanel && (tier === 'regular' || tier === 'dock') && !isClr;
-    const maxScaleCap = surf === 'glasmio_lens' ? 11.5 : (isPanel ? 10.5 : (tier === 'dock' ? 46.0 : (tier === 'fixed' ? 16.0 : 18.0)));
+    // Glasmio NavigationGlassGeometry.kt exact displacement caps (SVG scale = 2 * one-sided px):
+    // dock (58dp): 58px; regular controls/bars (44-56dp): 44px; panels/menus/alerts: 48px; fixed lenses: 48px.
+    const maxScaleCap = surf === 'glasmio_lens' ? 14.0 : (isPanel ? 48.0 : (tier === 'dock' ? 58.0 : (tier === 'fixed' ? 48.0 : 44.0)));
     const baseDispScale = Math.min(maxScaleCap, maps.maxD * refr);
 
     let optChain;
@@ -1874,8 +1869,8 @@
             return m;
           };
           const spread = (id === 'lgDockAccentRefract' || id === 'lgPadAccentRefract')
-            ? 0.22
-            : ((id === 'lgDockLensBg' || id === 'lgPadLensBg') ? 0.15 : 0.08);
+            ? 0.14
+            : 0.08;
           const sR = dispScale * (1 + spread), sG = dispScale, sB = dispScale * (1 - spread);
           const dR = mkDisp(sR, 'dR'), dG = mkDisp(sG, 'dG'), dB = mkDisp(sB, 'dB');
           const mR = mkMat('dR', '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0', 'cR');
@@ -1906,10 +1901,12 @@
       };
       // Exact 1:1 Glasmio NativeControlLens.kt: ZERO neon rainbow chromatic fringes on dock/bar/slider!
       // userSpaceOnUse on foreground portal filters prevents Chromium's objectBoundingBox child-width stretch bug.
-      appendDispFilter('lgDockAccentRefract', capUrl, 96, 66, 26.4, false, true);
-      appendDispFilter('lgPadAccentRefract', capUrl, 86, 52, 20.8, false, true);
-      appendDispFilter('lgDockLensBg', dockLensMap.url, 96, 66, Number(dockLensMap.scale.toFixed(2)), true, true);
-      appendDispFilter('lgPadLensBg', padLensMap.url, 86, 52, Number(padLensMap.scale.toFixed(2)), true, true);
+      // Pure single-node feDisplacementMap (chromatic = false) avoids Skia's
+      // 3-layer premultiplied-alpha edge darkening halo on anti-aliased icon/label glyphs.
+      appendDispFilter('lgDockAccentRefract', capUrl, 96, 66, 26.4, false, false);
+      appendDispFilter('lgPadAccentRefract', capUrl, 86, 52, 20.8, false, false);
+      appendDispFilter('lgDockLensBg', dockLensMap.url, 96, 66, Number(dockLensMap.scale.toFixed(2)), true, false);
+      appendDispFilter('lgPadLensBg', padLensMap.url, 86, 52, Number(padLensMap.scale.toFixed(2)), true, false);
       appendDispFilter('lgSwitchLensBg', swLensMap.url, 58, 38.3, Number(swLensMap.scale.toFixed(2)), true, false);
       appendDispFilter('lgSliderLensBg', sliderLensMap.url, 56, 36, Number(sliderLensMap.scale.toFixed(2)), true, false);
       appendDispFilter('lgSliderCompactLensBg', sliderCompactLensMap.url, 38, 24, Number(sliderCompactLensMap.scale.toFixed(2)), true, false);
