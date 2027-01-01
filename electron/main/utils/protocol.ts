@@ -253,6 +253,11 @@ const cacheHandler = async (request: Request): Promise<Response> => {
     return net.fetch(pathToFileURL(resolved).href);
   }
 
+  // 普通完整文件读取沿用 net.fetch(file://)，由 Chromium 处理解码与缓存；分段请求才手动流式响应
+  if (!rangeHeader && !isHead) {
+    return net.fetch(pathToFileURL(resolved).href);
+  }
+
   if (rangeHeader) {
     const parsed = parseByteRange(rangeHeader, totalSize);
     if (!parsed) {
