@@ -38,6 +38,11 @@ import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
 import { useAlbumCoversStore } from "@/stores/albumCovers";
+import {
+  buildMotionTrackKey,
+  clearMotionCoverFirstFrame,
+  syncMotionCoverFirstFrame,
+} from "@/composables/useMotionCoverFirstFrame";
 import type { MotionCoverVariant } from "@shared/types/player";
 import MotionCoverAmbient from "./MotionCoverAmbient.vue";
 
@@ -264,6 +269,12 @@ watch(
     emit("motion-video", video);
     if (video) {
       syncVideoAspect(video);
+      const activeLayer = [...motionLayers.value]
+        .reverse()
+        .find((layer) => layer.ready && !layer.hiddenForReplay);
+      if (activeLayer && videoElements.get(activeLayer.id) === video) {
+        syncMotionCoverFirstFrame(displayTrack.value, activeLayer.src, video);
+      }
     } else {
       videoAspect.value = 0;
     }
@@ -358,6 +369,7 @@ watch(
       clearPruneTimer();
       stopReplay();
       motionLayers.value = [];
+      clearMotionCoverFirstFrame(buildMotionTrackKey(track));
       return;
     }
 
@@ -449,6 +461,7 @@ watch(
     if (!result) {
       albumCovers.setMotionAvailable(track, false);
       motionLayers.value = [];
+      clearMotionCoverFirstFrame(buildMotionTrackKey(track));
       return;
     }
     albumCovers.setMotionAvailable(track, true);
@@ -476,7 +489,7 @@ watch(
   { immediate: true },
 );
 
-// 首帧就绪后激活新视频层，并在交叉淡入结束后清理旧层
+// 首帧就绪后激活新视频层，捕获首帧供流体背景采样，并在交叉淡入结束后清理旧层
 const onVideoLoadedData = (id: number): void => {
   const video = videoElements.get(id);
   if (video && ambientVideo.value === video) {
@@ -485,6 +498,7 @@ const onVideoLoadedData = (id: number): void => {
   const target = motionLayers.value.find((layer) => layer.id === id);
   if (!target || target.ready) return;
   syncVideoAspect(video);
+  syncMotionCoverFirstFrame(displayTrack.value, target.src, video);
   motionLayers.value = motionLayers.value.map((layer) =>
     layer.id === id ? { ...layer, ready: true } : layer,
   );
@@ -514,6 +528,9 @@ const onVideoError = (id: number, key: string): void => {
   if (!video || !video.getAttribute("src")) return;
   resolvedMotionCache.delete(key);
   motionLayers.value = motionLayers.value.filter((layer) => layer.id !== id);
+  if (!motionLayers.value.some((layer) => layer.ready)) {
+    clearMotionCoverFirstFrame(buildMotionTrackKey(displayTrack.value));
+  }
 };
 
 // 一处协调各视频层播放、失焦/隐藏暂停与再放送，收起/卸载时不会留第二套定时器
@@ -678,6 +695,7 @@ defineExpose({
         :key="layer.id"
         :ref="(el) => setVideoRef(layer.id, el as HTMLVideoElement | null)"
         :src="layer.src"
+        :crossorigin="layer.src.startsWith('cache:') ? 'anonymous' : undefined"
         :data-motion-variant="layer.variant"
         autoplay
         preload="auto"

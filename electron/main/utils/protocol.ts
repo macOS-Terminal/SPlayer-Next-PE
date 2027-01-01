@@ -248,13 +248,8 @@ const cacheHandler = async (request: Request): Promise<Response> => {
   const isHead = request.method.toUpperCase() === "HEAD";
   const isVideo = contentType.startsWith("video/");
 
-  // 静态图片等普通资源沿用 net.fetch(file://)；视频资源始终显式带 Accept-Ranges 与安全拉取流，避免切换 206 时断流
+  // 静态图片等普通资源沿用 net.fetch(file://)；视频资源始终显式带 Accept-Ranges、CORS 头与安全拉取流，保障 fMP4 续播与首帧画布采样不污染
   if (!rangeHeader && !isHead && !isVideo) {
-    return net.fetch(pathToFileURL(resolved).href);
-  }
-
-  // 普通完整文件读取沿用 net.fetch(file://)，由 Chromium 处理解码与缓存；分段请求才手动流式响应
-  if (!rangeHeader && !isHead) {
     return net.fetch(pathToFileURL(resolved).href);
   }
 
@@ -263,7 +258,11 @@ const cacheHandler = async (request: Request): Promise<Response> => {
     if (!parsed) {
       return new Response(null, {
         status: 416,
-        headers: { "Content-Range": `bytes */${totalSize}`, "Accept-Ranges": "bytes" },
+        headers: {
+          "Content-Range": `bytes */${totalSize}`,
+          "Accept-Ranges": "bytes",
+          "Access-Control-Allow-Origin": "*",
+        },
       });
     }
     const { start, end } = parsed;
@@ -273,6 +272,7 @@ const cacheHandler = async (request: Request): Promise<Response> => {
       "Content-Length": String(chunkSize),
       "Content-Range": `bytes ${start}-${end}/${totalSize}`,
       "Accept-Ranges": "bytes",
+      "Access-Control-Allow-Origin": "*",
     };
     if (isHead) return new Response(null, { status: 206, headers });
     return new Response(createFileSliceStream(resolved, start, end), {
@@ -285,6 +285,7 @@ const cacheHandler = async (request: Request): Promise<Response> => {
     "Content-Type": contentType,
     "Content-Length": String(totalSize),
     "Accept-Ranges": "bytes",
+    "Access-Control-Allow-Origin": "*",
   };
   if (isHead || totalSize === 0) return new Response(null, { status: 200, headers });
   return new Response(createFileSliceStream(resolved, 0, totalSize - 1), {

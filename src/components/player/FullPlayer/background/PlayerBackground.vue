@@ -3,7 +3,9 @@ import type { TitaniumRendererOptions } from "@applemusic-like-lyrics/core";
 import { useSettingsStore } from "@/stores/settings";
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
+import { useAlbumCoversStore } from "@/stores/albumCovers";
 import { useAppleImmersiveState } from "@/composables/useAppleImmersiveState";
+import { buildMotionTrackKey, motionCoverFirstFrame } from "@/composables/useMotionCoverFirstFrame";
 import DEFAULT_COVER from "@/assets/images/song.jpg";
 
 /** 流体渲染器、经典与新版 Apple Music Next 背景按需加载 */
@@ -23,8 +25,27 @@ const props = defineProps<{
 const media = useMediaStore();
 const settings = useSettingsStore();
 const status = useStatusStore();
+const albumCovers = useAlbumCoversStore();
 const { isNextImmersive, landscapeImmersive: isLayoutLandscapeImmersive } =
   useAppleImmersiveState();
+
+/** 流体与模糊背景使用的封面来源：当前曲目存在已就绪动态封面时优先采用其首帧，否则回退静态封面 */
+const backgroundAlbum = computed(() => {
+  const track = media.track;
+  const fallback = track?.cover || DEFAULT_COVER;
+  if (
+    !track ||
+    settings.player.motionCoverSource === "off" ||
+    albumCovers.isStaticCoverSelected(track)
+  ) {
+    return fallback;
+  }
+  const frame = motionCoverFirstFrame.value;
+  if (frame && frame.trackKey === buildMotionTrackKey(track)) {
+    return frame.dataUrl;
+  }
+  return fallback;
+});
 
 const bgType = computed(() => settings.player.playerBgType as string);
 
@@ -102,7 +123,7 @@ const bgPlaying = computed(() => {
 });
 
 // 模糊模式：双缓冲层，切歌时交叉淡入淡出
-const initialCover = media.track?.cover || DEFAULT_COVER;
+const initialCover = backgroundAlbum.value;
 const blurLayers = reactive([
   { src: initialCover, active: true },
   { src: "", active: false },
@@ -112,7 +133,7 @@ let preloadImg: HTMLImageElement | null = null;
 let switchToken = 0;
 
 watch(
-  [() => media.track?.cover, () => status.isPlayerExpanded, bgType],
+  [backgroundAlbum, () => status.isPlayerExpanded, bgType],
   ([newCover, expanded, currentBgType]) => {
     if (currentBgType !== "blur" && currentBgType !== "animation") return;
     const targetCover = newCover || DEFAULT_COVER;
@@ -193,7 +214,7 @@ onBeforeUnmount(() => {
       class="bg-apple-wrap pointer-events-none absolute inset-0 overflow-hidden -z-10"
     >
       <AppleMusicNextBackground
-        :album="media.track?.cover || DEFAULT_COVER"
+        :album="backgroundAlbum"
         :visible="status.isPlayerExpanded && props.visible"
         :playing="bgPlaying"
         :audio-playing="status.isPlaying"
@@ -226,7 +247,7 @@ onBeforeUnmount(() => {
     >
       <AppleMusicBackground
         variant="classic"
-        :album="media.track?.cover || DEFAULT_COVER"
+        :album="backgroundAlbum"
         :visible="status.isPlayerExpanded && props.visible"
         :playing="bgPlaying"
         :audio-playing="status.isPlaying"
@@ -253,7 +274,7 @@ onBeforeUnmount(() => {
     @transitionend="onFluidTransitionEnd"
   >
     <BackgroundRender
-      :album="media.track?.cover || DEFAULT_COVER"
+      :album="backgroundAlbum"
       :playing="bgPlaying"
       :fps="settings.player.playerBgFps"
       :flow-speed="settings.player.playerBgFlowSpeed"
