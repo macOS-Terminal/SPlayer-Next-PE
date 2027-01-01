@@ -238,6 +238,22 @@ export const snapshot = (): NowPlayingSnapshot => ({
   sendTimestamp: lastPositionAt || Date.now(),
 });
 
+/**
+ * 获取当前曲目最后一行歌词的结束时间（含用户歌词偏移），用于 iOS 27 Pro 在歌词唱完后
+ * 立刻安排尾奏过渡，而不是等到曲尾最后几秒；无歌词或歌词无时间轴时返回空
+ * @returns 当前曲歌词结束的毫秒位置，不可用为 undefined
+ */
+export const getCurrentLyricEndMs = (): number | undefined => {
+  if (!currentTrack || currentLyric.length === 0) return undefined;
+  let latest = -1;
+  for (const line of currentLyric) {
+    const end = line.endTime ?? line.words[line.words.length - 1]?.endTime ?? line.startTime;
+    if (Number.isFinite(end) && end > latest) latest = end;
+  }
+  if (latest < 0) return undefined;
+  return Math.max(0, latest + currentLyricOffsetMs);
+};
+
 /** 获取不含完整歌词正文的轻量播放快照 */
 export const lightSnapshot = () => ({
   track: currentTrack,

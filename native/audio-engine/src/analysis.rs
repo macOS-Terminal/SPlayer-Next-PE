@@ -340,7 +340,20 @@ pub(crate) fn analyze_audio(
     end: Option<f64>,
     tail: bool,
 ) -> Result<AudioFeatures> {
-    let window = decode_window(source, start, end, tail, SAMPLE_RATE, ANALYSIS_SECONDS)?;
+    analyze_audio_with_window(source, start, end, tail, ANALYSIS_SECONDS)
+}
+
+/// iOS 27 Pro 专属：在相同时长预算内向前扩展曲尾分析窗口，让歌词结束后的伴奏段重拍
+/// 也能进入候选范围；窗口仅受 [ANALYSIS_SECONDS, 90] 限制，其余预设仍调用 analyze_audio
+pub(crate) fn analyze_audio_with_window(
+    source: &str,
+    start: f64,
+    end: Option<f64>,
+    tail: bool,
+    window_seconds: f64,
+) -> Result<AudioFeatures> {
+    let limit = window_seconds.clamp(ANALYSIS_SECONDS, 90.0);
+    let window = decode_window(source, start, end, tail, SAMPLE_RATE, limit)?;
     let mono: Vec<f32> = window
         .pcm
         .as_chunks::<2>()

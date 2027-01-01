@@ -23,6 +23,7 @@ pub struct JsAutoMixProDsp {
     pub outgoing_delay_feedback: Option<f64>,
     pub outgoing_delay_wet: Option<f64>,
     pub outgoing_delay_ms: Option<f64>,
+    pub enhanced: Option<bool>,
 }
 
 /// 由主进程根据模型分析结果提交的自动混音计划

@@ -10,6 +10,7 @@ import type {
   AutoMixStemWindow,
 } from "@shared/types/automix";
 import { playerLog } from "@main/utils/logger";
+import { getCurrentLyricEndMs } from "../nowPlaying";
 import { analyzeAutoMixTracks, type AnalysisTrack } from "./analysisHost";
 import { getAutoMixComponentStatus } from "./components";
 import { runAutoMixTask } from "./inference";
@@ -22,7 +23,7 @@ const MEL_FPS = 50;
 const MEL_BINS = 128;
 
 /** 本地分析缓存上限，避免重复解码同一首曲目的首尾特征 */
-const MAX_PRO_CACHE = 32;
+const MAX_PRO_CACHE = 64;
 const proCache = new Map<string, ProTrackSummary>();
 
 /** 单个首尾窗口的纯 DSP 音乐结构摘要 */
@@ -400,12 +401,20 @@ const applyStemVocalDensity = (
 const analyzeProTracks = async (
   tracks: AnalysisTrack[],
   signal: AbortSignal,
+  options?: { windowSeconds?: number },
 ): Promise<ProTrackSummary[] | null> => {
   if (tracks.some((track) => track.source.includes("://"))) return null;
   const keys = await Promise.all(
     tracks.map(async (track) => {
       const info = await stat(track.source);
-      return JSON.stringify(["pro", track, info.size, info.mtimeMs, info.ctimeMs]);
+      return JSON.stringify([
+        "pro",
+        options?.windowSeconds ?? 40,
+        track,
+        info.size,
+        info.mtimeMs,
+        info.ctimeMs,
+      ]);
     }),
   );
   signal.throwIfAborted();
@@ -427,6 +436,7 @@ const analyzeProTracks = async (
       track.startMs / 1000,
       track.endMs == null ? undefined : track.endMs / 1000,
       track.tail,
+      options?.windowSeconds,
     );
     signal.throwIfAborted();
     const summary = summarizeFeatures(feature);
@@ -599,6 +609,12 @@ export const planAutoMixPro = async (
   options: AutoMixProOptions = {},
 ): Promise<AutoMixPlan | undefined> => {
   const preset = resolveAutoMixProPreset(presetId);
+  // iOS 27 Pro 专属增强路径：其它预设（ios26 / ios27）保持原有行为、库与固件完全不变
+  const enhanced = preset.id === "ios27_pro";
+  const lyricEndMs = enhanced ? getCurrentLyricEndMs() : undefined;
+  const analysisOptions = enhanced
+    ? { compactBeats: true, windowSeconds: 70, lyricEndMs, beatCache: true }
+    : { compactBeats: true };
   const modelStartAt = performance.now();
   let beatMs = 0;
   let stemsMs = 0;
@@ -608,7 +624,7 @@ export const planAutoMixPro = async (
     const components = await getAutoMixComponentStatus();
     if (components.models.every((model) => model.state === "ready")) {
       const beatStartAt = performance.now();
-      const profiles = await analyzeAutoMixTracks(tracks, signal, { compactBeats: true }).catch(
+      const profiles = await analyzeAutoMixTracks(tracks, signal, analysisOptions).catch(
         (error) => {
           if (!signal.aborted) {
             playerLog.warn("AutoMix Pro 节拍模型分析失败，回退纯 DSP 节拍网格", error);
@@ -625,12 +641,54 @@ export const planAutoMixPro = async (
       playerLog.info("AutoMix Pro 模型组件未全部就绪，回退纯 DSP（可在模型管理中安装）");
     }
   }
-  if (!summaries) summaries = await analyzeProTracks(tracks, signal);
+  if (!summaries)
+    summaries = await analyzeProTracks(
+      tracks,
+      signal,
+      enhanced ? { windowSeconds: 70 } : undefined,
+    );
   if (!summaries || summaries.length < 2) return undefined;
   const list: ProTrackSummary[] = summaries;
   let [outgoing, incoming] = list;
 
-  const outLimitMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 250, outgoing.endMs);
+  // iOS 27 Pro：歌词结束后若仍有大段伴奏，用歌词结束时间（或音频人声密度代理）作为提前过渡锚点
+  let vocalTailStartMs: number | undefined;
+  if (enhanced) {
+    if (lyricEndMs != null && lyricEndMs > outgoing.startMs && lyricEndMs < outgoing.endMs) {
+      vocalTailStartMs = lyricEndMs;
+    } else if (outgoing.vocalDensity.length >= 20) {
+      const sorted = [...outgoing.vocalDensity].sort((a, b) => a - b);
+      const ref = sorted[Math.floor(sorted.length * 0.8)] ?? 0;
+      let highRun = 0;
+      let lastVocal = -1;
+      for (let i = 0; i < outgoing.vocalDensity.length; i++) {
+        if ((outgoing.vocalDensity[i] ?? 0) >= ref * 0.85 && ref > 0.05) {
+          highRun++;
+          if (highRun >= 20) lastVocal = i;
+        } else {
+          highRun = 0;
+        }
+      }
+      // 仅当最后一段连续 >=2s 的唱段之后还有 >=2s 低人声密度尾奏时才认为人声已结束
+      if (lastVocal >= 0 && outgoing.vocalDensity.length - 1 - lastVocal >= 20) {
+        vocalTailStartMs = outgoing.startMs + lastVocal * 100;
+      }
+    }
+  }
+  const outLimitMs = enhanced
+    ? Math.min(
+        currentEndMs,
+        Math.max(
+          outgoing.lastAudibleMs + 250,
+          vocalTailStartMs != null ? vocalTailStartMs + 3000 : 0,
+        ),
+        outgoing.endMs,
+      )
+    : Math.min(currentEndMs, outgoing.lastAudibleMs + 250, outgoing.endMs);
+  const tailBudgetMs =
+    enhanced && vocalTailStartMs != null && outLimitMs - vocalTailStartMs >= 5000
+      ? Math.max(outgoing.startMs + 250, Math.min(vocalTailStartMs + 300, outLimitMs - 4500))
+      : undefined;
   const rawEntryMs = Math.max(incoming.startMs, incoming.firstAudibleMs - 80);
   // 遵循前奏保护（ios27_pro=12s, ios27=6s, ios26=0s）限制跳过弱前奏的幅度
   const maxIntroSkipMs = Math.max(
@@ -659,6 +717,7 @@ export const planAutoMixPro = async (
 
   const keyCompat = camelotCompatibility(outgoing, incoming);
   let beatMatched = false;
+  let earlyCandidate: { out: number; dur: number; score: number } | undefined;
   let outgoingRate = 1.0;
   let outStartMs = Math.max(outgoing.startMs + 200, outgoing.bodyEndMs - preset.shortCrossfadeMs);
   let inStartMs = inEntryMs;
@@ -713,7 +772,7 @@ export const planAutoMixPro = async (
           if (
             chosenOut < outgoing.startMs + 250 ||
             finish > outLimitMs ||
-            finish < outgoing.bodyEndMs - barMs * 1.5
+            (!enhanced && finish < outgoing.bodyEndMs - barMs * 1.5)
           ) {
             continue;
           }
@@ -723,12 +782,20 @@ export const planAutoMixPro = async (
             Math.max(0, Math.log(Math.max(1e-4, outgoing.bodyRms) / outWinLevel)) +
             Math.max(0, Math.log(Math.max(1e-4, incoming.bodyRms) / inWinLevel));
           const loudnessCost = Math.abs(Math.log(outWinLevel / inWinLevel)) * 0.1;
+          const startCost = tailBudgetMs != null ? Math.abs(chosenOut - tailBudgetMs) / barMs : 0;
           const score =
             Math.abs(candidateDur - preferredMs) / preferredMs +
-            (Math.abs(finish - outgoing.bodyEndMs) / barMs) * 0.2 +
-            energyCost * 0.4 +
+            (Math.abs(finish - outgoing.bodyEndMs) / barMs) * (enhanced ? 0.05 : 0.2) +
+            energyCost * (enhanced ? 0.12 : 0.4) +
             loudnessCost +
-            ((1 - keyCompat) * candidateDur) / 8000;
+            ((1 - keyCompat) * candidateDur) / 8000 +
+            (enhanced ? startCost * 1.2 : 0);
+          if (tailBudgetMs != null && chosenOut >= tailBudgetMs - barMs * 0.75) {
+            const earlyScore = Math.abs(chosenOut - tailBudgetMs) / barMs;
+            if (!earlyCandidate || earlyScore < earlyCandidate.score) {
+              earlyCandidate = { out: chosenOut, dur: candidateDur, score: earlyScore };
+            }
+          }
           if (score < bestScore) {
             bestScore = score;
             beatMatched = true;
@@ -765,6 +832,24 @@ export const planAutoMixPro = async (
     }
   }
 
+  if (
+    enhanced &&
+    tailBudgetMs != null &&
+    beatMatched &&
+    earlyCandidate &&
+    outStartMs > tailBudgetMs + 2000
+  ) {
+    // 常规打分仍偏向曲尾时，回退到歌词结束后最近的可对齐重拍，不让用户干等长段纯伴奏
+    outStartMs = earlyCandidate.out;
+    durationMs = earlyCandidate.dur;
+    playerLog.info("AutoMix Pro 歌词尾奏提前过渡", {
+      lyricEndMs: vocalTailStartMs,
+      tailBudgetMs,
+      outStartMs,
+      durationMs,
+    });
+  }
+
   if (!beatMatched) {
     // 节奏或调性不兼容：采用预设 FX 桥接（4s）或短交叉过渡
     durationMs = Math.max(
@@ -773,7 +858,10 @@ export const planAutoMixPro = async (
     );
     outStartMs = Math.max(
       outgoing.startMs + 250,
-      Math.min(outgoing.bodyEndMs - durationMs * 0.85, outLimitMs - durationMs - 150),
+      Math.min(
+        tailBudgetMs ?? outgoing.bodyEndMs - durationMs * 0.85,
+        outLimitMs - durationMs - 150,
+      ),
     );
     inStartMs = inEntryMs;
     if (outLimitMs - outStartMs < 1800 || incoming.endMs - inStartMs < 2000) return undefined;
@@ -915,6 +1003,7 @@ export const planAutoMixPro = async (
   // 模型模式使用真实声部换手：节拍微循环会破坏模型三路与干声的时间对齐，故模型计划不启用循环
   const allowLoop =
     !models.beat &&
+    !enhanced &&
     preset.loopEnabled &&
     preset.loopProbability > 0 &&
     loopHash <= preset.loopProbability &&
@@ -959,8 +1048,21 @@ export const planAutoMixPro = async (
     outgoingDelayFeedback: preset.outgoingDelayFeedback,
     outgoingDelayWet: preset.outgoingDelayWet,
     outgoingDelayMs,
+    enhanced,
   };
 
+  if (enhanced) {
+    playerLog.info("AutoMix Pro 尾奏与计划", {
+      lyricEndMs: vocalTailStartMs,
+      tailBudgetMs,
+      outStartMs: finalOutStartMs,
+      outLimitMs,
+      totalDurationMs,
+      outgoingRate,
+      useModels: options.useModels,
+      modelStems: stems != null,
+    });
+  }
   if (options.useModels) {
     playerLog.info("AutoMix Pro 模型分析耗时", {
       beatMs: Math.round(beatMs),
@@ -981,5 +1083,6 @@ export const planAutoMixPro = async (
     proDsp,
     stems,
     modelBacked: models.beat,
+    armStartMs: enhanced ? finalOutStartMs : undefined,
   };
 };

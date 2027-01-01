@@ -406,9 +406,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       </div>
     </div>
 
-    <!-- 竖屏共享固定底栏：对齐正版 iOS 27 iPhone 23% / 50% / 77% 与紧凑均衡间隙 -->
+    <!-- 竖屏共享固定底栏：对齐正版 iOS 27 iPhone 23% / 50% / 77% 与收紧的音量条-隔空投送间距 -->
     <div
-      class="pointer-events-none absolute inset-x-0 bottom-0 flex h-[var(--portrait-footer-h)] items-center justify-center pt-0 pb-[calc(var(--app-safe-bottom,0px)+clamp(6px,1.3vh,14px))]"
+      class="pointer-events-none absolute inset-x-0 bottom-0 flex h-[var(--portrait-footer-h)] items-center justify-center pt-0 pb-[calc(var(--app-safe-bottom,0px)+clamp(14px,2.7vh,26px))]"
     >
       <AppleBarIcons class="pointer-events-auto" mode="portrait" />
     </div>
@@ -538,9 +538,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：纵向按 vh 锚定对齐正版 iPadOS（~93vh），图标尺寸由 --apple-u 等比缩放防窄高比例或高 DPI 溢出 -->
+      <!-- 底栏：纵向按 vh 锚定对齐正版 iPadOS（~92.6vh），与音量条间距收紧至 ~4.8vh，图标尺寸由 --apple-u 等比缩放防窄高比例或高 DPI 溢出 -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(12px,3.8vh,42px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,calc(var(--apple-u)*4.6),48px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(16px,5.1vh,56px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,calc(var(--apple-u)*4.6),48px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -671,7 +671,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 .landscape-root {
   /* 统一宽高比安全缩放基准：1.42:1/16:10/16:9/21:9 下等价 1vh，窄高横屏（4:3、5:4）按宽收敛图标字号，纵向重心按 vh 锚定防封面与播控栏脱节 */
   --apple-u: min(1vh, 0.72vw);
-  --apple-controls-bottom: clamp(54px, 14vh, 152px);
+  --apple-controls-bottom: clamp(50px, 13vh, 142px);
   --apple-controls-top: calc(100vh - var(--apple-controls-bottom) - var(--apple-controls-h));
   --apple-stack-top: max(
     clamp(28px, 5.5vh, 56px),

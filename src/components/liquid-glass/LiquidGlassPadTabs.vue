@@ -47,6 +47,8 @@ const mountPadTabs = (): void => {
   padView = LiquidGlassUI.GlassPadTabBar({
     binding: bindingState,
     bare: true,
+    showSidebarButton: false,
+    showSearchButton: false,
     tabs: props.tabs.map((item) => ({ label: item.label })),
     onSelect: (idx) => {
       if (syncingFromExternal) return;

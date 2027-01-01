@@ -1283,7 +1283,7 @@ body.light .lg-glasmio-padbar-action:hover { background: rgba(0, 0, 0, 0.06); }
 body.light .lg-glasmio-padbar-shell .lg-flseg-seg {
   color: rgba(28, 28, 30, 0.92);
 }
-.lg-glasmio-padbar-shell .lg-flseg-seg.active,
+/* 仅液态玻璃滑块内部文字（.lg-flseg-lens-labels）呈强调色，滑块移走后暴露在基层的原选项保持中性文字色 */
 .lg-glasmio-padbar-shell .lg-flseg-lens-labels .lg-flseg-seg {
   color: var(--lg-accent) !important;
 }

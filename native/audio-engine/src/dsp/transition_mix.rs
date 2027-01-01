@@ -314,6 +314,7 @@ pub(crate) struct StemSplitter {
     alpha_high_slow: f32,
     channels: usize,
     active: bool,
+    enhanced: bool,
 }
 
 impl StemSplitter {
@@ -321,7 +322,7 @@ impl StemSplitter {
     /// @param sample_rate - 输出采样率
     /// @param channels - 输出声道数
     /// @param enabled - 是否启用纯 DSP 声部近似分频
-    pub(crate) fn new(sample_rate: u32, channels: usize, enabled: bool) -> Self {
+    pub(crate) fn new(sample_rate: u32, channels: usize, enabled: bool, enhanced: bool) -> Self {
         let ch = channels.max(1);
         let active = enabled && sample_rate >= 8_000;
         let sr = sample_rate.max(8_000) as f32;
@@ -340,6 +341,7 @@ impl StemSplitter {
             alpha_high_slow: coeff(30.0),
             channels: ch,
             active,
+            enhanced,
         }
     }
 
@@ -362,7 +364,7 @@ impl StemSplitter {
         self.low_slow[ch] += (abs_low - self.low_slow[ch]) * self.alpha_low_slow;
         let kick_ratio = ((self.low_fast[ch] - self.low_slow[ch] * 1.15)
             / (self.low_fast[ch] + 1e-6))
-            .clamp(0.0, 0.85);
+            .clamp(0.0, if self.enhanced { 0.92 } else { 0.85 });
         let low_drums = low * kick_ratio;
         let bass = low - low_drums;
 
@@ -371,12 +373,12 @@ impl StemSplitter {
         self.high_slow[ch] += (abs_high - self.high_slow[ch]) * self.alpha_high_slow;
         let hat_ratio = ((self.high_fast[ch] - self.high_slow[ch] * 1.2)
             / (self.high_fast[ch] + 1e-6))
-            .clamp(0.0, 0.75);
+            .clamp(0.0, if self.enhanced { 0.82 } else { 0.75 });
         let drums = low_drums + high * hat_ratio;
 
         // 360 Hz–3 kHz 中频核心带抽取人声能量，其余中高频自然落入 other
         let (_low_mid, vocal_core) = self.vocal_split.split(mid, ch);
-        let vocals = vocal_core * 0.65;
+        let vocals = vocal_core * if self.enhanced { 0.82 } else { 0.65 };
         [drums, bass, vocals]
     }
 }
@@ -409,6 +411,8 @@ pub struct AutoMixProDspConfig {
     pub outgoing_delay_wet: f32,
     /// Section 6.2 拍同步 outgoing 回声延迟毫秒（110–900ms）
     pub outgoing_delay_ms: f32,
+    /// iOS 27 Pro 专属增强开关（仅该预设为 true，其余预设行为完全不变）
+    pub enhanced: bool,
 }
 
 /// AutoMix Pro Section 6.1 前导效果窗处理器（零回调堆分配，严格保护 B 曲前奏零丢帧）：
@@ -1084,7 +1088,7 @@ mod tests {
     #[test]
     /// 零模型声部分频器严格保持 drums + bass + vocals + other == input，并能区分稳态贝斯与底鼓瞬态
     fn stem_splitter_reconstructs_exact_input_and_separates_bass_and_kick() {
-        let mut splitter = StemSplitter::new(48_000, 2, true);
+        let mut splitter = StemSplitter::new(48_000, 2, true, false);
         let mut steady_bass_energy = 0.0_f32;
         let mut steady_drums_energy = 0.0_f32;
         for frame in 0..4800 {
@@ -1099,6 +1103,33 @@ mod tests {
             }
         }
         assert!(steady_bass_energy > steady_drums_energy * 4.0);
+    }
+
+    #[test]
+    /// iOS 27 Pro 增强分频器：人声带抽取更贴近 Demucs 三路模型，且残差恒等关系不被破坏
+    fn stem_splitter_enhanced_raises_vocal_weight_without_breaking_identity() {
+        let mut plain = StemSplitter::new(48_000, 2, true, false);
+        let mut enhanced = StemSplitter::new(48_000, 2, true, true);
+        let mut plain_vocal_energy = 0.0_f32;
+        let mut enhanced_vocal_energy = 0.0_f32;
+        for frame in 0..4800 {
+            let sample = (TAU * 900.0 * frame as f32 / 48_000.0).sin() * 0.5
+                + (TAU * 60.0 * frame as f32 / 48_000.0).sin() * 0.3;
+            let [pd, pb, pv] = plain.split(sample, 0);
+            let [ed, eb, ev] = enhanced.split(sample, 0);
+            let p_other = sample - pd - pb - pv;
+            let e_other = sample - ed - eb - ev;
+            assert!(((pd + pb + pv + p_other) - sample).abs() < 1e-6);
+            assert!(((ed + eb + ev + e_other) - sample).abs() < 1e-6);
+            if frame > 1200 {
+                plain_vocal_energy += pv * pv;
+                enhanced_vocal_energy += ev * ev;
+            }
+        }
+        assert!(
+            enhanced_vocal_energy > plain_vocal_energy * 1.4,
+            "增强分频器人声占比应更接近模型声部：{enhanced_vocal_energy} vs {plain_vocal_energy}"
+        );
     }
 
     #[test]

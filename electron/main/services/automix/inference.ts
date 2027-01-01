@@ -160,8 +160,9 @@ export const runAutoMixModel = <T>(
   kind: "beat" | "demucs",
   windows: { input: string; output: string }[],
   signal: AbortSignal,
-): Promise<T[]> =>
-  new Promise((resolve, reject) => {
+): Promise<T[]> => {
+  if (!windows.length) return Promise.resolve([]);
+  return new Promise((resolve, reject) => {
     const combined = AbortSignal.any([signal, shutdown.signal]);
     if (combined.aborted) {
       reject(combined.reason);
@@ -263,3 +264,4 @@ export const runAutoMixModel = <T>(
       }),
     );
   });
+};

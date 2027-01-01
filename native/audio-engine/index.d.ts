@@ -250,7 +250,7 @@ export declare class VocalAnalysisReader {
  * @param tail - 是否读取尾部窗口
  * @returns 节拍模型输入和源时间范围
  */
-export declare function analyzeAutoMix(source: string, startSeconds: number, endSeconds: number | undefined | null, tail: boolean): Promise<JsAutoMixFeatures>
+export declare function analyzeAutoMix(source: string, startSeconds: number, endSeconds: number | undefined | null, tail: boolean, windowSeconds?: number | undefined | null): Promise<JsAutoMixFeatures>
 
 /** 取消正在进行的扫描任务 */
 export declare function cancelScan(): void
@@ -334,7 +334,18 @@ export interface JsAutoMixFeatures {
   chroma: Float32Array
 }
 
-/** AutoMix Pro 实时 DSP 效果链参数 */
+/** 由主进程根据模型分析结果提交的自动混音计划 */
+export interface JsAutoMixPlan {
+  outStartSeconds: number
+  inStartSeconds: number
+  durationSeconds: number
+  outgoingRate: number
+  levelRatio: number
+  envelopes: Array<JsAutoMixEnvelope>
+  proDsp?: JsAutoMixProDsp
+}
+
+/** AutoMix Pro 实时 DSP 效果链参数（与 TS 侧 AutoMixProDspPlan 对齐） */
 export interface JsAutoMixProDsp {
   preset: string
   subBassSwap: boolean
@@ -356,17 +367,7 @@ export interface JsAutoMixProDsp {
   outgoingDelayFeedback?: number
   outgoingDelayWet?: number
   outgoingDelayMs?: number
-}
-
-/** 由主进程根据模型分析结果提交的自动混音计划 */
-export interface JsAutoMixPlan {
-  outStartSeconds: number
-  inStartSeconds: number
-  durationSeconds: number
-  outgoingRate: number
-  levelRatio: number
-  envelopes: Array<JsAutoMixEnvelope>
-  proDsp?: JsAutoMixProDsp
+  enhanced?: boolean
 }
 
 /** 分析进程生成的有限声部窗口，路径不暴露给渲染进程 */
@@ -605,7 +606,7 @@ export declare function readTrackTags(path: string): Promise<JsTrackTags>
  */
 export declare function scanDirs(dirs: Array<string>, callback: (event: JsScanEvent) => void, coverCacheDir?: string | undefined | null, incrementalData?: Array<FileRecord> | undefined | null): void
 
-/** 设置网络音频代理（http/https/socks5），为空时直连；对之后打开的音频流生效 */
+/** 设置网络音频代理（http/https/socks5），为空时跟随系统/环境变量代理；对之后打开的音频流生效 */
 export declare function setHttpProxy(proxyUrl?: string | undefined | null): void
 
 /**

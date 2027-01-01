@@ -1195,14 +1195,14 @@ export const trySmartTransition = async (
   const remainingWallMs = remainingMs / Math.max(status.speed, 0.1);
   if (
     !Number.isFinite(remainingWallMs) ||
-    remainingWallMs >
-      (isAutoMixMode
-        ? AUTOMIX_LOOKAHEAD_MS
-        : TRANSITION_LOOKAHEAD_MS[gapless ? "standard" : settings.player.transitionPreference]) ||
     remainingWallMs <= 0 ||
     (!gapless && remainingWallMs < 1000)
   )
     return;
+  const maxLookaheadMs = isAutoMixMode
+    ? AUTOMIX_LOOKAHEAD_MS
+    : TRANSITION_LOOKAHEAD_MS[gapless ? "standard" : settings.player.transitionPreference];
+  if (remainingWallMs > maxLookaheadMs && !isProMode) return;
   const candidate = getNextTrackCandidate({
     playIndex: status.playIndex,
     queue: queue.queue.value,
@@ -1214,6 +1214,13 @@ export const trySmartTransition = async (
   if (!candidate) return;
   const slot = peekPreparedTrack(candidate.track);
   const autoMix = isAutoMixMode && slot?.autoMixStartMs != null;
+  if (
+    remainingWallMs >
+    (isProMode && autoMix
+      ? (endPositionMs ?? status.duration) - slot!.autoMixStartMs! + 2000
+      : maxLookaheadMs)
+  )
+    return;
   const effectiveGapless = gapless || slot?.resolvedMode === "gapless";
   const transitionModeArg: PlaybackTransitionMode | undefined = autoMix
     ? isProMode
@@ -1262,7 +1269,8 @@ export const trySmartTransition = async (
           result.error ?? "备用槽位未命中或播放器状态已变化",
         );
       }
-      if (result.error) await nextTrack();
+      // iOS 27 Pro 在临近曲尾时不再干等原生 ended，直接正常切歌兜底
+      if (result.error || (isProMode && remainingWallMs <= 2000)) await nextTrack();
       return;
     }
     if (

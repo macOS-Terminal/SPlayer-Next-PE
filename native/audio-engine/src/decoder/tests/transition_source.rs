@@ -784,6 +784,7 @@ fn pro_tail_plan(fade_samples: u64, tail_ratio: f32) -> TransitionPlan {
             outgoing_delay_feedback: 0.32,
             outgoing_delay_wet: 0.12,
             outgoing_delay_ms: 250.0,
+            enhanced: false,
         }),
         ..Default::default()
     }
@@ -1091,6 +1092,7 @@ fn pro_model_handover_blends_b_early_and_monotonically() {
             outgoing_delay_feedback: 0.32,
             outgoing_delay_wet: 0.0,
             outgoing_delay_ms: 250.0,
+            enhanced: true,
         }),
         ..Default::default()
     };

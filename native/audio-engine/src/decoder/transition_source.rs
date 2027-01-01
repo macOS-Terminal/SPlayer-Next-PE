@@ -271,8 +271,18 @@ impl TransitionControl {
                 }
                 None => ProTempoDelay::new(sample_rate, ch, 250.0, 0.32, false),
             },
-            pro_stems_a: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
-            pro_stems_b: StemSplitter::new(sample_rate, ch, pro.is_some() && plan.envelopes.is_some()),
+            pro_stems_a: StemSplitter::new(
+                sample_rate,
+                ch,
+                pro.is_some() && plan.envelopes.is_some(),
+                pro.is_some_and(|cfg| cfg.enhanced),
+            ),
+            pro_stems_b: StemSplitter::new(
+                sample_rate,
+                ch,
+                pro.is_some() && plan.envelopes.is_some(),
+                pro.is_some_and(|cfg| cfg.enhanced),
+            ),
             pro_preroll: TransitionPreRoll::new(
                 sample_rate,
                 ch,

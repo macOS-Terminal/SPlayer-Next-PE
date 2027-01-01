@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { getEngine } from "@main/services/engine";
 import { playerLog } from "@main/utils/logger";
-import { automixCacheDir } from "@main/utils/paths";
+import { automixCacheDir, automixDirs } from "@main/utils/paths";
 import type { JsAutoMixFeatures } from "@splayer/audio-engine";
 import type { AutoMixProfile } from "@shared/types/automix";
 import { getAutoMixComponentStatus } from "./components";
@@ -21,10 +22,16 @@ export interface AnalyzeAutoMixOptions {
    * 既覆盖固件动态时间规则的最大跨度，又把每首曲子的节拍前向次数从 2 次降为 1 次
    */
   compactBeats?: boolean;
+  /** iOS 27 Pro 专属：曲尾分析窗口秒数（40~90），覆盖歌词结束后的伴奏段重拍 */
+  windowSeconds?: number;
+  /** 歌词结束位置，用于把紧凑节拍推理窗口对齐到歌词尾声与后续伴奏 */
+  lyricEndMs?: number;
+  /** iOS 27 Pro 专属：按梅尔输入哈希持久化 Beat This! 输出，重启后同曲对零推理 */
+  beatCache?: boolean;
 }
 
 /** 复用最近二十四个紧凑档案（LRU），不保留频谱、PCM 或模型张量 */
-const MAX_PROFILE_CACHE = 24;
+const MAX_PROFILE_CACHE = 48;
 const cache = new Map<string, AutoMixProfile>();
 
 export interface AnalysisTrack {
@@ -60,6 +67,7 @@ export const analyzeAutoMixTracks = (
         const info = await stat(track.source);
         return JSON.stringify([
           options.compactBeats ? "pro-compact" : "pro",
+          options.windowSeconds ?? 40,
           track,
           info.size,
           info.mtimeMs,
@@ -92,6 +100,7 @@ export const analyzeAutoMixTracks = (
             track.startMs / 1000,
             track.endMs == null ? undefined : track.endMs / 1000,
             track.tail,
+            options.windowSeconds,
           );
           const { mel, ...metadata } = feature;
           const totalFrames = Math.floor(mel.length / MEL_BINS);
@@ -103,7 +112,9 @@ export const analyzeAutoMixTracks = (
           if (options.compactBeats && totalFrames > MODEL_FRAMES) {
             const startMs = metadata.startSeconds * 1000;
             const target = track.tail
-              ? (metadata.lastAudibleSeconds * 1000 + 500 - startMs) / 20 - MODEL_FRAMES
+              ? options.lyricEndMs != null
+                ? (options.lyricEndMs - startMs) / 20 - MODEL_FRAMES * 0.35
+                : (metadata.lastAudibleSeconds * 1000 + 500 - startMs) / 20 - MODEL_FRAMES
               : (metadata.firstAudibleSeconds * 1000 - 200 - startMs) / 20;
             startFrame = Math.max(0, Math.min(totalFrames - MODEL_FRAMES, Math.round(target)));
             frames = MODEL_FRAMES;
@@ -129,9 +140,58 @@ export const analyzeAutoMixTracks = (
       }[];
       const features = valid.map((item) => item.metadata);
       const windows = valid.map((item) => item.window);
-      await runAutoMixModel("beat", windows, signal);
+      const useBeatCache = options.beatCache === true && options.compactBeats === true;
+      const cacheDir = useBeatCache ? path.join(automixCacheDir, "beat-cache") : "";
+      const cachePaths = new Array<string>(windows.length).fill("");
+      const modelWindows = useBeatCache ? ([] as typeof windows) : windows;
+      if (useBeatCache) await mkdir(cacheDir, { recursive: true });
+      let modelStamp = "";
+      if (useBeatCache) {
+        try {
+          const model = await stat(path.join(automixDirs.beat, "beat-this.onnx"));
+          modelStamp = `${model.size}:${model.mtimeMs}`;
+        } catch {
+          modelStamp = "unknown";
+        }
+      }
+      for (let offset = 0; offset < windows.length; offset++) {
+        const win = windows[offset];
+        if (!useBeatCache) continue;
+        const hash = createHash("sha256").update(modelStamp).update(win.input).digest("hex");
+        const file = path.join(cacheDir, `${hash}.beats`);
+        cachePaths[offset] = file;
+        try {
+          const cached = await stat(file);
+          if (cached.size === win.frames * 8) {
+            win.output = file;
+            continue;
+          }
+        } catch {
+          // 缓存未命中，交由 Beat This! 推理
+        }
+        modelWindows.push(win);
+      }
+      await runAutoMixModel("beat", modelWindows, signal);
+      if (useBeatCache && modelWindows.length) {
+        // 约束持久化节拍缓存数量，避免长期使用占满磁盘（按名字升序淘汰最旧哈希）
+        try {
+          const files = (await readdir(cacheDir)).filter((name) => name.endsWith(".beats"));
+          if (files.length > 128) {
+            for (const name of files.slice(0, files.length - 128)) {
+              await rm(path.join(cacheDir, name), { force: true });
+            }
+          }
+        } catch {
+          // 清理失败不影响本次分析
+        }
+      }
       for (const [offset, index] of pending.entries()) {
         const data = await readFile(windows[offset].output);
+        if (useBeatCache && cachePaths[offset] && windows[offset].output !== cachePaths[offset]) {
+          const part = `${cachePaths[offset]}.part`;
+          await writeFile(part, data);
+          await rename(part, cachePaths[offset]);
+        }
         const expectedFrames = windows[offset].frames;
         if (data.byteLength !== expectedFrames * 8) throw new Error("节拍预测帧数不匹配");
         const scores = new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4);

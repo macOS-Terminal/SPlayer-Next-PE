@@ -520,7 +520,7 @@ const {
                 :alt="getPlayerQualityLabel(quality)"
                 decoding="async"
                 draggable="false"
-                class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none opacity-[0.95]"
+                class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none"
                 :class="
                   props.portrait
                     ? 'h-[clamp(17.5px,min(4.85vw,2.18vh),23px)]'

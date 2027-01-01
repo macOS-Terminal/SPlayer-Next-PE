@@ -164,10 +164,16 @@ export const takeTransitionReady = (remainingMs: number, speed = 1, pitch = 0): 
   if (prepared.automix && !canAutoMix(speed, pitch)) return null;
   const remainingWallMs = remainingMs / speed;
   const lookahead = prepared.automix
-    ? Math.min(
-        AUTOMIX_LOOKAHEAD_MS,
-        (currentRange?.endMs ?? 0) - prepared.automix.outStartMs + AUTOMIX_ARM_LEAD_MS,
-      )
+    ? prepared.automix.proDsp?.enhanced
+      ? // iOS 27 Pro 可能按歌词尾奏提前 60 秒以上开始交接，按实际交接起点精确触发，
+        // 不受 45 秒固定前瞻上限截断（否则通知到达时早已越过原生 out_start）
+        (currentRange?.endMs ?? 0) -
+        (prepared.automix.armStartMs ?? prepared.automix.outStartMs) +
+        AUTOMIX_ARM_LEAD_MS
+      : Math.min(
+          AUTOMIX_LOOKAHEAD_MS,
+          (currentRange?.endMs ?? 0) - prepared.automix.outStartMs + AUTOMIX_ARM_LEAD_MS,
+        )
     : TRANSITION_LOOKAHEAD_MS[prepared.preference ?? "standard"];
   if (
     !Number.isFinite(remainingWallMs) ||

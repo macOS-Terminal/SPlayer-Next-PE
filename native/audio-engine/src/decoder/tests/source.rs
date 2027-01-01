@@ -144,3 +144,24 @@ fn high_rate_underrun_does_not_delay_ready_audio_to_twenty_milliseconds() {
         assert_eq!(source.next(), Some(-0.25));
     }
 }
+
+#[test]
+/// iOS 27 Pro 对称响度匹配：关闭动态响度归一化时仍应用固化的固定解码增益，
+/// 保证 AutoMix 过渡期与提交后 B 曲响度完全一致；其它预设默认增益为 1 时保持透明
+fn fixed_normalization_gain_applies_without_dynamic_normalization() {
+    let shared = Shared::new(48_000, 2);
+    assert!(!shared.is_normalization_enabled());
+    shared.set_normalization_gain(0.8);
+    assert!((shared.normalization_gain() - 0.8).abs() < 1e-6);
+    // 解码线程已在 push_output 前应用固定增益，输出 reader 不得二次缩放
+    shared.push_output(AudioChunk {
+        normalization_gain: 0.8,
+        stem_samples: None,
+        player_samples: vec![0.08, -0.08],
+        fft_samples: vec![],
+        source_sample_count: 2,
+    });
+    let mut source = DecoderSource::new(shared);
+    assert!((source.next().unwrap() - 0.08).abs() < 1e-6);
+    assert!((source.next().unwrap() + 0.08).abs() < 1e-6);
+}

@@ -420,6 +420,17 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
                             }
                         }
                     }
+                } else if !player_samples.is_empty() {
+                    // iOS 27 Pro 对称响度匹配：关闭动态响度归一化时仍应用规划器固化的固定增益，
+                    // 使 AutoMix 过渡期与提交后的 B 曲响度完全一致，杜绝提交点音量跳变。
+                    // 其它预设默认 normalization_gain == 1.0，此分支完全透明。
+                    let gain = shared.normalization_gain();
+                    if (gain - 1.0).abs() > f32::EPSILON {
+                        normalization_gain = gain;
+                        for s in &mut player_samples {
+                            *s *= gain;
+                        }
+                    }
                 }
 
                 shared.push(AudioChunk {

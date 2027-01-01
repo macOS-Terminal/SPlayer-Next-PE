@@ -174,10 +174,21 @@ impl InnerPlayer {
             .min(next_remaining / f64::from(self.speed()) / 2.0);
         let mut auto_start_sample = None;
         let mut auto_rate = 1.0;
+        let mut enhanced_level_ratio = None;
+        let mut enhanced_envelopes = None;
+        let mut enhanced_pro_dsp = None;
         if let Some(plan) = &automix {
+            let enhanced = plan.pro_dsp.is_some_and(|cfg| cfg.enhanced);
             let max_rate = if plan.pro_dsp.is_some() { 1.16 } else { 1.08 };
             let min_rate = if plan.pro_dsp.is_some() { 0.84 } else { 0.92 };
-            let max_duration = if plan.pro_dsp.is_some() { 28.0 } else { 18.0 };
+            // iOS 27 Pro 的总过渡跨度上限为 30s，原生校验上限同步放宽到 32s
+            let max_duration = if enhanced {
+                32.0
+            } else if plan.pro_dsp.is_some() {
+                28.0
+            } else {
+                18.0
+            };
             let lead_ratio = plan
                 .pro_dsp
                 .map(|cfg| f64::from(cfg.effect_lead_ratio.clamp(0.0, 0.5)))
@@ -208,22 +219,63 @@ impl InnerPlayer {
                             .all(|span| span.start >= 0.0 && span.end <= 1.0 && span.end > span.start)),
                 "无效的混音声部包络"
             );
+            // iOS 27 Pro 专属：模型分析在低配机上偶尔耗时较长，提交时可能已略微越过 out_start。
+            // 落后不超过 0.8s 时不放弃整段过渡，而是把包络与前导窗按已越过的秒数平移并缩短剩余跨度，
+            // 仍从当前位置平滑起混，避免"上一首听感没了却停在原曲不切歌"。
+            let skip_secs = if enhanced {
+                (self.position() - plan.out_start).clamp(0.0, 0.8)
+            } else {
+                0.0
+            };
+            let effective_duration = (plan.duration - skip_secs).max(1.0);
+            if skip_secs > 0.0 {
+                let scale = plan.duration / effective_duration;
+                let shift = |span: MixEnvelope| {
+                    let start = ((f64::from(span.start) * plan.duration - skip_secs)
+                        / effective_duration)
+                        .clamp(0.0, 1.0) as f32;
+                    let end = ((f64::from(span.end) * plan.duration - skip_secs)
+                        / effective_duration)
+                        .clamp(0.0, 1.0) as f32;
+                    MixEnvelope {
+                        start: start.min(end - 1e-4),
+                        end: end.max(start + 1e-4),
+                    }
+                };
+                enhanced_envelopes = Some(plan.envelopes.as_slice().try_into().ok().map(|envs: [MixEnvelope; 8]| {
+                    envs.map(shift)
+                }));
+                enhanced_pro_dsp = plan.pro_dsp.map(|mut cfg| {
+                    cfg.effect_lead_ratio = ((f64::from(cfg.effect_lead_ratio) * plan.duration
+                        - skip_secs)
+                        / effective_duration)
+                        .clamp(0.0, 0.5) as f32;
+                    cfg.pre_roll_handoff_ratio =
+                        (f64::from(cfg.pre_roll_handoff_ratio) * scale).clamp(0.0, 0.15) as f32;
+                    cfg
+                });
+            }
             let required_end = plan.out_start + outgoing_secs * f64::from(plan.rate);
             // 曲尾静音分析（tailEndMs）可能与 lastAudibleMs 阈值相差数百毫秒；只要曲目本身还有足够
             // 音频覆盖计划重叠段，就抬升本次交接终点而不是放弃计划或让 A 在 endTime 前耗尽。
             if required_end > current_end + 0.001
                 && required_end <= self.duration() + 0.05
-                && self.position() + 0.25 <= plan.out_start
+                && (self.position() + 0.25 <= plan.out_start || skip_secs > 0.0)
             {
                 current_end = required_end.min(self.duration());
                 raised_current_end = true;
             }
-            let too_early = plan.out_start < self.position() + 0.25;
+            let too_early = if enhanced {
+                self.position() - plan.out_start > 0.8
+            } else {
+                plan.out_start < self.position() + 0.25
+            };
             let past_end = required_end > current_end + 0.001;
             let in_mismatch = (plan.in_start - ready.start_position).abs() > 0.001;
             let next_short = handover_secs + 0.25 > next_remaining;
             if too_early || past_end || in_mismatch || next_short {
                 tracing::warn!(
+                    enhanced,
                     too_early,
                     past_end,
                     in_mismatch,
@@ -239,12 +291,24 @@ impl InnerPlayer {
                 );
                 return Ok(None);
             }
-            fade_secs = plan.duration;
+            if enhanced {
+                // 对称响度匹配：把 A/B 的 RMS 比例固化为下一曲解码增益，过渡期与提交后完全一致，
+                // 引擎不再随时间改变 levels，消除提交点 B 曲突然变大声的跳变。
+                ready
+                    .shared
+                    .set_normalization_gain(plan.level_ratio.clamp(0.65, 1.55));
+                enhanced_level_ratio = Some(1.0);
+            }
+            fade_secs = if enhanced { effective_duration } else { plan.duration };
             auto_rate = plan.rate;
-            auto_start_sample = Some(
-                (((plan.out_start - self.seek_base) * sample_rate as f64).round() as u64)
-                    * channels,
-            );
+            auto_start_sample = if skip_secs > 0.0 {
+                Some(0)
+            } else {
+                Some(
+                    (((plan.out_start - self.seek_base) * sample_rate as f64).round() as u64)
+                        * channels,
+                )
+            };
         }
         let remaining_secs =
             remaining_secs.min((current_end - self.position()).max(0.0) / f64::from(self.speed()));
@@ -281,15 +345,17 @@ impl InnerPlayer {
                 quiet_threshold,
                 quiet_windows_required,
                 auto_start_sample,
-                level_ratio: automix.as_ref().map(|plan| plan.level_ratio),
-                envelopes: automix.as_ref().and_then(|plan| {
-                    if plan.envelopes.len() == 8 {
-                        plan.envelopes.as_slice().try_into().ok()
-                    } else {
-                        None
-                    }
+                level_ratio: enhanced_level_ratio.or_else(|| automix.as_ref().map(|plan| plan.level_ratio)),
+                envelopes: enhanced_envelopes.flatten().or_else(|| {
+                    automix.as_ref().and_then(|plan| {
+                        if plan.envelopes.len() == 8 {
+                            plan.envelopes.as_slice().try_into().ok()
+                        } else {
+                            None
+                        }
+                    })
                 }),
-                pro_dsp: automix.as_ref().and_then(|plan| plan.pro_dsp),
+                pro_dsp: enhanced_pro_dsp.or_else(|| automix.as_ref().and_then(|plan| plan.pro_dsp)),
                 output_sample_rate,
                 gapless,
             },

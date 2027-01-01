@@ -291,8 +291,11 @@ export declare const LiquidGlassUI: {
     sidebarTitle?: string;
     bare?: boolean;
     hideBody?: boolean;
+    showSidebarButton?: boolean;
+    showSearchButton?: boolean;
     onSelect?: (idx: number, tab: TabItem) => void;
     onSidebarToggle?: (open: boolean) => void;
+    onSearchClick?: (active: boolean) => void;
   }): View & {
     setSelected?: (idx: number) => void;
     resetThemeCache?: () => void;
@@ -303,8 +306,11 @@ export declare const LiquidGlassUI: {
     sidebarTitle?: string;
     bare?: boolean;
     hideBody?: boolean;
+    showSidebarButton?: boolean;
+    showSearchButton?: boolean;
     onSelect?: (idx: number, tab: TabItem) => void;
     onSidebarToggle?: (open: boolean) => void;
+    onSearchClick?: (active: boolean) => void;
   }): View & {
     setSelected?: (idx: number) => void;
     resetThemeCache?: () => void;
@@ -316,8 +322,11 @@ export declare const LiquidGlassUI: {
     sidebarTitle?: string;
     bare?: boolean;
     hideBody?: boolean;
+    showSidebarButton?: boolean;
+    showSearchButton?: boolean;
     onSelect?: (idx: number, tab: TabItem) => void;
     onSidebarToggle?: (open: boolean) => void;
+    onSearchClick?: (active: boolean) => void;
   }): View & {
     setSelected?: (idx: number) => void;
     resetThemeCache?: () => void;

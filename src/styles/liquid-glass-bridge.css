@@ -443,6 +443,25 @@
   color: var(--lg-accent, rgb(var(--s-primary))) !important;
 }
 
+/* 悬浮顶栏基层文字始终保持中性色（含原选中项），仅处于液态玻璃滑块透镜内的标签呈实时主题强调色，杜绝滑块离开后残留主题色与配色更新滞后 */
+.lg-pad-tabs-host .lg-flseg-base .lg-flseg-seg,
+.lg-pad-tabs-host .lg-flseg-base .lg-flseg-seg.active {
+  color: rgba(28, 28, 30, 0.92) !important;
+}
+
+:root.dark .lg-pad-tabs-host .lg-flseg-base .lg-flseg-seg,
+:root.dark .lg-pad-tabs-host .lg-flseg-base .lg-flseg-seg.active {
+  color: rgba(255, 255, 255, 0.94) !important;
+}
+
+:root[data-lg-follow-theme="true"] .lg-pad-tabs-host .lg-flseg-lens-labels .lg-flseg-seg {
+  color: rgb(var(--lg-dock-accent, var(--s-primary))) !important;
+}
+
+:root[data-lg-follow-theme="false"] .lg-pad-tabs-host .lg-flseg-lens-labels .lg-flseg-seg {
+  color: var(--lg-accent, rgb(var(--s-primary))) !important;
+}
+
 /* 类 FlClash 分段药丸栏收紧高度与内边距（34px 外高减 2px 边框与上下各 3px 内边距后基轨与静止滑块精确为 26px，杜绝滑块纵向溢出） */
 .lg-pad-tabs-host .lg-flseg-track {
   height: 34px;

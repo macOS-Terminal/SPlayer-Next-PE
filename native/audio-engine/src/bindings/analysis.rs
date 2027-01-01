@@ -52,11 +52,21 @@ pub async fn analyze_auto_mix(
     start_seconds: f64,
     end_seconds: Option<f64>,
     tail: bool,
+    window_seconds: Option<f64>,
 ) -> Result<JsAutoMixFeatures> {
     tokio::task::spawn_blocking(move || {
         let _priority = crate::priority::BackgroundThreadPriorityGuard::new();
-        let features = crate::analysis::analyze_audio(&source, start_seconds, end_seconds, tail)
-            .into_napi()?;
+        let features = match window_seconds {
+            Some(seconds) => crate::analysis::analyze_audio_with_window(
+                &source,
+                start_seconds,
+                end_seconds,
+                tail,
+                seconds,
+            ),
+            None => crate::analysis::analyze_audio(&source, start_seconds, end_seconds, tail),
+        }
+        .into_napi()?;
         Ok(JsAutoMixFeatures {
             start_seconds: features.start,
             end_seconds: features.end,

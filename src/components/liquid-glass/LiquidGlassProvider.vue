@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
+import { computeLiquidGlassDockAccent } from "@/utils/color";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
 
 const settings = useSettingsStore();
@@ -12,15 +13,23 @@ const tintValue = computed(() =>
   Math.min(1, Math.max(0, Number(settings.appearance.liquidGlassOpacity ?? 0.5))),
 );
 const followTheme = computed(() => settings.appearance.liquidGlassFollowThemeColor !== false);
+const useSolidTheme = computed(
+  () =>
+    theme.source === "solid" ||
+    (theme.source === "cover" &&
+      !(theme.effectiveStyle === "image" ? theme.imageBackgroundColor : theme.coverColor)),
+);
 
-/** 解析当前应应用到 Liquid Glass 控件的强调色（跟随全局取色或手动预设） */
+/** 解析当前应应用到 Liquid Glass 控件的强调色（直接由响应式主题状态派生，避免读取 DOM 造成更新滞后） */
 const resolvedAccent = computed(() => {
   if (!followTheme.value) {
     return settings.appearance.liquidGlassAccentColor || "multicolor";
   }
-  const rgbRaw = getComputedStyle(document.documentElement)
-    .getPropertyValue("--lg-dock-accent")
-    .trim();
+  const rgbRaw = computeLiquidGlassDockAccent(
+    theme.effectiveColor,
+    isDark.value,
+    useSolidTheme.value,
+  );
   const parts = rgbRaw.split(/\s+/).map((n) => Number(n));
   if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
     return (
@@ -68,19 +77,10 @@ const syncRuntimeState = (): void => {
   document.body.classList.toggle("light", !isDark.value);
 };
 
-watch(
-  [
-    enabled,
-    isDark,
-    tintValue,
-    followTheme,
-    () => settings.appearance.liquidGlassAccentColor,
-    () => theme.effectiveColor,
-    () => theme.source,
-  ],
-  syncRuntimeState,
-  { immediate: true, flush: "post" },
-);
+watch([enabled, isDark, tintValue, followTheme, resolvedAccent], syncRuntimeState, {
+  immediate: true,
+  flush: "post",
+});
 
 onBeforeUnmount(() => {
   delete document.documentElement.dataset.uiStyle;

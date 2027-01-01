@@ -505,7 +505,7 @@ export const registerPlayerIpc = (): void => {
       const plan = ready ? getPreparedAutoMixPlan(id) : undefined;
       return {
         ready,
-        autoMixStartMs: plan ? toDisplayPositionMs(plan.outStartMs) : undefined,
+        autoMixStartMs: plan ? toDisplayPositionMs(plan.armStartMs ?? plan.outStartMs) : undefined,
       };
     },
   );
@@ -526,13 +526,16 @@ export const registerPlayerIpc = (): void => {
       try {
         const isAutoMixMode = mode === "automix" || mode === "automix-pro";
         const automix = isAutoMixMode ? getPreparedAutoMixPlan(id) : undefined;
+        const enhanced = automix?.proDsp?.enhanced === true;
         if (
           isAutoMixMode &&
           (!automix ||
             !canAutoMix(current.getSpeed(), current.getPitch()) ||
             !(await installPreparedAutoMixStems(id)))
         )
-          return { success: false };
+          return enhanced
+            ? { success: false, error: "AutoMix 备用槽位不可用，立即切歌" }
+            : { success: false };
         const streamingSource =
           options.meta?.source === "streaming"
             ? await streamingPlayback.prepareStreamingPlayback(options.meta, source)
@@ -545,13 +548,15 @@ export const registerPlayerIpc = (): void => {
           remainingMs: Math.round(remainingMs),
         });
         const fallbackEndMs = activeCueRange?.endMs ?? toMs(current.getDuration());
+        // iOS 27 Pro 不使用静音尾分析提前截断当前曲，避免校验拒绝或 A 在 endTime 前耗尽
         const endMs =
-          mode === "gapless"
+          mode === "gapless" || enhanced
             ? fallbackEndMs
             : getTransitionEndMs(fallbackEndMs, toMs(current.getPosition()), current.getSpeed());
         const remainingSeconds =
           Math.max(0, endMs - toMs(current.getPosition())) / 1000 / current.getSpeed();
-        const currentEndSeconds = mode === "gapless" && !activeCueRange ? undefined : endMs / 1000;
+        const currentEndSeconds =
+          (mode === "gapless" && !activeCueRange) || enhanced ? undefined : endMs / 1000;
         activeVocals()?.prepare(id, source, options);
         const meta = await current.transitionToPrepared(
           id,
@@ -566,7 +571,9 @@ export const registerPlayerIpc = (): void => {
                 inStartSeconds: automix.inStartMs / 1000,
                 durationSeconds: automix.durationMs / 1000,
                 outgoingRate: automix.outgoingRate,
-                levelRatio: store.get("player.loudnessNormalization") ? 1 : automix.levelRatio,
+                // iOS 27 Pro 由原生把 levelRatio 固化为下一曲解码增益，避免提交点响度跳变
+                levelRatio:
+                  enhanced || !store.get("player.loudnessNormalization") ? automix.levelRatio : 1,
                 envelopes: automix.envelopes.map((span) => ({
                   startSeconds: span.startMs / 1000,
                   endSeconds: span.endMs / 1000,
@@ -578,8 +585,10 @@ export const registerPlayerIpc = (): void => {
         );
         if (seq !== loadSeq || current !== getPlayer()) return { success: false };
         if (!meta) {
-          playerLog.info("交叉过渡未启动，等待正常切歌");
-          return { success: false };
+          playerLog.info("交叉过渡未启动，等待正常切歌", { enhanced });
+          return enhanced
+            ? { success: false, error: "AutoMix 交接未启动，立即切歌" }
+            : { success: false };
         }
         playerLog.info("曲尾交接已接续", { to: options.meta?.title, mode });
         activeCueRange = cueRangeFromTrack(options.meta);

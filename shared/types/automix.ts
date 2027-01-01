@@ -35,6 +35,8 @@ export interface AutoMixProDspPlan {
   outgoingDelayWet?: number;
   /** 拍同步 outgoing 回声延迟毫秒（= outgoing 拍长，有效区间 110–900ms） */
   outgoingDelayMs?: number;
+  /** iOS 27 Pro 专属增强：对称响度匹配、歌词尾奏提前过渡、有无模型听感一致等，仅该预设开启 */
+  enhanced?: boolean;
 }
 
 /** 用户分别管理的分析模型和运行时 */
@@ -108,6 +110,8 @@ export interface AutoMixPlan {
   proDsp?: AutoMixProDspPlan;
   /** 本次计划是否由端侧模型（Beat This! / Demucs）参与求解，仅用于诊断与日志 */
   modelBacked?: boolean;
+  /** iOS 27 Pro 实际交接起点（含前导效果窗），供前端与原生 out_start 严格对齐 */
+  armStartMs?: number;
 }
 
 /** 分轨窗口绑定前的声部编排 */
