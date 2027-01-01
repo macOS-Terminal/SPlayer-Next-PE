@@ -127,7 +127,18 @@ for (const mod of modules) {
 }
 
 // 实时推理始终使用优化构建，调试版的频谱变换无法跟上播放
-const worker = spawnSync("cargo", ["build", "--release", "--locked", "-p", "vocal-worker"], {
-  stdio: "inherit",
-});
+const worker = spawnSync(
+  "cargo",
+  ["build", "--release", "--locked", "-p", "vocal-worker", "-p", "automix-worker"],
+  {
+    stdio: "inherit",
+  },
+);
 if (worker.status !== 0) process.exit(1);
+console.log(
+  "[BuildNative] AutoMix worker 已构建完成：将 target/release/automix-worker" +
+    (process.platform === "win32" ? ".exe" : "") +
+    " 复制到运行时目录（models/automix-v2/runtime/）并命名为 automix-worker.local" +
+    (process.platform === "win32" ? ".exe" : "") +
+    " 即可优先启用（含优先级/自旋/arena 优化）。",
+);

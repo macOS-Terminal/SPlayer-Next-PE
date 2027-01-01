@@ -84,14 +84,17 @@ fn write_samples(path: &std::path::Path, samples: &[f32]) -> Result<()> {
 fn lower_process_priority() {
     #[cfg(unix)]
     unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        // 低于普通进程但高于纯空闲优先级，避免被界面线程长期饿死
+        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
     }
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Threading::{
-            GetCurrentProcess, SetPriorityClass, IDLE_PRIORITY_CLASS,
+            GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
         };
-        let _ = SetPriorityClass(GetCurrentProcess(), IDLE_PRIORITY_CLASS);
+        // IDLE 会被 Windows 的节能调度（EcoQoS）大幅限速，改为低于普通优先级：
+        // 实时音频与前台界面仍可随时抢占，推理又能吃满剩余 CPU 核心
+        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     }
 }
 
@@ -203,11 +206,7 @@ fn run() -> Result<Value> {
     let cores = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(2);
-    let default_intra = if cores <= 4 {
-        (cores / 2).max(1)
-    } else {
-        (cores / 2).clamp(2, 3)
-    };
+    let default_intra = (cores / 2).clamp(1, 4);
     let intra_threads = request
         .max_threads
         .map(|count| count.clamp(1, cores.max(1)))
@@ -234,10 +233,12 @@ fn run() -> Result<Value> {
                 .with_intra_threads(intra_threads)?
                 .with_inter_threads(1)?
                 .with_parallel_execution(parallel)?
-                // CPU 推理开启内存复用模式减少中间张量反复分配；DirectML 维持关闭避免显存碎片
+                // CPU 推理开启内存模式与内存池，在同一进程的多个分段/窗口间复用工作区；
+                // DirectML 维持关闭避免显存碎片
                 .with_memory_pattern(!gpu)?
-                .with_config_entry("session.intra_op.allow_spinning", "0")?
-                .with_config_entry("session.inter_op.allow_spinning", "0")?
+                // 分析进程只在推理期间存活，开启算子线程自旋以减少每个算子/分段的唤醒延迟
+                .with_config_entry("session.intra_op.allow_spinning", "1")?
+                .with_config_entry("session.inter_op.allow_spinning", "1")?
                 .with_log_level(LogLevel::Error)?;
             let mut providers = Vec::new();
             if gpu {
@@ -248,7 +249,7 @@ fn run() -> Result<Value> {
                         .error_on_failure(),
                 );
             }
-            providers.push(ep::CPU::default().with_arena_allocator(false).build());
+            providers.push(ep::CPU::default().with_arena_allocator(true).build());
             builder = builder.with_execution_providers(providers)?;
             let mut session = builder.commit_from_file(&request.model)?;
             // 每个主进程会话只对同一模型做一次前向校验；后续切歌跳过额外推理。

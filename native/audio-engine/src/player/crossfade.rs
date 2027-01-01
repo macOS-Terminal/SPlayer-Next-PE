@@ -156,20 +156,10 @@ impl InnerPlayer {
         {
             return Ok(None);
         }
-        let current_end = current_end_seconds.unwrap_or(self.duration());
-        let remaining_secs =
-            remaining_secs.min((current_end - self.position()).max(0.0) / f64::from(self.speed()));
-        if remaining_secs <= 0.0 || (!gapless && remaining_secs < 1.0) {
-            return Ok(None);
-        }
-        if current_end_seconds.is_some() {
-            if let Some(shared) = &self.shared {
-                shared.set_end_position(current_end - self.seek_base);
-            }
-        }
-        if next_end_seconds.is_some() {
-            ready.shared.set_end_position(next_remaining);
-        }
+        // 注意：end_position 会真实截断当前曲读取器，必须在所有 AutoMix 校验通过后才能写入；
+        // 旧实现先缩短 A 的 end_position 再校验，校验失败返回时 A 已被提前截断，导致 A 突然消失。
+        let mut current_end = current_end_seconds.unwrap_or(self.duration());
+        let mut raised_current_end = false;
         let (fade_limit, quiet_threshold, quiet_windows_required, search_secs) = if gapless {
             (0.0_f64, 0.04_f32, 4_u8, 0.0_f64)
         } else {
@@ -218,11 +208,35 @@ impl InnerPlayer {
                             .all(|span| span.start >= 0.0 && span.end <= 1.0 && span.end > span.start)),
                 "无效的混音声部包络"
             );
-            if plan.out_start < self.position() + 0.25
-                || plan.out_start + outgoing_secs * f64::from(plan.rate) > current_end + 0.001
-                || (plan.in_start - ready.start_position).abs() > 0.001
-                || handover_secs + 0.25 > next_remaining
+            let required_end = plan.out_start + outgoing_secs * f64::from(plan.rate);
+            // 曲尾静音分析（tailEndMs）可能与 lastAudibleMs 阈值相差数百毫秒；只要曲目本身还有足够
+            // 音频覆盖计划重叠段，就抬升本次交接终点而不是放弃计划或让 A 在 endTime 前耗尽。
+            if required_end > current_end + 0.001
+                && required_end <= self.duration() + 0.05
+                && self.position() + 0.25 <= plan.out_start
             {
+                current_end = required_end.min(self.duration());
+                raised_current_end = true;
+            }
+            let too_early = plan.out_start < self.position() + 0.25;
+            let past_end = required_end > current_end + 0.001;
+            let in_mismatch = (plan.in_start - ready.start_position).abs() > 0.001;
+            let next_short = handover_secs + 0.25 > next_remaining;
+            if too_early || past_end || in_mismatch || next_short {
+                tracing::warn!(
+                    too_early,
+                    past_end,
+                    in_mismatch,
+                    next_short,
+                    out_start = plan.out_start,
+                    position = self.position(),
+                    required_end,
+                    current_end,
+                    duration = self.duration(),
+                    in_start = plan.in_start,
+                    ready_start = ready.start_position,
+                    "AutoMix 提交校验未通过，保留原曲完整终点并放弃本次过渡"
+                );
                 return Ok(None);
             }
             fade_secs = plan.duration;
@@ -231,6 +245,25 @@ impl InnerPlayer {
                 (((plan.out_start - self.seek_base) * sample_rate as f64).round() as u64)
                     * channels,
             );
+        }
+        let remaining_secs =
+            remaining_secs.min((current_end - self.position()).max(0.0) / f64::from(self.speed()));
+        if remaining_secs <= 0.0 || (!gapless && remaining_secs < 1.0) {
+            tracing::warn!(
+                remaining_secs,
+                current_end,
+                position = self.position(),
+                "AutoMix 提交前剩余可播时长不足，放弃本次过渡"
+            );
+            return Ok(None);
+        }
+        if current_end_seconds.is_some() || raised_current_end {
+            if let Some(shared) = &self.shared {
+                shared.set_end_position(current_end - self.seek_base);
+            }
+        }
+        if next_end_seconds.is_some() {
+            ready.shared.set_end_position(next_remaining);
         }
         let fade_samples = ((fade_secs * sample_rate as f64).round() as u64) * channels;
         let latest_sample =

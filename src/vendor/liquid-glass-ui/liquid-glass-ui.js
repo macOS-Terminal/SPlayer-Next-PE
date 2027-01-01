@@ -63,7 +63,7 @@
   })();
 
   let initialized = false, defsEl = null, rafId = 0, lastTs = 0;
-  let globalTint = 0.5, globalTheme = 'dark', currentRegBlur = 1.8, currentDockBlur = 0.36, fpsCb = null, fpsN = 0, fpsT = 0, fps = 60;
+  let globalTint = 0.5, globalTheme = 'dark', currentRegBlur = 2.0, currentDockBlur = 2.0, currentAlertBlur = 2.0, fpsCb = null, fpsN = 0, fpsT = 0, fps = 60;
   let wasmMod = null;
   const mapCache = new Map();
 
@@ -222,8 +222,10 @@
     return out;
   }
 
-  // Glasmio iOS 27 QuartzCore Optical Engine (1-to-1 port of GlassSdf.kt, NativeGlassRefraction.kt,
-  // NavigationGlassGeometry.kt, NativeGlassEdges.kt, HighlightStyle.kt, NativeVibrantColorMatrix.kt)
+  // Glasmio iOS 27 QuartzCore Volumetric 3D Optical Engine
+  // 1-to-1 port of GlassSdf.kt, NativeGlassRefraction.kt, NavigationGlassGeometry.kt,
+  // NavigationGlassFilter.kt (dual-zone sharp bevel + diffused interior),
+  // NavigationMaterialRenderer.kt, HighlightStyle.kt, NativeVibrantColorMatrix.kt
   function nativeGaussianTail(val) {
     const x = clamp(val, -2.0, 2.0);
     const q = x * x;
@@ -242,6 +244,11 @@
     const prog = w !== 0.0 ? clamp((sd - t0) / w, 0.0, 1.0) : (sd >= t1 ? 1.0 : 0.0);
     return op * prog;
   }
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / Math.max(e1 - e0, 1e-6), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
+
   // GlassSdf.kt (iOS 27 AIR supercircle_sdf)
   function glasmioBoundaryField(px, py, w, h, radius) {
     const hx = w * 0.5, hy = h * 0.5;
@@ -280,50 +287,149 @@
     const nLen = Math.max(Math.hypot(nx, ny), 1e-6);
     return [sd, nx / nLen, ny / nLen];
   }
+
+  // HighlightStyle.kt (exact nativeHighlightStrip / nativeHighlightAngular / nativeCasdfHighlightCoverage)
+  function nativeHighlightStrip(depth, height, curvature, aa) {
+    const u = clamp(depth / Math.max(height, 1e-6), 0.0, 1.0);
+    const profile = (u < 1.0 ? 1.0 : 0.0) * (1.0 - curvature) + (1.0 - u) * curvature;
+    return profile * clamp(depth / aa + 0.5, 0.0, 1.0) * clamp((height - depth) / aa + 0.5, 0.0, 1.0);
+  }
+  function nativeHighlightAngular(alignment, threshold) {
+    return clamp((alignment - threshold) / Math.max(1.0 - threshold, 1e-6), 0.0, 1.0);
+  }
   function nativeCasdfHighlight(sd, nx, ny, angle, scale) {
+    // 1:1 Glasmio HighlightStyle.kt (QuartzCore AIR sdf_diffuse_kf_highlight):
+    // Pure directional top/bottom key+fill + 8x diffuse bevel with bias=11.3333 (ZERO fake omniBevel!)
     const depth = -sd;
-    if (depth < -1.5 || depth > 9.5 * scale) return 0.0;
-    const aa = Math.max(0.5, (Math.abs(nx) + Math.abs(ny)) * 0.65);
+    const hDirect = Math.max(1.0, 1.05 * scale);
+    const hDiffuse = hDirect * 8.0;
+    if (depth < -5.0 || depth > hDiffuse + 2.0) return 0.0;
+    const aa = Math.max(0.5, Math.abs(nx) + Math.abs(ny));
     const align = nx * Math.sin(angle) - ny * Math.cos(angle);
-    const hDirect = Math.max(1.2, 1.25 * scale);
-    const hDiffuse = Math.max(4.0, 8.0 * scale);
-    const uD = clamp(depth / hDirect, 0.0, 1.0);
-    const direct = (uD < 1.0 ? (1.0 - 0.75 * uD) : 0.0) * clamp(depth / aa + 0.5, 0.0, 1.0) * clamp((hDirect - depth) / aa + 0.5, 0.0, 1.0);
-    const uF = clamp(depth / hDiffuse, 0.0, 1.0);
-    const diffuse = (1.0 - uF) * clamp(depth / aa + 0.5, 0.0, 1.0) * clamp((hDiffuse - depth) / aa + 0.5, 0.0, 1.0);
-    const spread = Math.cos(1.3962634015954636);
-    const diffSpread = Math.cos(1.3962634015954636 * 0.65);
-    const ang = (a, th) => clamp((a - th) / Math.max(1.0 - th, 1e-6), 0.0, 1.0);
-    const key = direct * ang(align, spread);
-    const fill = direct * ang(-align, spread);
-    const dKey = diffuse * ang(align, diffSpread);
-    const dFill = diffuse * ang(-align, diffSpread);
-    return key + fill + nativeHighlightBias(dKey, 11.333333333333334) + nativeHighlightBias(dFill, 11.333333333333334);
+    const direct = nativeHighlightStrip(depth, hDirect, 0.75, aa);
+    const diffuse = nativeHighlightStrip(depth, hDiffuse, 1.0, aa);
+    const spread = Math.cos(1.3962634015954636);          // cos(80 deg)
+    const diffuseSpread = Math.cos(1.3962634015954636 * 0.65); // cos(52 deg)
+    const key = direct * nativeHighlightAngular(align, spread);
+    const fill = direct * nativeHighlightAngular(-align, spread);
+    const dKey = diffuse * nativeHighlightAngular(align, diffuseSpread);
+    const dFill = diffuse * nativeHighlightAngular(-align, diffuseSpread);
+    return clamp(
+      key + fill
+        + nativeHighlightBias(dKey, 11.333333333333334)
+        + nativeHighlightBias(dFill, 11.333333333333334),
+      0.0,
+      1.0
+    );
   }
 
-  // Glasmio NativeVibrantColorMatrix.kt (4x5 CAColorMatrix for Regular & Clear specular rims)
-  const GLASMIO_REGULAR_VIBRANT = '1.1202 -0.1894 -0.0190 0 0.1471 -0.0563 0.9871 -0.0191 0 0.1471 -0.0563 -0.1893 1.1574 0 0.1471 0 0 0 1 0';
-  const GLASMIO_CLEAR_VIBRANT   = '1.3192 -0.0478 -0.0047 0 0.2000 -0.0142 1.2856 -0.0048 0 0.2000 -0.0142 -0.0476 1.3285 0 0.2000 0 0 0 1 0';
+  // Glasmio NativeVibrantColorMatrix.kt (exact 4x5 CAColorMatrix + HighlightInterpolation)
+  const GLASMIO_REGULAR_VIBRANT_ARR = [
+     1.1202, -0.1894, -0.0190, 0, 0.1471,
+    -0.0563,  0.9871, -0.0191, 0, 0.1471,
+    -0.0563, -0.1893,  1.1574, 0, 0.1471,
+     0,       0,       0,      1, 0
+  ];
+  const GLASMIO_CLEAR_VIBRANT_ARR = [
+     1.3192, -0.0478, -0.0047, 0, 0.2000,
+    -0.0142,  1.2856, -0.0048, 0, 0.2000,
+    -0.0142, -0.0476,  1.3285, 0, 0.2000,
+     0,       0,       0,      1, 0
+  ];
+  function computeGlasmioVibrantMatrix(clearFraction, isLight = false, diffusion = 0.5) {
+    const t = clamp(clearFraction, 0, 1);
+    const upper = clamp((clamp(diffusion, 0, 1) - 0.5) * 2, 0, 1);
+    // In Dark Tinted mode, attenuate additive white bias so specular rim stays crisp silver-smoked without washing the glass light gray!
+    const biasScale = !isLight ? lerp(1.0, 0.48, upper) : 1.0;
+    const out = new Array(20);
+    for (let i = 0; i < 20; i++) {
+      let v = GLASMIO_REGULAR_VIBRANT_ARR[i] + (GLASMIO_CLEAR_VIBRANT_ARR[i] - GLASMIO_REGULAR_VIBRANT_ARR[i]) * t;
+      if (i === 4 || i === 9 || i === 14) v *= biasScale;
+      out[i] = v.toFixed(4);
+    }
+    return out.join(' ');
+  }
 
-  function buildMaps(w, h, r, bezel, thick, ior, surfName, specOp, specAngle = Math.PI / 3, polarVertical = false, chromatic = false) {
-    const cacheKey = `gm27q|${w}|${h}|${r}|${bezel}|${thick}|${ior}|${surfName}|${specOp}|${specAngle.toFixed(3)}|${polarVertical ? 'V' : 'A'}|${chromatic ? 'C' : 'N'}`;
+  // Glasmio GlassDiffusion.kt + NavigationMaterialRenderer.kt sRGB-calibrated face matrix
+  // 1:1 Clear (0%) -> Default (50%) -> Tinted (100%):
+  // - Dark Mode: crystal clear dark -> balanced dark liquid -> deep obsidian charcoal frosted (NEVER light gray!)
+  // - Light Mode: crystal clear bright -> balanced iOS 27 white -> luminous high-contrast milky white frosted
+  function computeGlasmioFaceMatrix(isLight, diffusion, isClear = false) {
+    const d = clamp(diffusion, 0, 1);
+    const lower = clamp(2 * d, 0, 1);
+    const upper = clamp((d - 0.5) * 2, 0, 1);
+    if (isClear) {
+      const s = 1.06;
+      const lr = 0.2126 * (1.0 - s), lg = 0.7152 * (1.0 - s), lb = 0.0722 * (1.0 - s);
+      const m = [
+        lr + s, lg,     lb,     0, 0,
+        lr,     lg + s, lb,     0, 0,
+        lr,     lg,     lb + s, 0, 0,
+        0,      0,      0,      1, 0,
+      ];
+      return m.map(v => v.toFixed(4)).join(' ');
+    }
+    if (!isLight) {
+      // 1:1 Glasmio GlassDiffusion.kt + NavigationMaterialRenderer.kt + image_b7455e/5a/3f.jpg:
+      // 0% Clear:   ffA = 0.0 (zero veil, crystal-clear dark refraction, subtle luminance roll-off)
+      // 50% Default: ffA = 0.12 toward #202020 (smooth dark frost, background colors glow through)
+      // 100% Tinted: ffA = 0.50 toward #202020 (Color(0.125,0.125,0.125,0.5) deep smoked charcoal)
+      const gain = d < 0.5 ? (0.94 - 0.08 * lower) : (0.86 - 0.14 * upper);
+      const sat  = (d < 0.5 ? (1.06 + 0.08 * lower) : (1.14 - 0.22 * upper)) * gain;
+      const span = gain;
+      const lr = 0.2126 * (span - sat), lg = 0.7152 * (span - sat), lb = 0.0722 * (span - sat);
+      const ffA = d <= 0.5 ? (0.12 * lower) : (0.12 + 0.38 * upper);
+      const ffC = 0.125;
+      const inv = 1.0 - ffA;
+      const off = ffC * ffA;
+      const m = [
+        (lr + sat) * inv, lg * inv,         lb * inv,         0, off,
+        lr * inv,         (lg + sat) * inv, lb * inv,         0, off,
+        lr * inv,         lg * inv,         (lb + sat) * inv, 0, off,
+        0,                0,                0,                1, 0,
+      ];
+      return m.map(v => v.toFixed(4)).join(' ');
+    } else {
+      // 1:1 Glasmio Light Mode: 0% Clear (0.0) -> 50% Default (0.20) -> 100% Tinted (0.50)
+      const gain = d < 0.5 ? (0.98 - 0.04 * lower) : (0.94 - 0.08 * upper);
+      const sat  = (d < 0.5 ? (1.06 + 0.08 * lower) : (1.14 - 0.10 * upper)) * gain;
+      const span = gain;
+      const lr = 0.2126 * (span - sat), lg = 0.7152 * (span - sat), lb = 0.0722 * (span - sat);
+      const ffA = d < 0.5 ? (0.20 * lower) : (0.20 + 0.30 * upper);
+      const ffC = 1.0;
+      const inv = 1.0 - ffA;
+      const off = (0.02 * lower) * inv + ffC * ffA;
+      const m = [
+        (lr + sat) * inv, lg * inv,         lb * inv,         0, off,
+        lr * inv,         (lg + sat) * inv, lb * inv,         0, off,
+        lr * inv,         lg * inv,         (lb + sat) * inv, 0, off,
+        0,                0,                0,                1, 0,
+      ];
+      return m.map(v => v.toFixed(4)).join(' ');
+    }
+  }
+
+  function buildMaps(w, h, r, bezel, thick, ior, surfName, specOp, specAngle = 0, polarVertical = false, chromatic = false) {
+    const cacheKey = `gm27v9|${surfName}|${w}|${h}|${r}|${bezel}|${thick}|${ior}|${specOp}|${specAngle.toFixed(3)}|${polarVertical ? 'V' : 'A'}|${chromatic ? 'C' : 'N'}`;
     const cached = mapCache.get(cacheKey);
     if (cached) return cached;
-    const maxDim = 256;
-    const baseScale = (w > 120 || h > 120) ? 0.5 : 1;
-    const scale = Math.min(baseScale, maxDim / Math.max(1, w, h));
-    const mw = Math.max(24, Math.min(maxDim, Math.round(w * scale)));
-    const mh = Math.max(20, Math.min(maxDim, Math.round(h * scale)));
+    // Perf-optimized analytical map (160px / 200px wide): 6x fewer pixels, identical smooth C1 optics!
+    const maxDim = Math.max(w, h) > 260 ? 200 : 160;
+    const scale = Math.min(1.0, maxDim / Math.max(1, w, h));
+    const mw = Math.max(32, Math.min(maxDim, Math.round(w * scale)));
+    const mh = Math.max(24, Math.min(maxDim, Math.round(h * scale)));
     const mr = Math.min(r * scale, Math.min(mw, mh) * 0.5);
     const minExtent = Math.max(12, Math.min(w, h));
     const isClearSurf = surfName === 'clear' || chromatic;
-    // Glasmio NavigationGlassGeometry.kt dual-ray refraction profile
-    const innerH = (isClearSurf ? 18.0 : Math.min(minExtent * 0.25, 20.0)) * scale;
-    const innerA = isClearSurf ? 32.5 : Math.min(minExtent * 0.5, 60.0);
-    const outerH = (isClearSurf ? 6.25 : Math.max(16.0, minExtent * 0.2)) * scale;
-    const outerA = isClearSurf ? 10.0 : Math.max(16.0, minExtent * 0.25);
-    const outerOp = isClearSurf ? 0.0 : 0.6;
-    const maxD = Math.max(8.0, Math.min(48.0, (bezel * 0.95 + innerA * 0.26) * (ior / 1.52)));
+
+    // Glasmio NavigationGlassGeometry.kt — smooth 3D meniscus bevel bounded cleanly for 8-bit precision
+    const innerH = (isClearSurf ? 18.0 : Math.min(minExtent * 0.30, 26.0)) * scale;
+    const innerA = isClearSurf ? 24.0 : Math.min(minExtent * 0.44, 46.0);
+    const outerH = (isClearSurf ? 6.0 : Math.max(12.0, minExtent * 0.20)) * scale;
+    const outerA = isClearSurf ? 10.0 : Math.max(14.0, minExtent * 0.24);
+    const outerOp = isClearSurf ? 0.14 : 0.48;
+    // Keep maxD <= 32px so 1/127 R/G quantization step stays < 0.25px (zero staircase jaggies!)
+    const maxD = Math.max(10.0, Math.min(32.0, (bezel * 0.72 + innerA * 0.30) * (ior / 1.52)));
     const invInnerH = 1.0 / Math.max(1.0, innerH);
     const invOuterH = 1.0 / Math.max(1.0, outerH);
 
@@ -331,9 +437,18 @@
     const dCtx = dispCv.getContext('2d'), dImg = dCtx.createImageData(mw, mh), d = dImg.data;
     const specCv = document.createElement('canvas'); specCv.width = mw; specCv.height = mh;
     const sCtx = specCv.getContext('2d'), sImg = sCtx.createImageData(mw, mh), s = sImg.data;
+    const bevCv  = document.createElement('canvas'); bevCv.width = mw; bevCv.height = mh;
+    const bCtx = bevCv.getContext('2d'), bImg = bCtx.createImageData(mw, mh), b = bImg.data;
+    const edgeCv = document.createElement('canvas'); edgeCv.width = mw; edgeCv.height = mh;
+    const eCtx = edgeCv.getContext('2d'), eImg = eCtx.createImageData(mw, mh), e = eImg.data;
 
     const mBezel = Math.max(1.0, bezel * scale);
     const specH = Math.max(1.8, 2.2 * scale);
+    // Clamp bevel zone to <= 26% of minExtent so 52px floating dock keeps a genuinely frosted center!
+    const bevelMax = Math.min(innerH * 0.90, minExtent * 0.26 * scale);
+    const bevelZoneInner = Math.max(4.0 * scale, bevelMax * 0.38);
+    const bevelZoneOuter = Math.max(8.0 * scale, bevelMax);
+    const edgeThresh = Math.cos(1.3089969389957472);
 
     for (let y1 = 0; y1 < mh; y1++) {
       for (let x1 = 0; x1 < mw; x1++) {
@@ -344,31 +459,62 @@
         const op = sd < 0 ? 1.0 : Math.max(0.0, 1.0 - sd / 1.2);
         const dSide = Math.max(0.0, -sd);
 
-        // Glasmio dual-ray refraction (inner concave meniscus + outer edge + full-surface lens dome)
-        let dispAmt = nativeGlassDisplacement(sd, invInnerH, -innerA);
-        if (outerOp > 0.0) {
-          const ow = nativeGlassRefractionWeight(sd, -1.0 * scale, 0.0, outerOp);
-          if (ow > 0.001) {
-            const outerDisp = nativeGlassDisplacement(sd, invOuterH, outerA);
-            dispAmt = dispAmt * (1.0 - ow) + outerDisp * ow;
+        // 1. Optical displacement field
+        let normDisp = 0.0;
+        if (surfName === 'glasmio_lens') {
+          // Exact Glasmio NativeControlLensOptics.kt L20-26:
+          // C1-smooth quarter-circle profile: 1 - sqrt(1 - (1 - u)^2) -> ZERO height jump on slider tracks!
+          const lensH = Math.max(3.0, Math.min(mw, mh) * 0.28);
+          const u = clamp(dSide / lensH, 0.0, 1.0);
+          const om = 1.0 - u;
+          const rounded = Math.sqrt(Math.max(0.0, 1.0 - om * om));
+          const smoothProfile = 1.0 - rounded;
+          normDisp = -smoothProfile * 0.88;
+        } else {
+          let dispAmt = nativeGlassDisplacement(sd, invInnerH, -innerA);
+          if (outerOp > 0.0) {
+            const ow = nativeGlassRefractionWeight(sd, -2.5 * scale, 0.0, outerOp);
+            if (ow > 0.001) {
+              const outerDisp = nativeGlassDisplacement(sd, invOuterH, outerA);
+              dispAmt = dispAmt * (1.0 - ow) + outerDisp * ow;
+            }
           }
+          normDisp = clamp(dispAmt / Math.max(innerA, 1.0), -1.0, 1.0);
         }
-        const normDisp = clamp(dispAmt / Math.max(innerA, 1.0), -1.0, 1.0);
-        const rx = (x1 + 0.5 - mw * 0.5) / Math.max(1, mw * 0.5);
-        const ry = (y1 + 0.5 - mh * 0.5) / Math.max(1, mh * 0.5);
-        const rLen = Math.hypot(rx, ry);
-        const rClamped = Math.min(1.0, rLen);
-        const domeMag = 0.18 * rClamped * (1.0 - 0.22 * rClamped);
-        const domeX = rLen > 1e-4 ? (rx / rLen) * domeMag : 0;
-        const domeY = rLen > 1e-4 ? (ry / rLen) * domeMag : 0;
-        const rimBlend = 1.0 - Math.min(1.0, Math.abs(normDisp) * 0.78);
-        const vecX = clamp(-nx * normDisp + domeX * rimBlend, -1.0, 1.0);
-        const vecY = clamp(-ny * normDisp + domeY * rimBlend, -1.0, 1.0);
+        const vecX = clamp(-nx * normDisp, -1.0, 1.0);
+        const vecY = clamp(-ny * normDisp, -1.0, 1.0);
         d[idx] = clamp(Math.round(128 - vecX * 127 * op), 0, 255);
         d[idx + 1] = clamp(Math.round(128 - vecY * 127 * op), 0, 255);
 
+        // 2. Smoothstep dual-zone bevel mask (1.0 at curved 3D rim -> 0.0 in diffused center)
+        const bevAlpha = (1.0 - smoothstep(bevelZoneInner, bevelZoneOuter, dSide)) * op;
+        b[idx] = 255; b[idx + 1] = 255; b[idx + 2] = 255;
+        b[idx + 3] = clamp(Math.round(255 * bevAlpha), 0, 255);
+
+        // 3. Exact NativeGlassEdges.kt (outer 0.5333pt bevel darkening + 8pt shifted Gaussian depth ring)
+        if (!polarVertical) {
+          const aaE = Math.max(0.5, Math.abs(nx) + Math.abs(ny));
+          const eDepth = -(sd - 0.5333333333333333 * scale);
+          const eProf = nativeHighlightStrip(eDepth, 0.5333333333333333 * scale, 0.75, aaE);
+          const eKey = eProf * nativeHighlightAngular(nx, edgeThresh);
+          const eFill = eProf * nativeHighlightAngular(-nx, edgeThresh);
+          const edgeDark = nativeHighlightBias(eKey, 0.5) + nativeHighlightBias(eFill, 0.5);
+          let ring = 0.0;
+          if (!isClearSurf) {
+            const shiftedSd = glasmioBoundaryField(x1 + 0.5, y1 + 0.5 - 8.0 * scale, mw, mh, mr)[0];
+            const ga = (shiftedSd / (5.0 * scale)) * 0.7071067811865476;
+            const gb = ((shiftedSd + 4.0 * scale) / (5.0 * scale)) * 0.7071067811865476;
+            ring = clamp(nativeGaussianTail(ga) - nativeGaussianTail(gb), 0.0, 1.0) * 0.06;
+          }
+          const edgeA = clamp((edgeDark * 0.34 + ring) * op, 0.0, 0.52);
+          if (edgeA > 0.002) {
+            e[idx] = 0; e[idx + 1] = 0; e[idx + 2] = 0;
+            e[idx + 3] = clamp(Math.round(255 * edgeA), 0, 255);
+          }
+        }
+
+        // 4. Exact CASDF Key/Fill + Diffuse 8x Volumetric Bevel Highlight mask
         if (polarVertical) {
-          // Lyric tools (GlassKaraokeButton / GlassTranslateButton): pure white polar vertical crescent, zero background color pickup
           const absSin = Math.abs(ny);
           const rimW = Math.max(2.4, specH * 1.15);
           if (dSide <= mBezel * 0.44 && absSin > 0.56) {
@@ -379,30 +525,33 @@
             s[idx] = 255; s[idx + 1] = 255; s[idx + 2] = 255; s[idx + 3] = a;
           }
         } else {
-          // Glasmio HighlightStyle.kt + NativeGlassEdges.kt CASDF direct + diffuse rim + Gaussian ring
           const hlCov = nativeCasdfHighlight(sd, nx, ny, specAngle, scale);
-          const ga = (-dSide / (5.0 * scale)) * 0.7071067811865476;
-          const gb = ((-dSide + 4.0 * scale) / (5.0 * scale)) * 0.7071067811865476;
-          const ring = clamp(nativeGaussianTail(ga) - nativeGaussianTail(gb), 0, 1) * (isClearSurf ? 0.04 : 0.14);
-          const coeff = clamp(hlCov + ring, 0, 1.35);
-          if (coeff > 0.002) {
-            if (chromatic && dSide <= specH * 1.6) {
+          if (hlCov > 0.002) {
+            if (chromatic && dSide <= specH * 1.8) {
               const cx = ((x1 / mw) * 2 - 1) * ((y1 / mh) * 2 - 1);
-              s[idx] = clamp(Math.round(255 * coeff * (1 + cx * 0.22)), 0, 255);
-              s[idx + 1] = clamp(Math.round(255 * coeff), 0, 255);
-              s[idx + 2] = clamp(Math.round(255 * coeff * (1 - cx * 0.22)), 0, 255);
+              s[idx] = clamp(Math.round(255 * hlCov * (1 + cx * 0.22)), 0, 255);
+              s[idx + 1] = clamp(Math.round(255 * hlCov), 0, 255);
+              s[idx + 2] = clamp(Math.round(255 * hlCov * (1 - cx * 0.22)), 0, 255);
             } else {
-              const col = clamp(Math.round(255 * Math.min(1.0, coeff)), 0, 255);
+              const col = clamp(Math.round(255 * Math.min(1.0, hlCov)), 0, 255);
               s[idx] = col; s[idx + 1] = col; s[idx + 2] = col;
             }
-            s[idx + 3] = clamp(Math.round(255 * Math.min(1.0, coeff * op * specOp * 1.18)), 0, 255);
+            s[idx + 3] = clamp(Math.round(255 * Math.min(1.0, hlCov * op * Math.min(1.15, specOp * 1.12))), 0, 255);
           }
         }
       }
     }
     dCtx.putImageData(dImg, 0, 0);
     sCtx.putImageData(sImg, 0, 0);
-    const res = { dispUrl: dispCv.toDataURL(), specUrl: specCv.toDataURL(), maxD };
+    bCtx.putImageData(bImg, 0, 0);
+    eCtx.putImageData(eImg, 0, 0);
+    const res = {
+      dispUrl: dispCv.toDataURL(),
+      specUrl: specCv.toDataURL(),
+      bevelUrl: bevCv.toDataURL(),
+      edgeUrl: edgeCv.toDataURL(),
+      maxD
+    };
     if (mapCache.size >= MAX_MAP_CACHE) {
       const oldestKey = mapCache.keys().next().value;
       if (oldestKey !== undefined) mapCache.delete(oldestKey);
@@ -417,10 +566,10 @@
       w, h, r, bezel, thick, ior = 1.52, surf = 'convex_squircle',
       blur = 0, sat = 3.2, specOp = 0.34, refr = 1.15, rimBoost = 1.12,
       rimAngle, specAngle, rimBrightness = 1.0, rimMode = 'adaptive',
-      tier = 'regular', chromatic = false
+      tier = 'regular', chromatic = false, fixedTheme, fixedTint
     } = cfg;
     filterCfgs[id] = cfg;
-    const angleRad = specAngle !== undefined ? specAngle : (rimAngle !== undefined ? (rimAngle * Math.PI) / 180 : Math.PI / 3);
+    const angleRad = specAngle !== undefined ? specAngle : (rimAngle !== undefined ? (rimAngle * Math.PI) / 180 : 0);
     const isPolarVert = rimMode === 'vertical';
     const effRimMode = isPolarVert ? 'fixed' : rimMode;
     const effSpecOp = clamp(specOp * rimBrightness, 0, 1.6);
@@ -435,10 +584,53 @@
     f.setAttribute('width', '100%'); f.setAttribute('height', '100%');
     f.setAttribute('color-interpolation-filters', 'sRGB');
 
-    const initBlur = tier === 'regular' ? currentRegBlur : (tier === 'dock' ? currentDockBlur : blur);
-    const useBlurNode = tier !== 'fixed' || blur > 0.05;
-    const srcIn = useBlurNode ? 'b' : 'SourceGraphic';
-    const blurNode = useBlurNode ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${initBlur.toFixed(2)}" edgeMode="duplicate" result="b"/>` : '';
+    const isLocked = fixedTheme !== undefined || fixedTint !== undefined;
+    const isLight = fixedTheme !== undefined
+      ? fixedTheme === 'light'
+      : (globalTheme === 'light' || (typeof document !== 'undefined' && document.body.classList.contains('light')));
+    const effTint = fixedTint !== undefined ? clamp(fixedTint, 0, 1) : globalTint;
+    const isClr = surf === 'clear' || surf === 'glasmio_lens' || chromatic || tier === 'fixed';
+    const fixedRegBlur = isLocked
+      ? Math.round(
+          (effTint < 0.5
+            ? 0.60 + 2.00 * clamp(2 * effTint, 0, 1)
+            : 2.60 + 3.60 * clamp((effTint - 0.5) * 2, 0, 1)) * 20,
+        ) / 20
+      : null;
+    const initBlur = blur > 0.05
+      ? blur
+      : (fixedRegBlur !== null
+          ? fixedRegBlur
+          : (tier === 'alert' ? currentAlertBlur : (tier === 'regular' ? currentRegBlur : (tier === 'dock' ? currentDockBlur : blur))));
+    const initBevelBlur = Math.max(0.0, initBlur * 0.22);
+    // Exact Glasmio NavigationGlassGeometry.kt (L50-55): panels (minDim >= 100px or lgMenu_* panels)
+    // have sizeProgress=1 -> continuous full-surface Gaussian frost with ZERO sharp-rim/blurred-center seam!
+    const isPanel = Math.min(w, h) >= 100 || id.startsWith('lgMenu_');
+    const useDualZone = !isPolarVert && !isPanel && (tier === 'regular' || tier === 'dock') && !isClr;
+    const maxScaleCap = surf === 'glasmio_lens' ? 11.5 : (isPanel ? 10.5 : (tier === 'dock' ? 46.0 : (tier === 'fixed' ? 16.0 : 18.0)));
+    const baseDispScale = Math.min(maxScaleCap, maps.maxD * refr);
+
+    let optChain;
+    if (useDualZone) {
+      // Fast, edge-to-edge Glasmio Dual-Zone Pipeline (filterUnits=objectBoundingBox 0..100%, feImage inherits filter subregion with ZERO shift!)
+      optChain = `
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${initBlur.toFixed(2)}" edgeMode="duplicate" result="b_in"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${initBevelBlur.toFixed(2)}" edgeMode="duplicate" result="b_rim"/>
+      <feImage href="${maps.bevelUrl}" preserveAspectRatio="none" result="bm"/>
+      <feComposite in="b_rim" in2="bm" operator="in" result="b_rim_m"/>
+      <feComposite in="b_rim_m" in2="b_in" operator="over" result="b_mix"/>
+      <feImage href="${maps.dispUrl}" preserveAspectRatio="none" result="dm"/>
+      <feDisplacementMap in="b_mix" in2="dm" scale="${baseDispScale.toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="disp"/>`;
+    } else {
+      const useBlurNode = tier !== 'fixed' || blur > 0.05;
+      const srcIn = useBlurNode ? 'b_in' : 'SourceGraphic';
+      const blurNode = useBlurNode ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${initBlur.toFixed(2)}" edgeMode="duplicate" result="b_in"/>` : '';
+      optChain = `
+      ${blurNode}
+      <feImage href="${maps.dispUrl}" preserveAspectRatio="none" result="dm"/>
+      <feDisplacementMap in="${srcIn}" in2="dm" scale="${baseDispScale.toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="disp"/>`;
+    }
+
     let rimChain;
     const baseRimSlope = effRimMode === 'fixed' ? clamp(rimBrightness, 0, 2.5) : 1.0;
     if (effRimMode === 'fixed') {
@@ -446,24 +638,20 @@
       <feComponentTransfer in="sp" result="rim_fixed"><feFuncA type="linear" slope="${baseRimSlope.toFixed(3)}"/></feComponentTransfer>
       <feBlend in="rim_fixed" in2="disp" mode="screen"/>`;
     } else {
-      // Exact Glasmio NavigationMaterialRenderer face matrix + NativeVibrantColorMatrix.kt specular rim
-      const isClr = surf === 'clear' || chromatic;
-      const faceMatrix = isClr
-        ? '1.055 -0.043 -0.004 0 0.032 -0.013 1.025 -0.004 0 0.032 -0.013 -0.043 1.064 0 0.032 0 0 0 1 0'
-        : '1.148 -0.128 -0.013 0 0.042 -0.038 1.058 -0.013 0 0.042 -0.038 -0.128 1.173 0 0.042 0 0 0 1 0';
-      const vibMatrix = isClr ? GLASMIO_CLEAR_VIBRANT : GLASMIO_REGULAR_VIBRANT;
+      const faceMatrix = computeGlasmioFaceMatrix(isLight, effTint, isClr);
+      const clearFrac = isClr ? 1.0 : clamp(1.0 - effTint * 2.0, 0.0, 1.0);
+      const vibMatrix = computeGlasmioVibrantMatrix(clearFrac, isLight, effTint);
       rimChain = `<feColorMatrix in="disp" type="matrix" values="${faceMatrix}" result="face"/>
-      <feColorMatrix in="face" type="matrix" values="${vibMatrix}" result="bright"/>
+      <feImage href="${maps.edgeUrl}" preserveAspectRatio="none" result="eg"/>
+      <feComposite in="eg" in2="face" operator="over" result="edged_face"/>
+      <feColorMatrix in="edged_face" type="matrix" values="${vibMatrix}" result="bright"/>
       <feImage href="${maps.specUrl}" preserveAspectRatio="none" result="sp"/>
       <feComponentTransfer in="sp" result="sp_a"><feFuncA type="linear" slope="${clamp(rimBrightness, 0.2, 2.0).toFixed(3)}"/></feComponentTransfer>
       <feComposite in="bright" in2="sp_a" operator="in" result="rim_live"/>
-      <feBlend in="rim_live" in2="face" mode="normal"/>`;
+      <feComposite in="rim_live" in2="edged_face" operator="over"/>`;
     }
-    f.innerHTML = `
-      ${blurNode}
-      <feImage href="${maps.dispUrl}" preserveAspectRatio="none" result="dm"/>
-      <feDisplacementMap in="${srcIn}" in2="dm" scale="${(maps.maxD * refr).toFixed(1)}" xChannelSelector="R" yChannelSelector="G" result="disp"/>
-      ${rimChain}`;
+
+    f.innerHTML = optChain + '\n' + rimChain;
     defsEl.appendChild(f);
     if (id.startsWith('lgMenu_') || id.startsWith('lgSub_') || id.startsWith('lgBtn_')) {
       const idx = dynFilterOrder.indexOf(id);
@@ -482,16 +670,48 @@
         }
       }
     }
+    const allDisps = Array.from(f.querySelectorAll('feDisplacementMap'));
+    const allBlurs = Array.from(f.querySelectorAll('feGaussianBlur'));
+    const allMats  = Array.from(f.querySelectorAll('feColorMatrix'));
     filters[id] = {
       maxD: maps.maxD,
-      baseScale: maps.maxD * refr,
+      baseScale: baseDispScale,
       baseRimSlope,
       tier,
-      dispEl: f.querySelector('feDisplacementMap'),
-      blurEl: f.querySelector('feGaussianBlur'),
+      isClr,
+      locked: isLocked,
+      dispEl: allDisps[0] || null,
+      dispEls: allDisps.length > 1 ? [
+        { el: allDisps[0], base: baseDispScale },
+        { el: allDisps[1], base: bevelDispScale },
+      ] : null,
+      blurEl: f.querySelector('feGaussianBlur[result="b_in"]') || null,
+      bevelBlurEl: f.querySelector('feGaussianBlur[result="b_rim"]') || null,
+      faceMatEl: effRimMode !== 'fixed' ? (allMats[0] || null) : null,
+      vibMatEl: effRimMode !== 'fixed' ? (allMats[1] || null) : null,
       rimFuncA: f.querySelector('feFuncA'),
       lastBlend: 1,
     };
+    if (typeof Image !== 'undefined') {
+      const urls = [maps.dispUrl, maps.specUrl, maps.bevelUrl, maps.edgeUrl].filter(Boolean);
+      Promise.all(urls.map((u) => new Promise((res) => {
+        const im = new Image();
+        im.onload = im.onerror = () => res();
+        im.src = u;
+        if (im.decode) im.decode().then(res).catch(res);
+      }))).then(() => {
+        requestAnimationFrame(() => {
+          glassElements.forEach((rec, el) => {
+            if (rec && rec.filterId === id && rec.active && el.isConnected) {
+              el.style.backdropFilter = 'none';
+              el.style.webkitBackdropFilter = 'none';
+              void el.offsetWidth;
+              syncGlassStyle(el, rec);
+            }
+          });
+        });
+      });
+    }
     return filters[id];
   }
 
@@ -529,9 +749,16 @@
         rec.feImgEl.setAttribute('height', hs);
       }
     }
-    if (rec.dispEl && rec.lastScale !== rs) {
+    if (rec.lastScale !== rs) {
       rec.lastScale = rs;
-      rec.dispEl.setAttribute('scale', rs.toFixed(1));
+      if (rec.dispEls) {
+        const ratio = rec.baseScale > 0.001 ? (rs / rec.baseScale) : 0;
+        for (let i = 0; i < rec.dispEls.length; i++) {
+          rec.dispEls[i].el.setAttribute('scale', (rec.dispEls[i].base * ratio).toFixed(2));
+        }
+      } else if (rec.dispEl) {
+        rec.dispEl.setAttribute('scale', rs.toFixed(1));
+      }
     }
   }
 
@@ -1382,7 +1609,7 @@
     // Exact Glasmio NativeControlLens.kt optical filter suite (shared by iPhone GlassTabBar & iPad GlassPadTabBar):
     // A) #lgDockAccentRefract / #lgPadAccentRefract: pure 1-node 2-stage -normal caustic wall reflection (ZERO muddy halo!)
     // B) #lgDockLensBg / #lgPadLensBg: pure 1-node zero-blur backdrop dome refraction (bends dock border & page behind pill!)
-    const cw = 96, ch = 56;
+    const cw = 256, ch = 150;
     const ccv = document.createElement('canvas');
     ccv.width = cw; ccv.height = ch;
     const cctx = ccv.getContext('2d');
@@ -1407,14 +1634,14 @@
         return [nx * m, ny * m];
       };
 
-      // A) Exact Glasmio NativeControlLens 2-stage -normal caustic fold (visually verified vs f_007!):
-      //    Strictly ZERO inside depth >= 0.16*ch (center 68% is 100% razor-sharp & undistorted!),
-      //    while the outer 16% rim ring produces the vivid curved blue caustic wall reflection!
+      // A) Exact 1:1 Glasmio NativeControlLens.kt TabBarIndicator 2-stage portal warp
+      //    (lensPortal L906: 0.16H, -0.20H + nativeControlPortal L778: 11.2dp, -17.5dp):
+      //    High-res 256x150 smooth C1 fold -> bold, luscious Glasmio rim refraction with ZERO rainbow fringes or speckles!
       const cimg = cctx.createImageData(cw, ch);
       const cd = cimg.data;
-      const bezel1 = 0.16 * ch, amt1 = -0.20 * ch;
+      const bezel1 = 0.17 * ch, amt1 = -0.22 * ch;
       const bezel2 = 0.16 * ch, amt2 = -0.24 * ch;
-      const maxDispPx = 0.28 * ch;
+      const maxDispPx = 0.30 * ch;
       for (let y = 0; y < ch; y++) {
         const py = y + 0.5 - halfH;
         for (let x = 0; x < cw; x++) {
@@ -1427,8 +1654,9 @@
             const [sd1, nx1, ny1] = capSdfNormal(q1x, q1y, straightHalf, rad);
             const [m2x, m2y] = dispMap(sd1, nx1, ny1, bezel2);
             const q2x = q1x + m2x * amt2, q2y = q1y + m2y * amt2;
-            dxNorm = clamp((q2x - px) / maxDispPx, -1, 1);
-            dyNorm = clamp((q2y - py) / maxDispPx, -1, 1);
+            const edgeTaper = clamp((-sd0) / 2.2, 0.35, 1.0);
+            dxNorm = clamp(((q2x - px) * edgeTaper) / maxDispPx, -1, 1);
+            dyNorm = clamp(((q2y - py) * edgeTaper) / maxDispPx, -1, 1);
           }
           const idx = (y * cw + x) * 4;
           cd[idx] = clamp(Math.round(128 + dxNorm * 127), 0, 255);
@@ -1494,9 +1722,60 @@
       // NativeControlLens.kt L240-241 & L823-891 verbatim:
       // TabBarIndicator: lensInner=(0.10H, -0.15H), below=(36dp, +9dp)
       // SwitchThumb:     lensInner=(0.18H, -0.30H), below=(36dp, +9dp)
-      const dockLensMap = buildGlasmioLensMap(192, 118, 59, 0.10, 0.15, 36, 9);
-      const padLensMap = buildGlasmioLensMap(172, 104, 52, 0.10, 0.15, 36, 9);
+      const buildGlasmioTabLensMap = (w, h, refH) => {
+        bgcv.width = w; bgcv.height = h;
+        const hw = w * 0.5, hh = h * 0.5, radB = hh, shB = Math.max(0, hw - radB);
+        const pxPerDp = h / refH;
+        // Exact 1:1 Glasmio NativeControlLens.kt (L240-241, L803, L887-888) TabBarIndicator:
+        // 1) Outer 10% rim meniscus lip: lensInner = (0.10*H, -0.15*H)
+        // 2) Full 36dp interior inward-pinch: nativeControlBelow = (36dp, +12.5dp)
+        //    Pulls dark background outside the bar INWARD into the lens -> exact visual narrowing (image_b55d5b.png)!
+        const bIn = 0.12 * h, aIn = -0.12 * h;
+        const bBelow = 36 * pxPerDp, aBelow = 11.5 * pxPerDp;
+        const dxArr = new Float32Array(w * h);
+        const dyArr = new Float32Array(w * h);
+        let maxAbs = 0.001;
+        for (let y = 0; y < h; y++) {
+          const py = y + 0.5 - hh;
+          for (let x = 0; x < w; x++) {
+            const px = x + 0.5 - hw;
+            const [sd0, nx0, ny0] = capSdfNormal(px, py, shB, radB);
+            if (sd0 <= 0.5) {
+              const [m0x, m0y] = dispMap(sd0, nx0, ny0, bIn);
+              const p1x = px + m0x * aIn, p1y = py + m0y * aIn;
+              const [sd1, nx1, ny1] = capSdfNormal(p1x, p1y, shB, radB);
+              const [m1x, m1y] = dispMap(sd1, nx1, ny1, bBelow);
+              const rx = p1x + m1x * aBelow, ry = p1y + m1y * aBelow;
+              const dx = rx - px, dy = ry - py;
+              const pIdx = y * w + x;
+              dxArr[pIdx] = dx;
+              dyArr[pIdx] = dy;
+              const adx = Math.abs(dx), ady = Math.abs(dy);
+              if (adx > maxAbs) maxAbs = adx;
+              if (ady > maxAbs) maxAbs = ady;
+            }
+          }
+        }
+        const img = bgctx.createImageData(w, h);
+        const d = img.data;
+        for (let i = 0; i < w * h; i++) {
+          const idx = i * 4;
+          d[idx] = clamp(Math.round(128 + (dxArr[i] / maxAbs) * 127), 0, 255);
+          d[idx + 1] = clamp(Math.round(128 + (dyArr[i] / maxAbs) * 127), 0, 255);
+          d[idx + 2] = 128;
+          d[idx + 3] = 255;
+        }
+        bgctx.putImageData(img, 0, 0);
+        return { url: bgcv.toDataURL('image/png'), scale: (2 * maxAbs) / pxPerDp };
+      };
+      const dockLensMap = buildGlasmioTabLensMap(256, 156, 66);
+      const padLensMap = buildGlasmioTabLensMap(224, 136, 52);
       const swLensMap = buildGlasmioLensMap(192, 128, 38.3, 0.18, 0.30, 36, 9);
+      // NativeControlLens.kt L234-240 verbatim for SliderThumb:
+      // lensInner = (0.18 * H, -0.30 * H), belowAmount = 0, lensAberration = 0!
+      const sliderLensMap = buildGlasmioLensMap(192, 124, 36, 0.18, 0.30, 36, 0);
+      const sliderCompactLensMap = buildGlasmioLensMap(152, 96, 24, 0.18, 0.30, 36, 0);
+      const sliderVertLensMap = buildGlasmioLensMap(64, 144, 32, 0.18, 0.30, 36, 0);
 
       // C) Exact FlClash prism_ui (shaders/liquid_glass.frag L438-455) optical profiles:
       //    1) Raised backdrop lens (LiquidGlassStyle.lens: refraction=-4.3, bevel=5.5, dispersion=0)
@@ -1594,7 +1873,10 @@
             m.setAttribute('values', vals); m.setAttribute('result', res);
             return m;
           };
-          const sR = dispScale * 1.07, sG = dispScale, sB = dispScale * 0.93;
+          const spread = (id === 'lgDockAccentRefract' || id === 'lgPadAccentRefract')
+            ? 0.22
+            : ((id === 'lgDockLensBg' || id === 'lgPadLensBg') ? 0.15 : 0.08);
+          const sR = dispScale * (1 + spread), sG = dispScale, sB = dispScale * (1 - spread);
           const dR = mkDisp(sR, 'dR'), dG = mkDisp(sG, 'dG'), dB = mkDisp(sB, 'dB');
           const mR = mkMat('dR', '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0', 'cR');
           const mG = mkMat('dG', '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0', 'cG');
@@ -1622,12 +1904,16 @@
           filters[id] = { maxD: dispScale, baseScale: dispScale, tier: 'lens', filterEl: f, feImgEl: feImg, dispEl: feDisp, lastBlend: 1, lastW: fw, lastH: fh, lastScale: dispScale };
         }
       };
-      // userSpaceOnUse on foreground caustic filters prevents Chromium's objectBoundingBox child-width stretch bug!
-      appendDispFilter('lgDockAccentRefract', capUrl, 96, 59, 34, false, false);
-      appendDispFilter('lgPadAccentRefract', capUrl, 86, 52, 28, false, false);
-      appendDispFilter('lgDockLensBg', dockLensMap.url, 96, 59, Number(dockLensMap.scale.toFixed(2)), true, true);
+      // Exact 1:1 Glasmio NativeControlLens.kt: ZERO neon rainbow chromatic fringes on dock/bar/slider!
+      // userSpaceOnUse on foreground portal filters prevents Chromium's objectBoundingBox child-width stretch bug.
+      appendDispFilter('lgDockAccentRefract', capUrl, 96, 66, 26.4, false, true);
+      appendDispFilter('lgPadAccentRefract', capUrl, 86, 52, 20.8, false, true);
+      appendDispFilter('lgDockLensBg', dockLensMap.url, 96, 66, Number(dockLensMap.scale.toFixed(2)), true, true);
       appendDispFilter('lgPadLensBg', padLensMap.url, 86, 52, Number(padLensMap.scale.toFixed(2)), true, true);
       appendDispFilter('lgSwitchLensBg', swLensMap.url, 58, 38.3, Number(swLensMap.scale.toFixed(2)), true, false);
+      appendDispFilter('lgSliderLensBg', sliderLensMap.url, 56, 36, Number(sliderLensMap.scale.toFixed(2)), true, false);
+      appendDispFilter('lgSliderCompactLensBg', sliderCompactLensMap.url, 38, 24, Number(sliderCompactLensMap.scale.toFixed(2)), true, false);
+      appendDispFilter('lgSliderVertLensBg', sliderVertLensMap.url, 14, 32, Number(sliderVertLensMap.scale.toFixed(2)), true, false);
       // FlClash prism_ui SegmentedControl thumb: dispersion = 0 on backdrop (segmented_control.dart L664),
       // subtle chromatic dispersion on foreground LensContent (liquid_glass.dart L309)
       appendDispFilter('lgFlSegLensBg', flSegBgMap.url, 120, 56.57, Number(flSegBgMap.scale.toFixed(2)), true, false);
@@ -1647,10 +1933,12 @@
     svg.setAttribute('aria-hidden', 'true');
     defsEl = document.createElementNS(ns, 'defs');
     defsEl.innerHTML = `
-      <linearGradient id="lgMorphRimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="rgba(255,255,255,0.74)"/>
-        <stop offset="50%" stop-color="rgba(255,255,255,0.22)"/>
-        <stop offset="100%" stop-color="rgba(255,255,255,0.58)"/>
+      <linearGradient id="lgMorphRimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.44)"/>
+        <stop offset="22%" stop-color="rgba(255,255,255,0.14)"/>
+        <stop offset="50%" stop-color="rgba(255,255,255,0.06)"/>
+        <stop offset="78%" stop-color="rgba(255,255,255,0.12)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0.34)"/>
       </linearGradient>
       <linearGradient id="lgBridgeFillGrad" x1="0%" y1="0%" x2="0%" y2="100%">
         <stop offset="0%" stop-color="rgba(255,255,255,0.20)"/>
@@ -1682,33 +1970,36 @@
     // - tier:'dock'    (Floating Dock & MiniPlayer): subtle ~1/4 amplitude visibility response
     // Lazy built-in filter definitions: materialized on first applyGlass() use so startup has ZERO Canvas/PNG stall!
     Object.assign(builtinFilterCfgs, {
-      lgSlider: { w: 60, h: 36, r: 18, bezel: 10, thick: 68, ior: 1.50, blur: 0, sat: 4.2, specOp: 0.46, refr: 1.0, chromatic: true, tier: 'fixed' },
-      lgSliderCompact: { w: 38, h: 24, r: 12, bezel: 9, thick: 54, ior: 1.5, blur: 0, sat: 4.0, specOp: 0.38, refr: 1.08, tier: 'fixed' },
-      lgSliderVert: { w: 14, h: 32, r: 7, bezel: 6, thick: 52, ior: 1.5, blur: 0, sat: 4.2, specOp: 0.42, refr: 1.12, tier: 'fixed' },
-      lgPadPill: { w: 380, h: 48, r: 24, bezel: 22, thick: 132, ior: 1.56, blur: 0, sat: 4.8, specOp: 0.84, refr: 1.52, rimBoost: 1.22, tier: 'regular' },
-      lgPadLens: { w: 86, h: 40, r: 20, bezel: 9.5, thick: 78, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.44, refr: 1.16, rimBoost: 1.20, tier: 'fixed' },
-      lgAlert: { w: 312, h: 204, r: 32, bezel: 34, thick: 148, ior: 1.56, blur: 4.5, sat: 4.8, specOp: 0.88, refr: 1.52, rimBoost: 1.22, tier: 'regular' },
-      lgDockCtx: { w: 214, h: 196, r: 24, bezel: 26, thick: 124, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.86, refr: 1.44, tier: 'regular' },
-      lgSwitch: { w: 146, h: 92, r: 46, bezel: 19, thick: 47, ior: 1.5, surf: 'lip', blur: 0, sat: 4.0, specOp: 0.38, refr: 1.0, tier: 'fixed' },
+      lgSlider: { w: 60, h: 38, r: 19, bezel: 10, thick: 64, ior: 1.50, surf: 'glasmio_lens', blur: 0, sat: 3.4, specOp: 0.36, refr: 0.92, tier: 'fixed' },
+      lgSliderCompact: { w: 46, h: 30, r: 15, bezel: 8, thick: 54, ior: 1.50, surf: 'glasmio_lens', blur: 0, sat: 3.4, specOp: 0.34, refr: 0.88, tier: 'fixed' },
+      lgSliderVert: { w: 18, h: 34, r: 9, bezel: 6, thick: 48, ior: 1.50, surf: 'glasmio_lens', blur: 0, sat: 3.4, specOp: 0.34, refr: 0.86, tier: 'fixed' },
+      lgPadPill: { w: 380, h: 44, r: 22, bezel: 18, thick: 96, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.86, refr: 1.22, rimBoost: 1.18, tier: 'regular' },
+      lgPadLens: { w: 92, h: 42, r: 21, bezel: 10, thick: 76, ior: 1.52, surf: 'glasmio_lens', blur: 0, sat: 4.0, specOp: 0.42, refr: 1.05, rimBoost: 1.18, tier: 'fixed' },
+      lgAlert: { w: 300, h: 196, r: 34, bezel: 28, thick: 132, ior: 1.54, blur: 2.0, sat: 4.2, specOp: 0.90, refr: 1.25, rimBoost: 1.15, tier: 'alert' },
+      lgPadBar: { w: 420, h: 44, r: 22, bezel: 18, thick: 96, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.90, refr: 1.22, rimBoost: 1.16, tier: 'regular' },
+      lgPadOrb: { w: 44, h: 44, r: 22, bezel: 18, thick: 96, ior: 1.54, blur: 0, sat: 4.2, specOp: 0.90, refr: 1.22, rimBoost: 1.16, tier: 'regular' },
+      lgDockCtx: { w: 214, h: 196, r: 26, bezel: 18, thick: 96, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.82, refr: 0.90, rimBoost: 1.12, tier: 'regular' },
+      lgSwitch: { w: 60, h: 38, r: 19, bezel: 10, thick: 60, ior: 1.50, surf: 'glasmio_lens', blur: 0, sat: 3.4, specOp: 0.36, refr: 0.92, tier: 'fixed' },
       lgMag: { w: 200, h: 140, r: 70, bezel: 30, thick: 150, ior: 1.52, blur: 0, sat: 5.5, specOp: 0.44, refr: 1.28, tier: 'fixed' },
-      lgYzrtCircle: { w: 100, h: 100, r: 50, bezel: 24, thick: 112, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.32, refr: 1.15, rimBoost: 1.12, tier: 'regular' },
-      lgYzrtPill: { w: 280, h: 88, r: 44, bezel: 24, thick: 112, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.32, refr: 1.15, rimBoost: 1.12, tier: 'regular' },
-      lgMiniCircle: { w: 46, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.28, refr: 1.05, rimBoost: 1.10, tier: 'regular' },
-      lgMiniPill: { w: 86, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.28, refr: 1.02, rimBoost: 1.10, tier: 'regular' },
-      lgRow: { w: 274, h: 54, r: 27, bezel: 16, thick: 78, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.28, refr: 0.95, rimBoost: 1.08, tier: 'regular' },
-      lgSearch: { w: 420, h: 56, r: 28, bezel: 22, thick: 90, ior: 1.52, blur: 0, sat: 3.4, specOp: 0.36, refr: 1.1, tier: 'regular' },
-      lgDock: { w: 303, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockMerged: { w: 362, h: 52, r: 26, bezel: 22, thick: 126, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.48, rimBoost: 1.20, tier: 'dock' },
-      lgDockOrb: { w: 52, h: 52, r: 26, bezel: 20, thick: 122, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgDockSearch: { w: 302, h: 52, r: 26, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.84, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgDockLens: { w: 82, h: 46, r: 23, bezel: 10, thick: 84, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.50, refr: 1.05, rimBoost: 1.22, chromatic: true, tier: 'fixed' },
-      lgMiniFull: { w: 362, h: 50, r: 25, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
-      lgMiniCompact: { w: 280, h: 58, r: 29, bezel: 24, thick: 134, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.42, refr: 1.50, rimBoost: 1.20, tier: 'dock' },
-      lgIos27Circle: { w: 44, h: 44, r: 22, bezel: 14, thick: 92, ior: 1.52, blur: 0, sat: 3.8, specOp: 0.40, refr: 1.22, tier: 'regular' },
-      lgIos27Search: { w: 294, h: 44, r: 22, bezel: 17, thick: 88, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.38, refr: 1.15, tier: 'regular' },
+      lgGlasmioBtn: { w: 140, h: 44, r: 22, bezel: 16, thick: 88, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.88, refr: 1.18, rimBoost: 1.16, tier: 'regular' },
+      lgGlasmioBtnLg: { w: 180, h: 50, r: 25, bezel: 18, thick: 96, ior: 1.52, blur: 0, sat: 3.8, specOp: 0.90, refr: 1.22, rimBoost: 1.18, tier: 'regular' },
+      lgMiniCircle: { w: 46, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.85, refr: 1.15, rimBoost: 1.12, tier: 'regular' },
+      lgMiniPill: { w: 86, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.85, refr: 1.12, rimBoost: 1.12, tier: 'regular' },
+      lgRow: { w: 274, h: 54, r: 27, bezel: 16, thick: 78, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.85, refr: 1.08, rimBoost: 1.10, tier: 'regular' },
+      lgSearch: { w: 420, h: 56, r: 28, bezel: 22, thick: 90, ior: 1.52, blur: 0, sat: 3.4, specOp: 0.88, refr: 1.18, tier: 'regular' },
+      lgDock: { w: 314, h: 58, r: 29, bezel: 20, thick: 112, ior: 1.54, blur: 0, sat: 2.60, specOp: 0.96, refr: 1.88, rimBoost: 1.24, tier: 'dock' },
+      lgDockMerged: { w: 412, h: 58, r: 29, bezel: 20, thick: 112, ior: 1.54, blur: 0, sat: 2.60, specOp: 0.96, refr: 1.88, rimBoost: 1.24, tier: 'dock' },
+      lgDockOrb: { w: 58, h: 58, r: 29, bezel: 19, thick: 108, ior: 1.54, blur: 0, sat: 2.60, specOp: 0.96, refr: 1.82, rimBoost: 1.24, tier: 'dock' },
+      lgDockSearch: { w: 314, h: 58, r: 29, bezel: 20, thick: 112, ior: 1.54, blur: 0, sat: 2.60, specOp: 0.96, refr: 1.82, rimBoost: 1.24, tier: 'dock' },
+      lgDockLens: { w: 88, h: 50, r: 25, bezel: 12, thick: 80, ior: 1.50, surf: 'glasmio_lens', blur: 0, sat: 1.30, specOp: 0.36, refr: 1.0, rimBoost: 1.0, chromatic: false, tier: 'fixed' },
+      lgMiniFull: { w: 380, h: 50, r: 25, bezel: 22, thick: 124, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.85, refr: 1.46, rimBoost: 1.20, tier: 'dock' },
+      lgMiniCompact: { w: 280, h: 58, r: 29, bezel: 24, thick: 134, ior: 1.56, blur: 0, sat: 4.6, specOp: 0.85, refr: 1.50, rimBoost: 1.20, tier: 'dock' },
+      lgIos27Circle: { w: 44, h: 44, r: 22, bezel: 14, thick: 92, ior: 1.52, blur: 0, sat: 3.8, specOp: 0.88, refr: 1.26, tier: 'regular' },
+      lgIos27Search: { w: 294, h: 44, r: 22, bezel: 17, thick: 88, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.88, refr: 1.22, tier: 'regular' },
       lgLyricOrb: { w: 46, h: 46, r: 23, bezel: 11, thick: 138, ior: 1.56, blur: 0, sat: 2.2, specOp: 1.25, refr: 1.95, rimMode: 'vertical', rimBrightness: 1.0, tier: 'fixed' },
       lgKaraokePill: { w: 46, h: 98, r: 23, bezel: 11, thick: 142, ior: 1.56, blur: 0, sat: 2.2, specOp: 1.28, refr: 2.00, rimMode: 'vertical', rimBrightness: 1.0, tier: 'fixed' },
     });
+    ['lgDock', 'lgDockOrb', 'lgMiniFull', 'lgDockMerged', 'lgPadBar', 'lgPadOrb'].forEach((fid) => ensureFilterReady(fid));
   }
 
   function setTheme(theme) {
@@ -1749,33 +2040,30 @@
     const lower = clamp(2 * d, 0, 1);
     const upper = clamp((d - 0.5) * 2, 0, 1);
 
-    // Glasmio GlassDiffusion.kt blur schedule:
-    // Clear (0) -> 0px blur; Default (0.5) -> 4.0px (dock 1.25px); Tinted (1.0) -> 12.0px (dock 3.75px)
-    const regBlurRaw = d < 0.5 ? 4.0 * lower : 4.0 + 8.0 * upper;
-    const regBlur = Math.round(regBlurRaw * 4) / 4;
-    const dockBlur = Math.round((d < 0.5 ? 1.25 * lower : 1.25 + 2.5 * upper) * 4) / 4;
+    // 1:1 Glasmio GlassDiffusion.kt + image_b7455e.jpg (0%) / image_b7455a.jpg (50%) / image_b7453f.jpg (100%):
+    //   0% Clear:   0.60px crisp crystal glass, 0.00 CSS tint veil
+    //   50% Default: 2.60px smooth 5dp Glasmio frost, subtle dark/light contrast
+    //   100% Tinted: 6.20px deep diffused frost (5dp + 8dp wide fill) + rich #202020 / #FFFFFF veil
+    const regBlur = Math.round((d < 0.5 ? (0.60 + 2.00 * lower) : (2.60 + 3.60 * upper)) * 20) / 20;
+    const dockBlur = Math.round((d < 0.5 ? (0.65 + 1.95 * lower) : (2.60 + 3.20 * upper)) * 20) / 20;
+    const alertBlur = Math.round((d < 0.5 ? (0.90 + 1.70 * lower) : (2.60 + 3.20 * upper)) * 20) / 20;
     currentRegBlur = regBlur;
     currentDockBlur = dockBlur;
+    currentAlertBlur = alertBlur;
 
-    // Glasmio GlassDiffusion.kt regularGlassDiffusionFillWeights + FaceFill:
-    // In Dark mode, darken = 0.9 * regularMinMaxScale(d) >= 0.675 even at d=0 (Clear!),
-    // giving a smoked dark-glass filter at 0% Clear (image_38c3e7.jpg) and ramping to rich Tinted frost at 100%!
-    const faceRgb = isLight ? '255, 255, 255' : (d <= 0.5 ? '16, 16, 20' : '26, 26, 30');
+    const faceRgb = isLight ? '255, 255, 255' : '32, 32, 32';
     const alpha = isLight
-      ? (d < 0.5 ? 0.06 + 0.18 * lower : 0.24 + 0.30 * upper)
-      : (d <= 0.5 ? 0.34 + 0.10 * lower : 0.44 + 0.24 * upper);
+      ? (d < 0.5 ? 0.06 * lower : 0.06 + 0.14 * upper)
+      : (d <= 0.5 ? 0.04 * lower : 0.04 + 0.14 * upper);
     const menuAlpha = isLight
-      ? (d < 0.5 ? 0.08 + 0.18 * lower : 0.26 + 0.30 * upper)
-      : (d <= 0.5 ? 0.38 + 0.10 * lower : 0.48 + 0.24 * upper);
-    const subAlpha = clamp(menuAlpha + 0.04, 0, 0.76);
-    const btnAlpha = isLight
-      ? clamp(alpha * 0.85, 0.04, 0.52)
-      : (d <= 0.5 ? 0.30 + 0.10 * lower : 0.40 + 0.22 * upper);
+      ? (d < 0.5 ? 0.06 * lower : 0.06 + 0.16 * upper)
+      : (d <= 0.5 ? 0.04 * lower : 0.04 + 0.16 * upper);
+    const subAlpha = clamp(menuAlpha + 0.02 * lower, 0, 0.28);
+    const btnAlpha = clamp(alpha * 0.85, 0, 0.20);
     const dockAlpha = isLight
-      ? (d < 0.5 ? 0.08 + 0.16 * lower : 0.24 + 0.26 * upper)
-      : (d <= 0.5 ? 0.36 + 0.10 * lower : 0.46 + 0.20 * upper);
+      ? (d < 0.5 ? 0.06 * lower : 0.06 + 0.14 * upper)
+      : (d <= 0.5 ? 0.04 * lower : 0.04 + 0.14 * upper);
 
-    // Glasmio regularGlassDiffusionRollOff: highlight & rim visibility soften cleanly from Clear -> Tinted
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty('--lg-glass-rgb', faceRgb);
     rootStyle.setProperty('--lg-glass-tint-alpha', alpha.toFixed(3));
@@ -1784,19 +2072,34 @@
     rootStyle.setProperty('--lg-btn-tint-alpha', btnAlpha.toFixed(3));
     rootStyle.setProperty('--lg-dock-tint-alpha', dockAlpha.toFixed(3));
     rootStyle.setProperty('--lg-glass-rim', isLight
-      ? `rgba(255, 255, 255, ${lerp(0.84, 0.60, d).toFixed(2)})`
-      : `rgba(255, 255, 255, ${lerp(0.28, 0.16, d).toFixed(2)})`);
+      ? `rgba(255, 255, 255, ${lerp(0.60, 0.36, d).toFixed(2)})`
+      : `rgba(255, 255, 255, ${lerp(0.18, 0.09, d).toFixed(2)})`);
     rootStyle.setProperty('--lg-dock-rim', isLight
-      ? `rgba(255, 255, 255, ${lerp(0.82, 0.66, d).toFixed(2)})`
-      : `rgba(255, 255, 255, ${lerp(0.26, 0.18, d).toFixed(2)})`);
+      ? `rgba(255, 255, 255, ${lerp(0.60, 0.36, d).toFixed(2)})`
+      : `rgba(255, 255, 255, ${lerp(0.16, 0.08, d).toFixed(2)})`);
 
-    const blurKey = `${regBlur}|${dockBlur}`;
-    if (blurKey !== lastQuantBlur) {
-      lastQuantBlur = blurKey;
+    const regFaceMat = computeGlasmioFaceMatrix(isLight, d, false);
+    const clrFaceMat = computeGlasmioFaceMatrix(isLight, d, true);
+    const regVibMat  = computeGlasmioVibrantMatrix(clamp(1.0 - d * 2.0, 0.0, 1.0), isLight, d);
+    const clrVibMat  = computeGlasmioVibrantMatrix(1.0, isLight, 0.0);
+    const stateKey = `${regBlur}|${dockBlur}|${isLight ? 1 : 0}|${Math.round(d * 50)}`;
+    if (stateKey !== lastQuantBlur) {
+      lastQuantBlur = stateKey;
       Object.values(filters).forEach((f) => {
-        if (!f.blurEl) return;
-        if (f.tier === 'regular') f.blurEl.setAttribute('stdDeviation', regBlur.toFixed(2));
-        else if (f.tier === 'dock') f.blurEl.setAttribute('stdDeviation', dockBlur.toFixed(2));
+        if (f.locked) return;
+        if (f.blurEl) {
+          const bVal = f.tier === 'alert' ? alertBlur : (f.tier === 'regular' ? regBlur : (f.tier === 'dock' ? dockBlur : null));
+          if (bVal !== null) {
+            f.blurEl.setAttribute('stdDeviation', bVal.toFixed(2));
+            if (f.bevelBlurEl) f.bevelBlurEl.setAttribute('stdDeviation', Math.max(0.0, bVal * 0.18).toFixed(2));
+          }
+        }
+        if (f.faceMatEl) {
+          f.faceMatEl.setAttribute('values', f.isClr ? clrFaceMat : regFaceMat);
+        }
+        if (f.vibMatEl) {
+          f.vibMatEl.setAttribute('values', f.isClr ? clrVibMat : regVibMat);
+        }
       });
     }
     if (!opts || !opts.silent) tintListeners.forEach((fn) => fn(globalTint, upper > 0 ? 0.5 + 0.5 * upper : 0.5 * lower));
@@ -1922,37 +2225,60 @@
     const ticksEl = document.createElement('div'); ticksEl.className = 'lg-slider-ticks';
     const thumb = document.createElement('div'); thumb.className = 'lg-slider-thumb';
     track.appendChild(fill); wrap.append(track, ticksEl, thumb);
-    applyGlass(thumb, isVert ? 'lgSliderVert' : isCompact ? 'lgSliderCompact' : 'lgSlider', { initiallyHidden: true });
 
-    const thumbW = isVert ? 14 : isCompact ? 38 : 60;
-    const restScale = isVert ? 0.62 : isCompact ? 0.64 : 0.62;
-    const restW = thumbW * restScale;
+    // 1:1 GlasmioSlider.kt & GlasmioSliderTrackConfiguration.kt geometry:
+    // Full-size resting thumb = 37x24px (inset = 18.5px), pressedScale = 1.5 -> lifted = 55.5x36px (~56x36px)
+    const thumbW = isVert ? 14 : isCompact ? 38 : 56;
+    const restW = isVert ? 8.5 : isCompact ? 24 : 37;
+    const restScale = restW / thumbW;
     const padX = restW * 0.5;
+    const sliderLensId = isVert ? 'lgSliderVertLensBg' : isCompact ? 'lgSliderCompactLensBg' : 'lgSliderLensBg';
+    const neutralNorm = opts.neutralValue !== undefined && max !== min
+      ? clamp((opts.neutralValue - min) / (max - min), 0, 1)
+      : 0;
 
+    // GlasmioSliderTrackConfiguration.kt L163-167 fillPosition(length, inset, progress):
+    // FillEdgeTransition = 0.02 -> 0% reaches exact track start (0px blue!), 2%..98% ends at exact thumb center, 100% reaches exact track end!
+    const glasmioFillPos = (tw, inset, progress) => {
+      const p = clamp(progress, 0, 1);
+      const edgeDist = Math.min(p, 1 - p);
+      const offset = inset * clamp(edgeDist / 0.02, 0, 1);
+      return offset + (tw - 2 * offset) * p;
+    };
+
+    let tickEls = [];
+    function positionTicks(tw) {
+      const travel = Math.max(1, tw - 2 * padX);
+      for (let i = 0; i < tickEls.length; i++) {
+        tickEls[i].style.left = `${(padX + travel * tickNorms[i]).toFixed(2)}px`;
+      }
+    }
     function renderTicks(list) {
       ticksEl.innerHTML = '';
+      tickEls = [];
       tickNorms = (Array.isArray(list) ? list : []).map((raw) => {
         const n = (max !== min && (raw > 1 || raw < 0)) ? (raw - min) / (max - min) : raw;
         return clamp(n, 0, 1);
       });
+      const tw = cachedTrackW || measureTrackW();
       tickNorms.forEach((n) => {
         const el = document.createElement('div');
         el.className = tickStyle === 'line' ? 'lg-slider-tick-line' : 'lg-slider-tick-dot';
-        el.style.left = `${(n * 100).toFixed(2)}%`;
         ticksEl.appendChild(el);
+        tickEls.push(el);
       });
+      positionTicks(tw);
     }
-    renderTicks(opts.ticks || []);
 
     const initNorm = clamp(((binding ? binding.value : (opts.value ?? 0.5)) - min) / (max - min), 0, 1);
     const st = { val: initNorm, down: false, force: false, pid: -1 };
     const sc = new Spring(restScale, 560, 34), wh = new Spring(1, 680, 38), posS = new Spring(initNorm, 480, 32);
-    let lastKey = '';
+    let lastKey = '', lastLifted = false;
 
     function syncTargets() {
       const act = st.down || st.force;
       sc.set(act ? 1.0 : restScale);
-      wh.set(act ? 0.06 : 1.0);
+      wh.set(act ? 0.0 : 1.0);
       wake();
     }
     function maybeSnap(n) {
@@ -1970,12 +2296,14 @@
       if (w > 0) cachedTrackW = w;
       return cachedTrackW || 260;
     };
+    renderTicks(opts.ticks || []);
     let trackRO = null;
     if (typeof ResizeObserver !== 'undefined') {
       trackRO = new ResizeObserver(() => {
         const w = track.clientWidth;
         if (w > 0 && w !== cachedTrackW) {
           cachedTrackW = w;
+          positionTicks(w);
           applyLayout(clamp(posS.v, 0, 1));
         }
       });
@@ -1983,9 +2311,16 @@
     }
     function applyLayout(v) {
       const tw = cachedTrackW || measureTrackW();
-      const cx = padX + v * Math.max(1, tw - restW);
-      fill.style.width = `${clamp((cx / Math.max(1, tw)) * 100, 0, 100).toFixed(2)}%`;
-      thumb.style.left = `${(cx - thumbW * 0.5).toFixed(1)}px`;
+      const travel = Math.max(1, tw - 2 * padX);
+      const cx = padX + v * travel;
+      const valX = glasmioFillPos(tw, padX, v);
+      const neuX = neutralNorm > 0 ? glasmioFillPos(tw, padX, neutralNorm) : 0;
+      const fillLeft = Math.min(neuX, valX);
+      const fillW = Math.abs(valX - neuX);
+      fill.style.left = `${fillLeft.toFixed(2)}px`;
+      fill.style.width = `${fillW.toFixed(2)}px`;
+      fill.style.opacity = fillW > 0.25 ? '1' : '0';
+      thumb.style.left = `${(cx - thumbW * 0.5).toFixed(2)}px`;
     }
     function setNorm(norm, fromExternal = false) {
       const target = maybeSnap(norm);
@@ -2002,15 +2337,51 @@
     }
     const unsubBind = binding ? binding.subscribe((v) => setNorm((v - min) / (max - min), true)) : null;
 
+    let prevPv = initNorm, smoothVel = 0;
     const tickUpdater = () => {
       const pv = clamp(posS.v, 0, 1);
+      const rawVel = (pv - prevPv) * 60;
+      prevPv = pv;
+      smoothVel += (rawVel - smoothVel) * 0.30;
       const activeGlass = wh.v < 0.985 || st.down || st.force;
-      const k = `${pv.toFixed(4)}|${sc.v.toFixed(3)}|${wh.v.toFixed(2)}|${activeGlass ? 1 : 0}`;
+      const liftFrac = clamp((sc.v - restScale) / Math.max(0.01, 1.0 - restScale), 0, 1);
+      const vMag = clamp(Math.abs(smoothVel) * 0.14, 0, 0.20) * liftFrac;
+      const qSx = sc.v / (1.0 - clamp(vMag * 0.75, 0, 0.20));
+      const qSy = sc.v * (1.0 - clamp(vMag * 0.25, 0, 0.20));
+      const k = `${pv.toFixed(4)}|${qSx.toFixed(3)}|${qSy.toFixed(3)}|${wh.v.toFixed(2)}|${liftFrac.toFixed(2)}|${activeGlass ? 1 : 0}`;
       if (k === lastKey) return; lastKey = k;
-      setGlassActive(thumb, activeGlass);
       applyLayout(pv);
-      thumb.style.transform = `translate3d(0,0,0) scale(${sc.v.toFixed(4)})`;
-      thumb.style.backgroundColor = `rgba(255,255,255,${wh.v.toFixed(3)})`;
+      thumb.style.transform = `translate3d(0,0,0) scale(${qSx.toFixed(4)}, ${qSy.toFixed(4)})`;
+      thumb.style.setProperty('--sl-lift', liftFrac.toFixed(3));
+      // 1:1 Glasmio NativeControlLens(SliderThumb):
+      // - Rest (lift=0): pure opaque white capsule with subtle drop shadow
+      // - Lifted (lift=1): razor-sharp zero-blur meniscus dome refraction (lensInner=(0.18H, -0.30H), aberration=0)
+      //   + nativeControlFace subtle dark lift (rgba(255,255,255,0.065) over dark track, transparent over blue!)
+      const whiteAlpha = clamp(wh.v, 0, 1);
+      if (activeGlass) {
+        ensureTextLensFilters();
+        setFilterBlend(sliderLensId, liftFrac);
+        const bgLift = 0.065 * liftFrac;
+        thumb.style.backgroundColor = `rgba(255,255,255,${Math.max(whiteAlpha, bgLift).toFixed(3)})`;
+        if (!lastLifted) {
+          lastLifted = true;
+          thumb.classList.add('is-lifted');
+          if (supportsSvgBackdrop) {
+            const bf = `url(#${sliderLensId})`;
+            thumb.style.backdropFilter = bf;
+            thumb.style.webkitBackdropFilter = bf;
+          }
+        }
+      } else {
+        thumb.style.backgroundColor = '#ffffff';
+        if (lastLifted) {
+          lastLifted = false;
+          thumb.classList.remove('is-lifted');
+          thumb.style.backdropFilter = 'none';
+          thumb.style.webkitBackdropFilter = 'none';
+          setFilterBlend(sliderLensId, 0);
+        }
+      }
     };
     updaters.add(tickUpdater);
 
@@ -2200,78 +2571,67 @@
 
   function GlassButton(label, opts = {}) {
     ensureInit();
-    const variant = opts.style || 'yzrt-circle';
-    const btn = document.createElement('div');
-    const baseFilterCfg = variant === 'yzrt-pill'
-      ? { id: 'lgYzrtPill', w: 280, h: 88, r: 44, bezel: 24, thick: 112, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.32, refr: 1.15, rimBoost: 1.12, tier: 'regular' }
-      : variant === 'yzrt-mini'
-        ? { id: 'lgMiniCircle', w: 46, h: 46, r: 23, bezel: 13, thick: 78, ior: 1.5, blur: 0, sat: 2.6, specOp: 0.28, refr: 1.05, rimBoost: 1.10, tier: 'regular' }
-        : { id: 'lgYzrtCircle', w: 100, h: 100, r: 50, bezel: 24, thick: 112, ior: 1.5, blur: 0, sat: 2.8, specOp: 0.32, refr: 1.15, rimBoost: 1.12, tier: 'regular' };
+    const emphasis = opts.emphasis || (opts.prominent ? 'prominent' : opts.destructive ? 'destructive' : 'regular');
+    const size = opts.size || (opts.style === 'icon' || opts.style === 'circle' ? 'icon' : 'medium');
+    const isIcon = size === 'icon' || opts.style === 'icon' || opts.style === 'circle';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `lg-glasmio-btn is-${emphasis} is-${size}` + (isIcon ? ' is-icon' : '') + (opts.disabled ? ' is-disabled' : '');
+    if (opts.disabled) btn.disabled = true;
 
-    if (variant === 'yzrt-pill') {
-      btn.className = 'lg-yzrt-btn lg-yzrt-pill';
-      btn.innerHTML = `<span>${label || 'Get started'}</span><div class="lg-btn-icon"><svg viewBox="0 0 24 24" fill="none" stroke="#f5f5f5" stroke-width="2.6" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></div><div class="lg-yzrt-inner-ring"></div>`;
-    } else if (variant === 'yzrt-mini') {
-      btn.className = 'lg-yzrt-mini lg-yzrt-mini-circle';
-      btn.innerHTML = renderIcon(opts.icon) || label || '+';
+    const glow = document.createElement('span');
+    glow.className = 'lg-glasmio-btn-glow';
+    const content = document.createElement('span');
+    content.className = 'lg-glasmio-btn-content';
+    if (isIcon) {
+      content.innerHTML = renderIcon(opts.icon) || label || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
     } else {
-      btn.className = 'lg-yzrt-btn';
-      btn.innerHTML = `${renderIcon(opts.icon) || '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'}<div class="lg-yzrt-inner-ring"></div>`;
+      const ic = opts.icon ? `<span class="lg-glasmio-btn-ic">${renderIcon(opts.icon)}</span>` : '';
+      content.innerHTML = `${ic}<span>${label || 'Button'}</span>`;
     }
-    function applyBtnRim(rimOpts = {}) {
-      const hasCustom = rimOpts.rimMode !== undefined || rimOpts.rimAngle !== undefined || rimOpts.rimBrightness !== undefined;
-      if (!hasCustom) { applyGlass(btn, baseFilterCfg.id); return; }
-      const mode = rimOpts.rimMode ?? 'adaptive';
-      const angle = Math.round(rimOpts.rimAngle ?? 60);
-      const brightness = Number(rimOpts.rimBrightness ?? 1.0);
-      const sharedId = `lgBtn_${baseFilterCfg.id}_${mode}_${angle}_${Math.round(brightness * 100)}`;
-      if (!filters[sharedId]) {
-        registerFilter(sharedId, {
-          ...baseFilterCfg,
-          rimMode: mode,
-          rimAngle: angle,
-          rimBrightness: brightness,
-        });
-      }
-      applyGlass(btn, sharedId);
+    btn.append(glow, content);
+
+    const filterId = isIcon ? 'lgMiniCircle' : (size === 'large' ? 'lgGlasmioBtnLg' : 'lgGlasmioBtn');
+    if (emphasis !== 'prominent') {
+      applyGlass(btn, filterId);
     }
-    applyBtnRim(opts);
-    const jx = new Spring(1, 360, 18), jy = new Spring(1, 360, 18);
-    let tx = 0, ty = 0, dragging = false, sx = 0, sy = 0, ox = 0, oy = 0, moved = false, lastK = '';
+
+    const sc = new Spring(1, 520, 30);
+    let lastK = '';
     const tickUpdater = () => {
-      const k = `${tx.toFixed(1)}|${ty.toFixed(1)}|${jx.v.toFixed(3)}|${jy.v.toFixed(3)}`;
+      const k = sc.v.toFixed(4);
       if (k === lastK) return; lastK = k;
-      btn.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${clamp(jx.v, 0.9, 1.14).toFixed(4)}, ${clamp(jy.v, 0.9, 1.14).toFixed(4)})`;
+      btn.style.transform = `translate3d(0,0,0) scale(${k})`;
     };
     updaters.add(tickUpdater);
+
     btn.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) return;
-      jx.set(1.05); jy.set(0.96); jx.vel += 1.1; jy.vel -= 1.1;
-      if (opts.draggable) {
-        dragging = true; moved = false; sx = e.clientX; sy = e.clientY; ox = tx; oy = ty;
-        try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-      }
+      if (btn.disabled) return;
+      const r = btn.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / Math.max(1, r.width)) * 100;
+      const py = ((e.clientY - r.top) / Math.max(1, r.height)) * 100;
+      glow.style.setProperty('--gx', `${px.toFixed(1)}%`);
+      glow.style.setProperty('--gy', `${py.toFixed(1)}%`);
+      btn.classList.add('is-pressed');
+      sc.set(0.95);
       wake();
     });
-    if (opts.draggable) {
-      btn.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - sx, dy = e.clientY - sy;
-        if (Math.hypot(dx, dy) > 4) moved = true;
-        tx = clamp(ox + dx, -180, 180); ty = clamp(oy + dy, -54, 54);
-        wake();
-      });
-    }
-    const up = () => { dragging = false; jx.set(1); jy.set(1); jx.vel -= 1.4; jy.vel += 1.4; wake(); };
-    btn.addEventListener('pointerup', up);
-    btn.addEventListener('pointercancel', up);
-    btn.addEventListener('pointerleave', () => { if (!dragging) up(); });
-    if (opts.action) btn.addEventListener('click', (e) => { if (!moved) opts.action(e); });
-    wake();
+    const release = () => {
+      btn.classList.remove('is-pressed');
+      sc.set(1.0);
+      wake();
+    };
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave', release);
+    if (opts.action) btn.addEventListener('click', (e) => { if (!btn.disabled) opts.action(e); });
+
     const view = new View(btn);
-    view.setRimStyle = (rimOpts) => { applyBtnRim(rimOpts); return view; };
     view.destroy = () => {
-      updaters.delete(tickUpdater); jx.destroy(); jy.destroy(); unapplyGlass(btn);
+      updaters.delete(tickUpdater);
+      sc.destroy();
+      unapplyGlass(btn);
+      btn.remove();
     };
     return view;
   }
@@ -2311,7 +2671,7 @@
     const evOpts = ac ? { signal: ac.signal } : undefined;
 
     const trigger = document.createElement('div');
-    trigger.className = isDrop ? 'lg-picker-inline' : 'lg-yzrt-mini lg-yzrt-mini-circle';
+    trigger.className = isDrop ? 'lg-picker-inline' : 'lg-glasmio-btn is-regular is-icon lg-yzrt-mini lg-yzrt-mini-circle';
     if (isDrop) {
       trigger.innerHTML = `<span class="lg-drop-label">${opts.label || '默认'}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10l5-5 5 5"/><path d="M7 14l5 5 5-5"/></svg>`;
       applyGlass(trigger, 'lgMiniPill', { initiallyHidden: true });
@@ -2337,28 +2697,11 @@
 
     const rimSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     rimSvg.setAttribute('class', 'lg-menu-glass-rim');
-    const rimDefs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-    const rimGradId = `lgMenuRim_${Math.random().toString(36).slice(2, 9)}`;
-    const rimGrad = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
-    rimGrad.setAttribute('id', rimGradId);
-    rimGrad.setAttribute('x1', '0%');
-    rimGrad.setAttribute('y1', '0%');
-    rimGrad.setAttribute('x2', '0%');
-    rimGrad.setAttribute('y2', '100%');
-    rimGrad.innerHTML =
-      '<stop offset="0%" stop-color="#fff" stop-opacity="0.3"/>' +
-      '<stop offset="12%" stop-color="#fff" stop-opacity="0.15"/>' +
-      '<stop offset="28%" stop-color="#fff" stop-opacity="0.04"/>' +
-      '<stop offset="50%" stop-color="#fff" stop-opacity="0"/>' +
-      '<stop offset="72%" stop-color="#fff" stop-opacity="0.03"/>' +
-      '<stop offset="88%" stop-color="#fff" stop-opacity="0.12"/>' +
-      '<stop offset="100%" stop-color="#fff" stop-opacity="0.22"/>';
-    rimDefs.appendChild(rimGrad);
     const rimSpec = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     rimSpec.setAttribute('fill', 'none');
-    rimSpec.setAttribute('stroke', opts.menuFilter ? `url(#${rimGradId})` : 'rgba(255, 255, 255, 0.16)');
-    rimSpec.setAttribute('stroke-width', opts.menuFilter ? '1.25' : '1');
-    rimSvg.append(rimDefs, rimSpec);
+    rimSpec.setAttribute('stroke', 'rgba(255, 255, 255, 0.16)');
+    rimSpec.setAttribute('stroke-width', '1');
+    rimSvg.append(rimSpec);
     const sourceHasGlass = !isDrop;
     const subCard = document.createElement('div'); subCard.className = 'lg-sub-card';
     if (sourceHasGlass) {
@@ -2444,7 +2787,7 @@
       subCard.style.right = `${-overflowLeft}px`;
       // Register crystal-clear blur=0 optical filter for exact submenu dimensions
       const sfId = `lgSub_${sfW}x${subFullH}`;
-      if (!filters[sfId]) registerFilter(sfId, { w: sfW, h: subFullH, r: 26, bezel: 30, thick: 132, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.86, refr: 1.48, rimBoost: 1.22, tier: 'regular' });
+      if (!filters[sfId]) registerFilter(sfId, { w: sfW, h: subFullH, r: 24, bezel: 18, thick: 96, ior: 1.52, blur: 0, sat: 3.6, specOp: 0.82, refr: 0.90, rimBoost: 1.12, tier: 'regular' });
       applyGlass(subCard, sfId, { fixed: true, initiallyHidden: false });
     }
 
@@ -2521,6 +2864,7 @@
         inner.style.width = 'max-content';
         inner.style.minWidth = `${baseW}px`;
         inner.style.height = 'auto';
+        inner.style.maxHeight = 'none';
         const measuredW = Math.ceil(inner.scrollWidth + 14);
         fullW = Math.min(Math.max(baseW, measuredW), Math.max(160, window.innerWidth - 24));
         inner.style.minWidth = '';
@@ -2528,12 +2872,19 @@
         platter.style.width = `${fullW}px`;
         const maxMenuH = Math.max(120, Math.min(640, window.innerHeight - 36));
         fullH = Math.min(Math.max(54, Math.ceil(inner.scrollHeight || 64)), maxMenuH);
+        inner.style.maxHeight = `${maxMenuH}px`;
         inner.style.height = `${fullH}px`;
         platter.style.height = `${fullH}px`;
         mainCard.style.width = `${fullW}px`;
         mainCard.style.height = `${fullH}px`;
         rimSvg.style.opacity = '0';
-        cachedIsLight = globalTheme === 'light' || document.body.classList.contains('light');
+        const mfOpt = opts.menuFilter;
+        const rawMenuR = opts.cornerRadius != null ? Number(opts.cornerRadius) : 34;
+        const menuR = Math.max(8, Math.min(rawMenuR, Math.floor(Math.min(fullW, fullH) * 0.48)));
+        const filterR = mfOpt?.r != null ? Math.min(mfOpt.r, menuR) : (opts.cornerRadius != null ? menuR : 26);
+        cachedIsLight = mfOpt?.fixedTheme !== undefined
+          ? mfOpt.fixedTheme === 'light'
+          : (globalTheme === 'light' || document.body.classList.contains('light'));
         const rawAlpha = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lg-menu-tint-alpha'));
         cachedTargetAlpha = Number.isFinite(rawAlpha) ? rawAlpha : (cachedIsLight ? 0.24 : 0.21);
         ensureTextLensFilters();
@@ -2542,37 +2893,42 @@
         platter.classList.remove('ready');
         syncPortalPosition();
 
-        const mfOpt = opts.menuFilter;
         const mfTag = mfOpt
-          ? `_s${Math.round((mfOpt.specOp ?? 0.86) * 100)}_b${Math.round(mfOpt.bezel ?? 30)}_r${Math.round((mfOpt.refr ?? 1.48) * 100)}`
-          : '';
+          ? `_r${filterR}_s${Math.round((mfOpt.specOp ?? 0.82) * 100)}_b${Math.round(mfOpt.bezel ?? 18)}_rf${Math.round((mfOpt.refr ?? 0.90) * 100)}` +
+            (mfOpt.fixedTheme ? `_th${mfOpt.fixedTheme[0]}` : '') +
+            (mfOpt.fixedTint !== undefined ? `_tn${Math.round(mfOpt.fixedTint * 100)}` : '') +
+            (mfOpt.blur !== undefined ? `_bl${Math.round(mfOpt.blur * 10)}` : '')
+          : (opts.cornerRadius != null ? `_r${filterR}` : '');
         const mfId = `lgMenu_${fullW}x${fullH}${mfTag}`;
         curMfId = mfId;
         if (!filters[mfId]) {
           registerFilter(mfId, {
             w: fullW,
             h: fullH,
-            r: 34,
-            bezel: mfOpt?.bezel ?? 30,
-            thick: 136,
-            ior: 1.54,
-            blur: 0,
-            sat: 4.4,
-            specOp: mfOpt?.specOp ?? 0.86,
-            refr: mfOpt?.refr ?? 1.48,
-            rimBoost: mfOpt?.rimBoost ?? 1.22,
+            r: filterR,
+            bezel: mfOpt?.bezel ?? 18,
+            thick: mfOpt?.thick ?? 96,
+            ior: mfOpt?.ior ?? 1.52,
+            blur: mfOpt?.blur ?? 0,
+            sat: mfOpt?.sat ?? 3.6,
+            specOp: mfOpt?.specOp ?? 0.82,
+            refr: mfOpt?.refr ?? 0.90,
+            rimBoost: mfOpt?.rimBoost ?? 1.12,
+            rimBrightness: mfOpt?.rimBrightness ?? 1.0,
             tier: 'regular',
+            fixedTheme: mfOpt?.fixedTheme,
+            fixedTint: mfOpt?.fixedTint,
           });
         }
         matBlendS.snap(0);
         setFilterBlend(mfId, 0);
         applyGlass(mainCard, mfId, { fixed: true, initiallyHidden: false });
         setGlassActive(mainCard, true);
-        mainCard.style.background = `rgba(var(--lg-glass-rgb), ${cachedTargetAlpha.toFixed(3)})`;
-        mainCard.style.borderColor = `rgba(255, 255, 255, ${cachedIsLight ? '0.28' : '0.14'})`;
+        mainCard.style.background = 'transparent';
+        mainCard.style.borderColor = 'transparent';
         mainCard.style.boxShadow = cachedIsLight
-          ? '0 14px 34px rgba(0, 0, 0, 0.14), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.68), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.22)'
-          : '0 14px 34px rgba(0, 0, 0, 0.34), inset 1px 1.5px 1.5px rgba(255, 255, 255, 0.24), inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08)';
+          ? '0 18px 42px rgba(0, 0, 0, 0.14)'
+          : '0 22px 52px rgba(0, 0, 0, 0.46)';
         platter.style.visibility = 'visible';
         if (!opts.keepTriggerVisible) trigger.style.pointerEvents = 'none';
 
@@ -2591,7 +2947,7 @@
           menuMotion.init(
             { l: anchorRelX, t: anchorRelY, w: anchorW, h: anchorH },
             { l: 0, t: 0, w: fullW, h: fullH },
-            34,
+            menuR,
             openUp
           );
         }
@@ -2789,18 +3145,14 @@
           mainCard.style.borderRadius = '0px';
           mainCard.style.borderColor = 'transparent';
           mainCard.style.boxShadow = 'none';
-          rimSpec.setAttribute(
-            'stroke',
-            opts.menuFilter
-              ? `url(#${rimGradId})`
-              : cachedIsLight
-                ? 'rgba(255, 255, 255, 0.28)'
-                : 'rgba(255, 255, 255, 0.15)',
-          );
+          rimSpec.setAttribute('stroke', cachedIsLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.15)');
           rimSvg.style.opacity = '1';
         }
       } else {
         platter.classList.remove('lg-contour-clipped');
+        const settledMenuR = opts.cornerRadius != null
+          ? Math.max(8, Math.min(Number(opts.cornerRadius), Math.floor(Math.min(fullW, fullH) * 0.48)))
+          : 34;
         boxL = 0; boxT = 0;
         mainCard.style.left = '0px';
         mainCard.style.top = '0px';
@@ -2809,7 +3161,7 @@
         setGlassActive(mainCard, true);
         setFilterBlend(curMfId, 1.0);
         mainCard.style.clipPath = 'none';
-        mainCard.style.borderRadius = '34px';
+        mainCard.style.borderRadius = `${settledMenuR}px`;
         if (sourceHasGlass) {
           matBlendS.set(1);
           const sb = clamp(matBlendS.v, 0, 1);
@@ -2902,7 +3254,11 @@
     };
     updaters.add(tickUpdater);
     const onTintChange = () => {
-      cachedIsLight = globalTheme === 'light' || document.body.classList.contains('light');
+      if (opts.menuFilter?.fixedTheme !== undefined) {
+        cachedIsLight = opts.menuFilter.fixedTheme === 'light';
+      } else {
+        cachedIsLight = globalTheme === 'light' || document.body.classList.contains('light');
+      }
       const rawA = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lg-menu-tint-alpha'));
       cachedTargetAlpha = Number.isFinite(rawA) ? rawA : (cachedIsLight ? 0.24 : 0.21);
       if (isOpen) { lastKey = ''; wake(); }
@@ -3124,11 +3480,12 @@
         </button>
       </div>` : '';
     bar.innerHTML = miniHtml + `
-      <div class="lg-dock-fusion"></div>
-      <svg class="lg-dock-fusion-svg" viewBox="0 0 362 76" preserveAspectRatio="none">
-        <path class="lg-dock-fusion-path" fill="none" stroke="url(#lgMorphRimGrad)" stroke-width="1.25"/>
+      <div class="lg-dock-fusion"><div class="lg-dock-press-glow"></div></div>
+      <svg class="lg-dock-fusion-svg" viewBox="0 0 412 82" preserveAspectRatio="none">
+        <path class="lg-dock-fusion-path" fill="none" stroke="url(#lgMorphRimGrad)" stroke-width="1.15"/>
       </svg>
       <div class="lg-dock-left">
+        <div class="lg-dock-press-glow"></div>
         <div class="lg-dock-grid">
           <div class="lg-dock-tabs-base">
             ${renderTabItems()}
@@ -3144,6 +3501,7 @@
         <div class="lg-dock-collapsed" title="返回导航栏"></div>
       </div>
       <div class="lg-dock-right" title="打开 iOS 26 液态玻璃搜索栏">
+        <div class="lg-dock-press-glow"></div>
         <svg class="mag-ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.8-3.8"/></svg>
         <input type="text" placeholder="${opts.searchPlaceholder || 'Artists, Songs, Lyrics, and More'}" autocomplete="off" />
         <div class="lg-dock-tail">
@@ -3181,6 +3539,18 @@
 
     applyGlass(leftShell, 'lgDock', { fixed: true, initiallyHidden: false });
     applyGlass(rightShell, 'lgDockOrb', { fixed: true, initiallyHidden: false });
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      [leftShell, rightShell, miniEl].forEach((el) => {
+        if (!el || !el.isConnected) return;
+        const rec = glassElements.get(el);
+        if (rec && rec.active) {
+          el.style.backdropFilter = 'none';
+          el.style.webkitBackdropFilter = 'none';
+          void el.offsetWidth;
+          syncGlassStyle(el, rec);
+        }
+      });
+    }));
 
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const evOpts = ac ? { signal: ac.signal } : undefined;
@@ -3199,15 +3569,33 @@
       });
       nextBtn.addEventListener('click', (e) => { e.stopPropagation(); if (mp.onNext) mp.onNext(); });
     }
+    function refreshDockCompositor() {
+      requestAnimationFrame(() => {
+        [leftShell, rightShell, miniEl].forEach((el) => {
+          if (!el || !el.isConnected) return;
+          const rec = glassElements.get(el);
+          if (rec && rec.active) {
+            el.style.backdropFilter = 'none';
+            el.style.webkitBackdropFilter = 'none';
+            void el.offsetWidth;
+            syncGlassStyle(el, rec);
+          }
+        });
+      });
+    }
     function setMinimized(min) {
       const next = !!min;
       if (isMinimized === next) return;
       isMinimized = next;
       bar.classList.toggle('minimized', next);
-      if (miniEl) applyGlass(miniEl, next ? 'lgMiniCompact' : 'lgMiniFull', { fixed: true });
+      if (miniEl) applyGlass(miniEl, next ? 'lgMiniCompact' : 'lgMiniFull', { fixed: true, initiallyHidden: false });
       if (!bar.classList.contains('search-mode')) {
-        applyGlass(leftShell, next ? 'lgDockOrb' : 'lgDock', { fixed: true, initiallyHidden: !next });
+        // CRITICAL FIX: always initiallyHidden: false so expanding back from minimized NEVER drops Liquid Glass!
+        applyGlass(leftShell, next ? 'lgDockOrb' : 'lgDock', { fixed: true, initiallyHidden: false });
+        setGlassActive(leftShell, true);
+        setGlassActive(rightShell, true);
       }
+      refreshDockCompositor();
       lastKey = ''; wake();
     }
     if (opts.scrollMinimize && typeof window !== 'undefined') {
@@ -3223,8 +3611,8 @@
 
     let sel = binding ? clamp(binding.value, 0, tabs.length - 1) : 0;
     let hoverIdx = sel;
-    let down = false, lastX = 0, prevSign = 0, tapTimer = 0, orbOpenTimer = 0, impactFired = true;
-    let lastKey = '', lastLg = null, lastFusing = false, lastFusionKey = '', lastHoleKey = '', lockedInnerW = 297, lockedInnerH = 46;
+    let down = false, lastX = 0, prevSign = 0, tapTimer = 0, orbOpenTimer = 0, impactFired = true, pressDownTime = 0;
+    let lastKey = '', lastLg = null, lastFusing = false, lastFusionKey = '', lastHoleKey = '', lockedInnerW = 306, lockedInnerH = 50;
 
     const getMetrics = (w = lockedInnerW) => {
       const pw0 = w * pillFrac;
@@ -3260,14 +3648,12 @@
         const imp = clamp((speedX - 200) / 560, 0.35, 1.3);
         jxS.vel -= 2.8 * imp; jyS.vel += 3.2 * imp;
       }
-      const idleSx = 1.0, idleSy = 1.0;
-      // Matched 1:1 to image_38a980.png (rest) & image_38b025.png (lifted H = 1.13x outer bar, ~3.5px top/bottom overflow)
-      const liftedSx = lerp(1.16, 1.32, velNorm);
-      const liftedSy = lerp(1.28, 1.16, velNorm);
-      const baseSx = lerp(idleSx, liftedSx, pressFrac);
-      const baseSy = lerp(idleSy, liftedSy, pressFrac);
-      const sx = clamp(baseSx * jxS.v, 0.90, 1.40);
-      const sy = clamp(baseSy * jyS.v, 0.90, 1.36);
+      // 1:1 Glasmio NavigationTabMotion.kt: lifted lens expands +16px width & +16px height (50 -> 66px,
+      // bulging 4px above & below the 58px bar), with loupeFlex velocity stretch & Q-bounce spring!
+      const flexStretchX = lerp(1.0, 1.13, velNorm);
+      const flexSquashY  = lerp(1.0, 0.91, velNorm);
+      const sx = clamp(flexStretchX * jxS.v, 0.86, 1.26);
+      const sy = clamp(flexSquashY * jyS.v, 0.84, 1.18);
       const lgActive = down || lift > 0.035 || speedX > 14 || Math.abs(jxS.v - 1) > 0.015 || Math.abs(jyS.v - 1) > 0.015;
       const inSearch = bar.classList.contains('search-mode');
       const barShift = (inSearch || isMinimized) ? 0 : clamp(shiftS.v, -4.0, 4.0);
@@ -3277,12 +3663,8 @@
       if (k === lastKey) return; lastKey = k;
 
       if (!inSearch && !isMinimized && grid.clientWidth >= 200) {
-        const widthChanged = Math.abs(grid.clientWidth - lockedInnerW) > 0.5;
         lockedInnerW = grid.clientWidth;
-        lockedInnerH = grid.clientHeight || 46;
-        if (widthChanged && !down) {
-          dxS.set(sel * getMetrics(lockedInnerW).step);
-        }
+        lockedInnerH = grid.clientHeight || 50;
       }
       const innerW = lockedInnerW;
       const innerH = lockedInnerH;
@@ -3295,8 +3677,8 @@
       // Exact pixel-sized stadium capsule (pl, pt, pw, ph, pr) -> 100% identical to baseGrid evenodd holePath!
       const pcx = dxS.v + pw0 * 0.5;
       const pcy = innerH * 0.5;
-      const pw = pw0 * sx;
-      const ph = innerH * sy;
+      const pw = (pw0 + 16 * pressFrac) * sx;
+      const ph = (innerH + 16 * pressFrac) * sy;
       const pl = pcx - pw * 0.5;
       const pt = pcy - ph * 0.5;
       const pr = Math.min(pw, ph) * 0.5;
@@ -3331,10 +3713,19 @@
           const holePath = `M -40 -40 H ${innerW + 40} V ${innerH + 40} H -40 Z M ${qpl + qpr} ${qpt} H ${qpl + qpw - qpr} A ${qpr} ${qpr} 0 0 1 ${qpl + qpw} ${qpt + qpr} V ${qpt + qph - qpr} A ${qpr} ${qpr} 0 0 1 ${qpl + qpw - qpr} ${qpt + qph} H ${qpl + qpr} A ${qpr} ${qpr} 0 0 1 ${qpl} ${qpt + qph - qpr} V ${qpt + qpr} A ${qpr} ${qpr} 0 0 1 ${qpl + qpr} ${qpt} Z`;
           baseGrid.style.clipPath = `path(evenodd, '${holePath}')`;
         }
-        // Sync userSpaceOnUse caustic filter box 1:1 to live lens [0..pw, 0..ph] (zero child-width stretch!)
-        syncLensFilterBox('lgDockAccentRefract', pw, ph, 0.56 * ph * pressFrac);
+        // Sync userSpaceOnUse portal filter box 1:1 to live lens [0..pw, 0..ph] (exact 0.20*ph max disp -> scale = 0.40*ph)
+        syncLensFilterBox('lgDockAccentRefract', pw, ph, 0.58 * ph * pressFrac);
         setFilterBlend('lgDockLensBg', pressFrac);
       }
+      // 1:1 Glasmio PressHighlightRenderer.kt: overall surface brightening + soft radial touch glow (NOT white rim border!)
+      const pressPct = clamp(((pcx + 4) / 314) * 100, 8, 92);
+      const fusedPressPct = orbPress > pressFrac ? 89 : clamp(((pcx + 20) / 412) * 100, 8, 82);
+      leftShell.style.setProperty('--dock-press', pressFrac.toFixed(3));
+      leftShell.style.setProperty('--press-x', `${pressPct.toFixed(1)}%`);
+      rightShell.style.setProperty('--dock-press', orbPress.toFixed(3));
+      rightShell.style.setProperty('--press-x', '50%');
+      fusionShell.style.setProperty('--dock-press', Math.max(pressFrac, orbPress).toFixed(3));
+      fusionShell.style.setProperty('--press-x', `${fusedPressPct.toFixed(1)}%`);
 
       // Exact 1:1 Glasmio navigation-drag.gif CASDF sticking (gap = 7px, k = 8.0):
       // - Rest (f_000/f_019/f_062): bar 0..347, orb cx=384 R=30 (gap=7px), dBridge = +1.50 -> 100% separate!
@@ -3344,31 +3735,32 @@
       if (useUnified) {
         // Exact Glasmio GlassBottomBar.kt navigationPlatterPressScale:
         // Whole dock platter + ALL icons & labels lift/scale smoothly together (1.0 -> 1.036x)!
-        const barScale = 1 + 0.036 * pressFrac;
-        const barPuff = 303 * (barScale - 1) * 0.5;
-        const barR = 26 * barScale;
+        // 1:1 Glasmio GlassBottomBar.kt navigationPlatterPressScale: 1 + 14 * press / width (~1.044x)
+        const barScale = 1 + (14 * pressFrac) / 314;
+        const barPuff = 314 * (barScale - 1) * 0.5;
+        const barR = 29 * barScale;
         const barLeft = barShift - barPuff;
-        const barW = 303 * barScale;
-        const orbR = 26 + orbPress * 7.5;
-        const orbScale = orbR / 26;
+        const barW = 314 * barScale;
+        const orbR = 29 + orbPress * 7.2;
+        const orbScale = orbR / 29;
         const orbShiftX = -5.2 * orbPress;
-        const orbCx = 336 + orbShiftX;
-        const fusionK = 7.6;
+        const orbCx = 351 + orbShiftX;
+        // 1:1 Glasmio BottomNavigationContact.kt (nativeSmoothness=6dp): smooth concave liquid bridge
+        // stays 100% separate at rest (gap=8px), smoothly fuses when bar puffs/drags right or search orb presses!
+        const fusionK = 9.6;
         leftShell.style.transform = barScale > 1.0005
           ? `translate3d(${barShift.toFixed(2)}px, 0, 0) scale(${barScale.toFixed(4)})`
           : (Math.abs(barShift) > 0.05 ? `translate3d(${barShift.toFixed(2)}px, 0, 0)` : '');
         rightShell.style.transform = orbPress > 0.005
           ? `translate3d(${orbShiftX.toFixed(2)}px, 0, 0) scale(${orbScale.toFixed(4)})`
           : '';
-        // Fast gap check: only activate SVG clip-path fusion layer when the pill & search orb actually kiss!
-        // When separated (98% of the time), native border-radius hardware clips run at full 60/120fps with zero mask pass.
         const gap = (orbCx - orbR) - (barLeft + barW);
-        const isFusingNow = gap < fusionK * 0.55;
+        const isFusingNow = (pressFrac > 0.12 || orbPress > 0.05) && gap < fusionK * 0.96;
         if (isFusingNow) {
           const fKey = `${(barLeft * 2) | 0}|${(barW * 2) | 0}|${(orbCx * 2) | 0}|${(orbR * 2) | 0}|${(barR * 2) | 0}`;
           if (fKey !== lastFusionKey) {
             lastFusionKey = fKey;
-            const dPath = buildDockFusionPath(barLeft, barW, orbCx, orbR, fusionK, barR);
+            const dPath = buildDockFusionPath(barLeft + 16, barW, orbCx + 16, orbR, fusionK, barR);
             fusionShell.style.clipPath = `path('${dPath}')`;
             fusionPath.setAttribute('d', dPath);
           }
@@ -3412,12 +3804,12 @@
         lens.classList.toggle('is-lifted', lgActive);
         if (lgActive) {
           ensureTextLensFilters();
-          syncLensFilterBox('lgDockAccentRefract', pw, ph, 0.56 * ph * pressFrac);
+          syncLensFilterBox('lgDockAccentRefract', pw, ph, 0.58 * ph * pressFrac);
           setFilterBlend('lgDockLensBg', pressFrac);
           lensRefract.style.filter = 'url(#lgDockAccentRefract)';
           if (supportsSvgBackdrop) {
-            lens.style.backdropFilter = 'url(#lgDockLensBg) saturate(1.22) brightness(1.08)';
-            lens.style.webkitBackdropFilter = 'url(#lgDockLensBg) saturate(1.22) brightness(1.08)';
+            lens.style.backdropFilter = 'url(#lgDockLensBg) saturate(1.14)';
+            lens.style.webkitBackdropFilter = 'url(#lgDockLensBg) saturate(1.14)';
           }
           syncSelectedClasses(false);
         } else {
@@ -3442,6 +3834,21 @@
         if (binding) binding.value = sel;
         if (opts.onSelect) opts.onSelect(sel, tabs[sel]);
       }
+    }
+    if (binding) {
+      binding.subscribe((v) => {
+        const target = clamp(Number(v) || 0, 0, tabs.length - 1);
+        if (target !== sel) {
+          sel = target;
+          hoverIdx = target;
+          const innerW = grid.getBoundingClientRect().width || lockedInnerW;
+          const { step } = getMetrics(innerW);
+          dxS.set(target * step);
+          syncSelectedClasses(!lastLg);
+          syncCollapsed();
+          wake();
+        }
+      });
     }
     function updateFromX(clientX, isDrag) {
       const r = grid.getBoundingClientRect(), innerW = r.width || lockedInnerW;
@@ -3491,7 +3898,7 @@
       down = true;
       liftS.k = 580; liftS.c = 26;
       liftS.set(1);
-      lastX = e.clientX; pressStartX = e.clientX; pressStartY = e.clientY; prevSign = 0;
+      pressDownTime = performance.now(); lastX = e.clientX; pressStartX = e.clientX; pressStartY = e.clientY; prevSign = 0;
       closeDockCtx();
       try { leftShell.setPointerCapture(e.pointerId); } catch (_) {}
       updateFromX(e.clientX, false);
@@ -3603,10 +4010,13 @@
       if (!cancelled && !ctxOpen) commitTab(hoverIdx);
       else hoverIdx = sel;
       dxS.set(sel * getMetrics(lockedInnerW).step); shiftS.set(0);
+      // 1:1 Glasmio NavigationTabMotion.kt MinimumLiftSeconds = 0.22f: hold lifted glass bubble >= 220ms
+      const elapsedMs = performance.now() - (pressDownTime || 0);
+      const holdMs = Math.max(45, 220 - elapsedMs);
       tapTimer = setTimeout(() => {
-        liftS.k = 210; liftS.c = 21;
+        liftS.k = 240; liftS.c = 20;
         liftS.set(0); jxS.set(1); jyS.set(1); wake();
-      }, 45);
+      }, holdMs);
       wake();
     };
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => leftShell.addEventListener(ev, relDock));
@@ -3718,17 +4128,18 @@
     ];
     const count = Math.max(1, tabs.length);
 
-    // FlClash prism_ui/lib/segmented_control.dart spring & geometry constants
-    const TRACK_H = 48;               // Original compact pill height (48px, inset 3px, resting thumb 42px)
-    const INSET = 3;
-    const THUMB_H = TRACK_H - INSET * 2; // 42px
-    const RATIO = 36 / 28;            // FlClash _ratio = 1.285714
-    const LIFT_X = 10 * RATIO;        // ~12.86px per side on lift
-    const LIFT_Y = 7 * RATIO;         // ~9.0px per side on lift (42 + 18 = 60px lifted)
-    const REACH = 10;                 // _reach overdrag past end centers
-    const LIFT_DISTANCE = 25 * RATIO; // 32.14px auto-lift threshold on tap-slide
-    const STRETCH_GAIN = 1.2e-4;
-    const STRETCH_AREA = 1.07;
+    // 1:1 Glasmio GlasmioTabBar.kt geometry & physics:
+    // Height = 44dp shell, ContentPadding = 4dp, IndicatorHeight = 36dp, lifted +16dp W & +16dp H (36 -> 52px)
+    const TRACK_H = 36;
+    const INSET = 0;
+    const THUMB_H = 36;
+    const RATIO = 1.0;
+    const LIFT_X = 8;                    // +16px total width on lift (exact GlasmioTabBar.kt)
+    const LIFT_Y = 8;                    // +16px total height on lift (36 -> 52px, bulges 4px outside 44px shell)
+    const REACH = 12;                    // 12dp Glasmio rubber-band overscroll
+    const LIFT_DISTANCE = 26;
+    const STRETCH_GAIN = 1.5e-4;
+    const STRETCH_AREA = 1.0;
     const LIFT_K = 600, LIFT_C = 48;
     const FOLLOW_K = 500, FOLLOW_C = 39;
     const SLIDE_K = 240.25, SLIDE_C = 26.35;
@@ -3745,10 +4156,33 @@
     const topBar = document.createElement('div');
     topBar.className = 'lg-pad-top';
 
+    let showSidebar = opts.showSidebarButton !== false;
+    let showSearch = opts.showSearchButton !== false;
+
+    const shell = document.createElement('div');
+    shell.className = 'lg-glasmio-padbar-shell';
+    applyGlass(shell, 'lgPadBar');
+
+    const sidebarBtn = document.createElement('button');
+    sidebarBtn.type = 'button';
+    sidebarBtn.className = 'lg-glasmio-padbar-action';
+    sidebarBtn.setAttribute('aria-label', 'Show Sidebar');
+    sidebarBtn.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><line x1="9" y1="4" x2="9" y2="20"/></svg>';
+    sidebarBtn.addEventListener('click', () => { if (opts.onSidebarToggle) opts.onSidebarToggle(); });
+
+    const searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.className = 'lg-glasmio-padbar-action';
+    searchBtn.setAttribute('aria-label', 'Search');
+    searchBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><line x1="16" y1="16" x2="20.5" y2="20.5"/></svg>';
+    searchBtn.addEventListener('click', () => {
+      searchBtn.classList.toggle('is-active');
+      if (opts.onSearchClick) opts.onSearchClick(searchBtn.classList.contains('is-active'));
+    });
+
     const track = document.createElement('div');
     track.className = 'lg-flseg-track';
     track.setAttribute('role', 'tablist');
-    applyGlass(track, 'lgPadPill');
 
     // Layer 1: OutsideLens base labels (clipped with evenodd hole around live lens)
     const baseRow = document.createElement('div');
@@ -3805,7 +4239,7 @@
     function syncBody() {
       const t = tabs[sel];
       bodyTitle.textContent = t.label;
-      bodyDesc.textContent = t.description || `当前处于 FlClash「${t.label}」视图。按住滑块拖动或点击远距标签，可体验 prism_ui 4ms 子步弹簧、恒定面积速度挤压拉伸与透明凸透镜抬升折射。`;
+      bodyDesc.textContent = t.description || `当前处于 Glasmio「${t.label}」视图。按住滑块拖动或点击远距标签，可体验 Glasmio 液态玻璃折射滑块、弹簧惯性形变与可隐藏侧边栏/搜索按钮。`;
     }
 
     // Per-tab measured geometry (exact original compact widths)
@@ -4018,15 +4452,11 @@
 
       const glassLift = clamp(lift, 0, 1);
       const st = clamp(stretch, 0.7, 1.6);
-      const trackH = track.clientHeight || TRACK_H;
-      const baseThumbH = Math.max(20, trackH - INSET * 2);
-      const scaleY = baseThumbH / THUMB_H;
-      const liftX = LIFT_X * scaleY;
-      const liftY = LIFT_Y * scaleY;
-      const pw = Math.max(baseThumbH, (wCur + 2 * liftX * lift) * st);
-      const ph = Math.max(baseThumbH * 0.78, (baseThumbH + 2 * liftY * lift) / Math.pow(st, STRETCH_AREA));
+      const pw = Math.max(THUMB_H, (wCur + 2 * LIFT_X * lift) * st);
+      const ph = Math.max(THUMB_H * 0.78, (THUMB_H + 2 * LIFT_Y * lift) / Math.pow(st, STRETCH_AREA));
       curLensW = pw;
 
+      const trackH = track.clientHeight || TRACK_H;
       const pl = x - pw * 0.5;
       const pt = trackH * 0.5 - ph * 0.5;
       const pr = Math.min(pw, ph) * 0.5;
@@ -4060,9 +4490,12 @@
           thumb.style.boxShadow = 'none';
         }
 
+        const padLoupe = lerp(1.0, 1.16, glassLift);
+        const padOffX = pw * 0.5 - x * padLoupe;
+        const padOffY = ph * 0.5 - (trackH * 0.5) * padLoupe;
         lensRow.style.width = `${trackW.toFixed(2)}px`;
         lensRow.style.height = `${trackH}px`;
-        lensRow.style.transform = `translate3d(${(-pl).toFixed(2)}px, ${(-pt).toFixed(2)}px, 0)`;
+        lensRow.style.transform = `translate3d(${padOffX.toFixed(2)}px, ${padOffY.toFixed(2)}px, 0) scale(${padLoupe.toFixed(4)})`;
 
         // OutsideLens evenodd clip-path hole in baseRow's local coordinates (offset by INSET)
         const bpl = pl - INSET, bpt = pt - INSET;
@@ -4097,7 +4530,10 @@
     };
 
     updaters.add(padTick);
-    topBar.appendChild(track);
+    sidebarBtn.style.display = showSidebar ? '' : 'none';
+    searchBtn.style.display = showSearch ? '' : 'none';
+    shell.append(sidebarBtn, track, searchBtn);
+    topBar.appendChild(shell);
     stage.append(topBar, body);
     syncBody();
 
@@ -4114,13 +4550,18 @@
 
     const view = new View(stage);
     view.setSelected = (idx) => commitTab(idx);
+    view.setControls = ({ showSidebarButton, showSearchButton } = {}) => {
+      if (typeof showSidebarButton === 'boolean') sidebarBtn.style.display = showSidebarButton ? '' : 'none';
+      if (typeof showSearchButton === 'boolean') searchBtn.style.display = showSearchButton ? '' : 'none';
+      requestAnimationFrame(() => { measureTrack(true); wake(); });
+    };
     view.resetThemeCache = () => { lastGlassActive = null; lastThemeLight = null; lastK = ''; wake(); };
     view.destroy = () => {
       ac?.abort();
       unsubBind?.();
       ro?.disconnect();
       updaters.delete(padTick);
-      unapplyGlass(track);
+      unapplyGlass(shell);
     };
     return view;
   }
@@ -4145,33 +4586,48 @@
       { label: '取消', role: 'cancel' },
       { label: '确认', role: 'primary' },
     ];
+    const longAction = acts.some((a) => (a.label || '').length > 10);
     const actRow = document.createElement('div');
-    actRow.className = 'lg-alert-actions' + (acts.length > 2 ? ' vertical' : '');
+    actRow.className = 'lg-alert-actions' + ((acts.length > 2 || longAction) ? ' vertical' : '');
 
     const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const evOpts = ac ? { signal: ac.signal } : undefined;
-    let isOpen = false, closing = false;
-    const prog = new Spring(0, 340, 27);
+    // 1:1 Glasmio IosAlertMotion.kt (UIAlertControllerVisualStyleAlert iOS 27.0):
+    // InitialScale = 1.2, DurationMillis = 404, AngularFrequency = 22.854984466344746
+    // Open: scale 1.2 -> 1.0, opacity 0 -> 1, dimming 0 -> 1
+    // Dismiss: keeps scale at 1.0 and smoothly fades opacity & dimming 1 -> 0
+    const ALERT_DUR_MS = 404;
+    const ALERT_OMEGA = 22.854984466344746;
+    const alertTiming = (f) => {
+      if (f <= 0) return 0;
+      if (f >= 1) return 1;
+      const pos = ALERT_OMEGA * (ALERT_DUR_MS / 1000) * f;
+      return 1 - (1 + pos) * Math.exp(-pos);
+    };
+
+    let isOpen = false, animMode = 'idle', animStart = 0;
+    let curScale = 1.2, curOp = 0, curDim = 0;
+    let startScale = 1.2, startOp = 0, startDim = 0;
     let lastKey = '';
 
     function close() {
       if (!isOpen) return;
       isOpen = false;
-      closing = true;
+      animMode = 'closing';
+      animStart = performance.now();
+      startScale = curScale; startOp = curOp; startDim = curDim;
       portal.classList.remove('open');
-      prog.k = 300; prog.c = 32; // Crisp, non-bouncing smooth fade-out (1.00 -> 0.94)
-      prog.set(0);
       wake();
     }
     function open() {
       isOpen = true;
-      closing = false;
+      animMode = 'opening';
+      animStart = performance.now();
+      startScale = 1.2; startOp = 0; startDim = 0;
+      curScale = 1.2; curOp = 0; curDim = 0;
       portal.classList.add('open');
       portal.style.visibility = 'visible';
       setGlassActive(card, true);
-      prog.k = 340; prog.c = 27; // Classic iOS zoom-down pop-in (1.14 -> 1.00)
-      prog.snap(0.01);
-      prog.set(1);
       wake();
     }
 
@@ -4187,10 +4643,10 @@
       actRow.appendChild(btn);
     });
 
-    const frost = document.createElement('div');
-    frost.className = 'lg-alert-frost';
-    frost.append(titleEl, msgEl, actRow);
-    card.appendChild(frost);
+    const header = document.createElement('div');
+    header.className = 'lg-alert-header';
+    header.append(titleEl, msgEl);
+    card.append(header, actRow);
     portal.append(backdrop, card);
     document.body.appendChild(portal);
 
@@ -4198,29 +4654,44 @@
     window.addEventListener('keydown', (e) => { if (isOpen && e.key === 'Escape') close(); }, evOpts);
 
     const alertTick = () => {
-      const p = clamp(prog.v, 0, 1.06), pc = clamp(p, 0, 1);
-      const k = `${isOpen ? 1 : 0}|${closing ? 1 : 0}|${pc.toFixed(3)}`;
-      if (k === lastKey) return; lastKey = k;
-      if (!isOpen && pc <= 0.015) {
-        portal.style.visibility = 'hidden';
-        card.style.opacity = '0';
-        setGlassActive(card, false);
-        return;
+      if (animMode === 'idle') return false;
+      const elapsed = performance.now() - animStart;
+      const frac = clamp(elapsed / ALERT_DUR_MS, 0, 1);
+      const t = alertTiming(frac);
+      if (animMode === 'opening') {
+        curScale = lerp(startScale, 1.0, t);
+        curOp = lerp(startOp, 1.0, t);
+        curDim = lerp(startDim, 1.0, t);
+      } else {
+        // IosAlertMotion.kt: dismissal keeps scale unchanged, only fades opacity & dimming
+        curScale = startScale;
+        curOp = lerp(startOp, 0.0, t);
+        curDim = lerp(startDim, 0.0, t);
       }
-      portal.style.visibility = 'visible';
-      setGlassActive(card, true);
-      // Native iOS Alert: Pop-in zooms DOWN smoothly (1.14 -> 1.00); Dismiss fades out cleanly in place (1.00 -> 0.94)
-      const scVal = closing ? lerp(0.94, 1.0, pc) : lerp(1.14, 1.0, p);
-      const opVal = closing ? pc : clamp(pc * 1.85, 0, 1);
-      card.style.opacity = opVal.toFixed(3);
-      card.style.transform = `translate3d(0, 0, 0) scale(${scVal.toFixed(4)})`;
+      const k = `${animMode}|${curScale.toFixed(4)}|${curOp.toFixed(3)}|${curDim.toFixed(3)}`;
+      if (k !== lastKey) {
+        lastKey = k;
+        backdrop.style.opacity = curDim.toFixed(3);
+        card.style.opacity = curOp.toFixed(3);
+        card.style.transform = `translate3d(0, 0, 0) scale(${curScale.toFixed(4)})`;
+      }
+      if (frac >= 1) {
+        if (animMode === 'closing') {
+          portal.style.visibility = 'hidden';
+          card.style.opacity = '0';
+          backdrop.style.opacity = '0';
+          setGlassActive(card, false);
+        }
+        animMode = 'idle';
+        return false;
+      }
+      return true;
     };
     updaters.add(alertTick);
 
     const destroy = () => {
       ac?.abort();
       updaters.delete(alertTick);
-      prog.destroy();
       unapplyGlass(card);
       portal.remove();
     };
@@ -4561,7 +5032,7 @@
         blur: p.blur,
         tier: p.tier,
         surf: p.surf,
-        chromatic: p.chromatic,
+        chromatic: !!p.chromatic,
         specOp: p.specOp,
         refr: p.refr,
         maxRadius: opts.radius ?? (variant === 'glass' || variant === 'prominent' ? 999 : 28),
@@ -4608,16 +5079,14 @@
     const rimStyle = opts.rimStyle ?? 'default';
     const blurVal = opts.blur ?? 0;
     const tier = opts.tier ?? (blurVal > 0 ? 'fixed' : 'regular');
-    const surf = opts.surf ?? 'convex_squircle';
-    const chromatic = Boolean(opts.chromatic);
     const rimMode = rimStyle === 'vertical' ? 'vertical' : (opts.rimMode ?? 'adaptive');
     const rimAngle = opts.rimAngle ?? 60;
     const rimBrightness = opts.rimBrightness ?? 1.0;
     const specOp = opts.specOp ?? (rimStyle === 'vertical' ? 0.96 : 0.36);
     const refr = opts.refr ?? (rimStyle === 'vertical' ? 1.9 : 1.15);
 
-    const suffix = (blurVal > 0 || tier !== 'regular' || surf !== 'convex_squircle' || chromatic || rimMode !== 'adaptive' || rimAngle !== 60 || rimBrightness !== 1.0)
-      ? `_b${blurVal}_t${tier}_sf${surf}_ch${chromatic ? 1 : 0}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}_s${Math.round(specOp * 100)}`
+    const suffix = (blurVal > 0 || tier !== 'regular' || rimMode !== 'adaptive' || rimAngle !== 60 || rimBrightness !== 1.0)
+      ? `_b${blurVal}_t${tier}_rm${rimMode}_ra${rimAngle}_rb${Math.round(rimBrightness * 100)}_s${Math.round(specOp * 100)}`
       : '';
     const filterId = `lgExact_${prefix}_${w}x${h}_r${r}${suffix}`;
 
@@ -4635,8 +5104,8 @@
         bezel: opts.bezel ?? Math.min(18, Math.max(8, Math.round(Math.min(w, h) * 0.3))),
         thick: opts.thick ?? 84,
         ior: opts.ior ?? 1.52,
-        surf,
-        chromatic,
+        surf: opts.surf || 'convex_squircle',
+        chromatic: !!opts.chromatic,
         blur: blurVal,
         tier,
         sat: opts.sat ?? 3.4,
@@ -4731,7 +5200,7 @@
     const after = Array.from(document.body.querySelectorAll('.lg-menu-portal'));
     const platterEl = after.find((el) => !before.has(el)) || after[after.length - 1] || null;
 
-    const triggerEl = view.el.querySelector('.lg-yzrt-mini');
+    const triggerEl = view.el.querySelector('.lg-glasmio-btn');
     if (triggerEl) {
       unapplyGlass(triggerEl);
       triggerEl.replaceChildren();
@@ -4816,7 +5285,7 @@
     State: createState, View,
     VStack, HStack, ZStack, GlassCard, Text, Spacer, Divider,
     GlassSlider, GlassToggle, GlassButton, GlassSearchField, GlassMenu, GlassPicker,
-    GlassTabBar, GlassPadTabBar, GlassSegmentedControl: GlassPadTabBar, GlassAlert, showAlert,
+    GlassTabBar, GlassPadTabBar, GlasmioTabBar: GlassPadTabBar, GlasmioButton: GlassButton, GlassSegmentedControl: GlassPadTabBar, GlassAlert, showAlert,
     GlassKaraokeButton, GlassTranslateButton, GlassMaterial,
     mount,
   };

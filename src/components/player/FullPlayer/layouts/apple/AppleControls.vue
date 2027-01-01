@@ -434,7 +434,7 @@ const {
       </span>
     </div>
 
-    <!-- 进度与音质（按统一 --apple-u 等比缩放，确保 Windows 100%–200% 高 DPI 与窄高横屏保持一致间距占比） -->
+    <!-- 进度与音质（纵向间距按 vh 锁定与正版 iPadOS 一致，横向与字号按 --apple-u 自适应） -->
     <div
       v-if="!props.headerOnly"
       :class="
@@ -442,7 +442,7 @@ const {
           ? !props.controlsOnly
             ? 'mt-[clamp(22px,3.3vh,36px)]'
             : ''
-          : 'mt-[clamp(6px,calc(var(--apple-u,1vh)*1.95),22px)]'
+          : 'mt-[clamp(10px,2.3vh,26px)]'
       "
     >
       <SSlider
@@ -463,8 +463,8 @@ const {
         class="grid grid-cols-[1fr_auto_1fr] items-center"
         :class="
           props.portrait
-            ? 'min-h-[18px] mt-[clamp(5px,0.75vh,8px)]'
-            : 'min-h-[clamp(12px,calc(var(--apple-u,1vh)*1.95),22px)] mt-[clamp(2px,calc(var(--apple-u,1vh)*0.68),8px)]'
+            ? 'min-h-[22px] mt-[clamp(5px,0.75vh,8px)]'
+            : 'min-h-[clamp(16px,calc(var(--apple-u,1vh)*2.72),30px)] mt-[clamp(3px,0.72vh,8px)]'
         "
       >
         <span
@@ -483,14 +483,12 @@ const {
           v-if="
             (showQualityBadge && (!props.controlsOnly || props.showQuality)) || status.transitioning
           "
-          class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em]"
+          class="inline-grid place-items-center leading-none transition-colors duration-200 tracking-[0.01em] bg-transparent p-0"
           :class="[
             props.portrait
               ? 'text-[clamp(11.5px,min(2.9vw,1.32vh),14px)] font-medium'
               : 'text-[clamp(9px,calc(var(--apple-u,1vh)*1.48),16px)] font-medium',
-            status.transitioning
-              ? 'overflow-hidden cursor-default px-[6px] py-[2px] rounded-[4px]'
-              : 'cursor-pointer bg-transparent p-0',
+            status.transitioning ? 'cursor-default overflow-visible' : 'cursor-pointer',
           ]"
           @click="!status.transitioning && (status.audioInfoOpen = true)"
         >
@@ -506,7 +504,7 @@ const {
                   :class="atmosGlowActive ? 'is-glowing' : ''"
                 >
                   <IconSpDolbyAtmos
-                    class="apple-vibrant-badge apple-atmos-svg block shrink-0 text-white/[0.50]"
+                    class="apple-vibrant-badge apple-atmos-svg block shrink-0 text-white/[0.56]"
                     :class="
                       props.portrait ? 'apple-atmos-svg--portrait' : 'apple-atmos-svg--landscape'
                     "
@@ -520,11 +518,11 @@ const {
                 :alt="getPlayerQualityLabel(quality)"
                 decoding="async"
                 draggable="false"
-                class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none opacity-[0.82]"
+                class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none opacity-[0.95]"
                 :class="
                   props.portrait
-                    ? 'h-[clamp(17px,min(4.6vw,2.05vh),23px)]'
-                    : 'h-[clamp(11px,calc(var(--apple-u,1vh)*2.12),23px)]'
+                    ? 'h-[clamp(21px,min(5.6vw,2.52vh),28px)]'
+                    : 'h-[clamp(16px,calc(var(--apple-u,1vh)*2.72),30px)]'
                 "
               />
             </template>
@@ -615,10 +613,10 @@ const {
       </div>
     </div>
 
-    <!-- 横屏播放控制（按 --apple-u 等比缩放，跨比例与高 DPI 保持主次体量与内收边距一致） -->
+    <!-- 横屏播放控制（按 --apple-u 等比缩放，纵向间距按 vh 锁定对齐 iPadOS） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(4px,calc(var(--apple-u,1vh)*1.15),14px)] px-[clamp(3px,0.45vw,8px)] flex items-center justify-between text-white"
+      class="mt-[clamp(6px,1.5vh,16px)] px-[clamp(3px,0.45vw,8px)] flex items-center justify-between text-white"
     >
       <SButton
         type="cover"
@@ -716,7 +714,7 @@ const {
       </SButton>
     </div>
 
-    <!-- 音量（外框与上方进度条 100% 等宽齐平，按 --apple-u 保持与暂停键及隔空投送间隙匀称） -->
+    <!-- 音量（外框与上方进度条 100% 等宽齐平，纵向间距按 vh 保持与暂停键及隔空投送间隙匀称） -->
     <div
       v-if="!props.headerOnly"
       class="w-full flex items-center"
@@ -726,7 +724,7 @@ const {
               props.controlsOnly && !props.spread ? '' : 'mb-[clamp(2px,0.4vh,5px)]',
               'gap-[clamp(9px,2.4vw,13px)]',
             ]
-          : 'mt-[clamp(10px,calc(var(--apple-u,1vh)*4.1),44px)] gap-[clamp(8px,1.5vw,20px)]'
+          : 'mt-[clamp(16px,4.5vh,48px)] gap-[clamp(8px,1.5vw,20px)]'
       "
     >
       <IconSpAmSpeaker
@@ -807,6 +805,54 @@ const {
   background-color: rgba(255, 255, 255, var(--apple-slider-fill-active-alpha, 0.39)) !important;
 }
 
+/* 对标正版 iOS 26 / iPadOS 26 Apple Music AutoMix 激活态：仅已播放段切换为纯净高亮白并环绕柔和外发光晕，未播轨道保持低调半透明 */
+.apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    #ffffff 42%,
+    #ffffff 58%,
+    rgba(255, 255, 255, 0.88) 100%
+  );
+  background-size: 220% 100%;
+  mix-blend-mode: normal;
+  animation: apple-automix-bar-sweep 2.2s ease-in-out infinite;
+}
+
+.apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill-glow {
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.92))
+    drop-shadow(0 0 11px rgba(255, 255, 255, 0.56)) drop-shadow(0 0 22px rgba(255, 255, 255, 0.24));
+  animation: apple-automix-bar-bloom 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes apple-automix-bar-sweep {
+  0% {
+    background-position: 120% center;
+  }
+  100% {
+    background-position: -120% center;
+  }
+}
+
+@keyframes apple-automix-bar-bloom {
+  from {
+    filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.86))
+      drop-shadow(0 0 10px rgba(255, 255, 255, 0.48)) drop-shadow(0 0 20px rgba(255, 255, 255, 0.2));
+  }
+  to {
+    filter: drop-shadow(0 0 6px rgba(255, 255, 255, 1))
+      drop-shadow(0 0 15px rgba(255, 255, 255, 0.68)) drop-shadow(0 0 28px rgba(255, 255, 255, 0.3));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill,
+  .apple-cover-slider--progress.s-slider.s-slider--glow .s-slider-fill-glow {
+    animation: none;
+  }
+}
+
 /* 横屏轨道厚度随 vh 自适应，对齐正版 iPadOS（进度条 ~0.92vh，音量条 ~0.78vh） */
 .apple-cover-slider--landscape.apple-cover-slider--progress.s-slider .s-slider-track {
   height: clamp(6px, 0.92vh, 9.5px) !important;
@@ -859,16 +905,16 @@ const {
   color: rgba(255, 255, 255, 0.42);
 }
 
-/* 杜比全景声 SVG 锁定 191.2:26.2（7.2977:1）原生比例并补偿 y 降部垂直偏移，对齐正版 Apple Music 清晰字重 */
+/* 杜比全景声 SVG 锁定 191.2:26.2（7.2977:1）原生比例并补偿 y 降部垂直偏移，对齐正版 Apple Music 字高与字重 */
 .apple-atmos-svg--landscape {
-  --atmos-h: clamp(9px, calc(var(--apple-u, 1vh) * 1.55), 17px);
+  --atmos-h: clamp(11.5px, calc(var(--apple-u, 1vh) * 1.78), 20px);
   height: var(--atmos-h);
   width: calc(var(--atmos-h) * 7.2977);
   transform: translateY(calc(var(--atmos-h) * 0.1));
 }
 
 .apple-atmos-svg--portrait {
-  --atmos-h: clamp(12px, min(3.25vw, 1.48vh), 16px);
+  --atmos-h: clamp(13px, min(3.45vw, 1.56vh), 17.5px);
   height: var(--atmos-h);
   width: calc(var(--atmos-h) * 7.2977);
   transform: translateY(calc(var(--atmos-h) * 0.1));
@@ -960,31 +1006,43 @@ const {
   line-height: 1;
 }
 
+/* 对标正版 Apple Music AutoMix 混音文字：无底托纯字、自左向右纯净白光流扫并带柔和光晕 */
 .apple-transition-shine {
+  display: inline-block;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
   color: transparent;
-  background: linear-gradient(
-    100deg,
-    rgb(var(--s-cover) / 0.6) 40%,
-    rgb(var(--s-cover)) 50%,
-    rgb(var(--s-cover) / 0.6) 60%
+  -webkit-text-fill-color: transparent;
+  background-image: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0.54) 20%,
+    rgba(255, 255, 255, 1) 46%,
+    rgba(255, 255, 255, 1) 55%,
+    rgba(255, 255, 255, 0.54) 80%
   );
-  background-size: 200% 100%;
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
   background-clip: text;
-  animation: apple-transition-shine 1.4s linear infinite;
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.52))
+    drop-shadow(0 0 14px rgba(255, 255, 255, 0.22));
+  animation: apple-transition-shine 2.1s ease-in-out infinite;
+  -webkit-font-smoothing: antialiased;
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;
     background: none;
-    color: rgb(var(--s-cover));
+    -webkit-text-fill-color: rgba(255, 255, 255, 0.92);
+    color: rgba(255, 255, 255, 0.92);
   }
 }
 
 @keyframes apple-transition-shine {
-  from {
-    background-position: 100% center;
+  0% {
+    background-position: 115% center;
   }
-  to {
-    background-position: -100% center;
+  100% {
+    background-position: -115% center;
   }
 }
 </style>

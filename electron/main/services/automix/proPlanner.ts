@@ -332,21 +332,19 @@ const summarizeProfile = (profile: AutoMixProfile): ProTrackSummary => {
 };
 
 /**
- * 计算交接段的声部分离窗口：只覆盖真正发生声部换手的重叠段，前后各留 200ms，
- * 并约束在 worker 的 2–24 秒窗口范围内；超界时返回空回退零模型分频
+ * 计算交接段的声部分离窗口：覆盖声部包络实际发生变化的源时间区间（包络到达稳态后
+ * 各路增益相等或归零，干声残差与模型声部权重差为 0，无需模型声部），前后各留 150ms
+ * 余量（容纳 StemWindow 自身 100ms 边缘淡化），并约束在 worker 的 2–24 秒窗口范围内；
+ * 超界时返回空回退零模型分频
  * @param tracks - 两路音源范围
- * @param outStartMs - 当前曲重叠起点（绝对毫秒）
- * @param inStartMs - 下一曲入口（绝对毫秒）
- * @param durationMs - 重叠乐句时长
- * @param outgoingRate - 当前曲变速倍率
+ * @param outgoingSpan - 当前曲需要模型声部的绝对毫秒区间
+ * @param incomingSpan - 下一曲需要模型声部的绝对毫秒区间
  * @returns 两路分离窗口或空
  */
 const separationRanges = (
   tracks: AnalysisTrack[],
-  outStartMs: number,
-  inStartMs: number,
-  durationMs: number,
-  outgoingRate: number,
+  outgoingSpan: { startMs: number; endMs: number },
+  incomingSpan: { startMs: number; endMs: number },
 ): { startMs: number; endMs: number }[] | null => {
   const build = (
     track: AnalysisTrack,
@@ -355,8 +353,8 @@ const separationRanges = (
   ): { startMs: number; endMs: number } | null => {
     const limitStart = track.startMs;
     const limitEnd = track.endMs ?? Number.POSITIVE_INFINITY;
-    let start = Math.max(limitStart, startMs - 200);
-    let end = Math.min(limitEnd, endMs + 200);
+    let start = Math.max(limitStart, startMs - 150);
+    let end = Math.min(limitEnd, endMs + 150);
     if (end - start < 2000) {
       const mid = (start + end) / 2;
       start = Math.max(limitStart, mid - 1000);
@@ -365,8 +363,8 @@ const separationRanges = (
     if (end - start < 2000 || end - start > MAX_SEPARATION_MS) return null;
     return { startMs: Math.round(start), endMs: Math.round(end) };
   };
-  const outgoing = build(tracks[0], outStartMs, outStartMs + durationMs * outgoingRate);
-  const incoming = build(tracks[1], inStartMs, inStartMs + durationMs);
+  const outgoing = build(tracks[0], outgoingSpan.startMs, outgoingSpan.endMs);
+  const incoming = build(tracks[1], incomingSpan.startMs, incomingSpan.endMs);
   return outgoing && incoming ? [outgoing, incoming] : null;
 };
 
@@ -505,13 +503,17 @@ const deterministicHash01 = (seed: number): number => {
 
 /**
  * 按 AutoMix Pro Section 6 & 6.2 声部错开交接规格生成 8 条声部包络（鼓/贝斯/人声/伴奏 × 淡出/淡入）
- * 当前曲四个声部均从各自换手起点持续释放至乐句末尾（endTime），杜绝中段“只剩 other 层”的抽空感
+ * 设计原则（结合 iOS 26 早融合与 iOS 27 分层换手）：
+ * 1. 下一曲伴奏与鼓从重叠第 0ms 即开始平滑叠入，杜绝前十几秒“听不出混音”；
+ * 2. 每一对（A 出 / B 入）区间成对靠近且共享终点窗口，避免引擎 hypot 归一化把先到 1 的一侧压出凹陷；
+ * 3. 换手顺序：伴奏与鼓先融合 → 贝斯错拍交接 → 人声在 1 小节级窗内接力（handoff 留小呼吸口防调性冲突）；
+ * 4. 所有 B 包络在 overlap 结束前到达 1、所有 A 包络在 overlap 结束前归零，保证 endTime 提交切歌零跳变。
  * @param strategy - 交接策略（phrase / handoff / bridge）
  * @param durationMs - 重叠乐句时长（毫秒）
  * @param beatPeriodMs - 对齐拍周期（毫秒）
  * @param incoming - 下一曲结构摘要
  * @param inStartMs - 下一曲切入点（毫秒）
- * @returns 8 条严格有界的声部包络
+ * @returns 8 条严格有界的声部包络（相对重叠起点，未含前导窗偏移）
  */
 const buildProEnvelopes = (
   strategy: AutoMixPlan["strategy"],
@@ -522,63 +524,58 @@ const buildProEnvelopes = (
 ): AutoMixEnvelope[] => {
   const beat = Math.min(950, Math.max(260, beatPeriodMs));
   const bar = beat * 4;
+  const finish = (spans: [number, number][]): AutoMixEnvelope[] =>
+    spans.map(([startMs, endMs]) => clampEnvelope(startMs, endMs, durationMs));
+
   if (strategy === "bridge") {
-    const target = durationMs * 0.45;
-    const swap =
-      incoming.downbeats
-        .map((t) => t - inStartMs)
-        .filter((t) => t >= durationMs * 0.3 && t <= durationMs * 0.6)
-        .sort((a, b) => Math.abs(a - target) - Math.abs(b - target))[0] ?? target;
-    const rhythmIn = clampEnvelope(swap - 125, swap + 125, durationMs);
-    const vocalsIn = clampEnvelope(swap, swap + 600, durationMs);
-    return [
-      clampEnvelope(swap - 125, durationMs, durationMs),
-      clampEnvelope(swap - 125, durationMs, durationMs),
-      clampEnvelope(swap, durationMs, durationMs),
-      clampEnvelope(durationMs * 0.35, durationMs, durationMs),
-      rhythmIn,
-      rhythmIn,
-      vocalsIn,
-      clampEnvelope(0, durationMs * 0.6, durationMs),
-    ];
+    // 特效/不兼容桥接：取代原先 250ms 鼓弹入与 600ms 人声弹入，全部改为秒级平滑曲线
+    return finish([
+      [durationMs * 0.2, durationMs * 0.64],
+      [durationMs * 0.28, durationMs * 0.7],
+      [durationMs * 0.36, durationMs * 0.86],
+      [durationMs * 0.08, durationMs * 0.88],
+      [durationMs * 0.04, durationMs * 0.5],
+      [durationMs * 0.16, durationMs * 0.56],
+      [durationMs * 0.3, durationMs * 0.84],
+      [0, durationMs * 0.44],
+    ]);
   }
 
-  const target = Math.max(durationMs * 0.4, durationMs - bar * 2.5);
-  const swaps = incoming.downbeats
+  const isPhrase = strategy === "phrase";
+  const target = durationMs * (isPhrase ? 0.4 : 0.35);
+  const lower = durationMs * (isPhrase ? 0.28 : 0.24);
+  const upper = durationMs * (isPhrase ? 0.52 : 0.44);
+  const candidates = incoming.downbeats
     .map((t) => t - inStartMs)
-    .filter((t) => t >= beat && t <= durationMs * 0.65);
-  const drumAt = swaps.length
-    ? swaps.reduce((best, t) => (Math.abs(t - target) < Math.abs(best - target) ? t : best))
-    : Math.min(durationMs * 0.62, Math.max(durationMs * 0.38, target));
-  const bassAt = Math.min(durationMs * 0.8, drumAt + bar);
-  const width = Math.min(400, beat / 2);
-  const bassOutStart = Math.max(0, bassAt - Math.max(width, beat * 0.9));
-  const bassInEnd = Math.min(durationMs, bassAt + Math.max(width, beat * 0.9));
+    .filter((t) => t >= lower && t <= upper);
+  const drumAt = candidates.length
+    ? candidates.reduce((best, t) => (Math.abs(t - target) < Math.abs(best - target) ? t : best))
+    : target;
+  const bassAt = Math.min(durationMs * 0.54, drumAt + bar * 0.45);
+  const vocalAt = Math.min(
+    durationMs * (isPhrase ? 0.62 : 0.58),
+    drumAt + bar * (isPhrase ? 0.95 : 0.85),
+  );
+  const vocalInStart = isPhrase ? vocalAt - bar * 0.45 : vocalAt - bar * 0.1;
 
-  const envelopes: AutoMixEnvelope[] = [
-    // 当前曲鼓：自 drum_at - width/2 持续 cos 释放至乐句末尾
-    clampEnvelope(drumAt - width / 2, durationMs, durationMs),
-    // 当前曲贝斯：自 bass_at - max(width, 0.9 beat) 持续 cos^1.2 释放至乐句末尾
-    clampEnvelope(bassOutStart, durationMs, durationMs),
-    // 当前曲人声：自 drum_at 持续 cos 释放至乐句末尾
-    clampEnvelope(drumAt, durationMs, durationMs),
-    // 当前曲伴奏：自 drum_at - 1.4 bar 持续释放至乐句末尾
-    clampEnvelope(drumAt - bar * 1.4, durationMs, durationMs),
-    // 下一曲鼓：提前 2 小节 sin² 叠入（底鼓由 150Hz KickSplit 在 drum_at 互补换手）
-    clampEnvelope(drumAt - bar * 2, drumAt + width / 2, durationMs),
-    // 下一曲贝斯：比鼓晚 1 小节切入
-    clampEnvelope(bassAt - width * 0.25, bassInEnd, durationMs),
-    // 下一曲人声：与旧曲人声留出 450ms 呼吸间隙
-    clampEnvelope(Math.min(durationMs - 200, drumAt + bar / 2), drumAt + bar / 2 + 450, durationMs),
-    // 下一曲伴奏
-    clampEnvelope(0, drumAt + bar, durationMs),
-  ];
-
-  if (strategy === "handoff") {
-    envelopes[3] = clampEnvelope(bassAt - beat, durationMs, durationMs);
-    envelopes[7] = clampEnvelope(bassAt - beat, bassAt + beat, durationMs);
-  }
-  return envelopes;
+  return finish([
+    // 当前曲鼓：重叠中段平滑退出（约 1 小节窗）
+    [drumAt - bar * 0.35, Math.min(durationMs * 0.78, drumAt + bar * 0.6)],
+    // 当前曲贝斯：紧随鼓之后释放
+    [drumAt + bar * 0.1, Math.min(durationMs * 0.8, bassAt + bar * 0.55)],
+    // 当前曲人声：在 vocalAt 前后柔和淡出，到 overlap 前已归零
+    [vocalAt - bar * 0.55, Math.min(durationMs * 0.86, vocalAt + bar * 0.55)],
+    // 当前曲伴奏：长缓退托底，避免中段只剩 other 或尾端突然抽空
+    [durationMs * 0.08, durationMs * 0.88],
+    // 下一曲鼓：从重叠起点平滑渐入，快速融入原曲节拍网格
+    [0, drumAt + bar * 0.3],
+    // 下一曲贝斯：与 A 贝斯错拍交叠
+    [Math.max(0, drumAt - bar * 0.3), Math.min(durationMs * 0.74, bassAt + bar * 0.4)],
+    // 下一曲人声：phrase 轻微叠合接力；handoff 留出小呼吸口避免不同调人声相撞
+    [vocalInStart, Math.min(durationMs * 0.9, vocalAt + bar * (isPhrase ? 0.65 : 0.85))],
+    // 下一曲伴奏：从头缓入并尽早到达满电平
+    [0, Math.min(durationMs * 0.5, drumAt + bar * 0.8)],
+  ]);
 };
 
 /**
@@ -602,18 +599,25 @@ export const planAutoMixPro = async (
   options: AutoMixProOptions = {},
 ): Promise<AutoMixPlan | undefined> => {
   const preset = resolveAutoMixProPreset(presetId);
+  const modelStartAt = performance.now();
+  let beatMs = 0;
+  let stemsMs = 0;
   let summaries: ProTrackSummary[] | null = null;
   let models = { beat: false, stems: false };
   if (options.useModels) {
     const components = await getAutoMixComponentStatus();
     if (components.models.every((model) => model.state === "ready")) {
-      const profiles = await analyzeAutoMixTracks(tracks, signal).catch((error) => {
-        if (!signal.aborted) {
-          playerLog.warn("AutoMix Pro 节拍模型分析失败，回退纯 DSP 节拍网格", error);
-        }
-        return null;
-      });
+      const beatStartAt = performance.now();
+      const profiles = await analyzeAutoMixTracks(tracks, signal, { compactBeats: true }).catch(
+        (error) => {
+          if (!signal.aborted) {
+            playerLog.warn("AutoMix Pro 节拍模型分析失败，回退纯 DSP 节拍网格", error);
+          }
+          return null;
+        },
+      );
       if (profiles) {
+        beatMs = performance.now() - beatStartAt;
         summaries = profiles.map(summarizeProfile);
         models.beat = true;
       }
@@ -637,7 +641,7 @@ export const planAutoMixPro = async (
   const inRef = Math.max(0.01, inSorted[Math.floor(inSorted.length * 0.8)] ?? 0.05);
   let activeInMs = rawEntryMs;
   for (let i = 0; i + 2 < incoming.levels.length; i++) {
-    if (incoming.levels[i] >= inRef * 0.24 && incoming.levels[i + 1] >= inRef * 0.2) {
+    if (incoming.levels[i] >= inRef * 0.1 && incoming.levels[i + 1] >= inRef * 0.09) {
       activeInMs = Math.max(rawEntryMs, incoming.startMs + i * 100);
       break;
     }
@@ -782,11 +786,28 @@ export const planAutoMixPro = async (
     strategy = "bridge";
   }
 
+  // 声部包络只依赖策略、时长、拍长与下一曲重拍，提前算出以精确限定 Demucs 分离区间：
+  // 覆盖两曲全部非稳态声部增益区间，避免换手途中由模型声部掉回分频器造成音色跳变
+  const rawEnvelopes = buildProEnvelopes(strategy, durationMs, beatPeriodMs, incoming, inStartMs);
+  const minStart = (from: number, to: number): number =>
+    rawEnvelopes.slice(from, to).reduce((min, env) => Math.min(min, env.startMs), durationMs);
+  const maxEnd = (from: number, to: number): number =>
+    rawEnvelopes.slice(from, to).reduce((max, env) => Math.max(max, env.endMs), 0);
+  const outgoingSpan = {
+    startMs: outStartMs + minStart(0, 4) * outgoingRate,
+    endMs: outStartMs + maxEnd(0, 4) * outgoingRate,
+  };
+  const incomingSpan = {
+    startMs: inStartMs + minStart(4, 8),
+    endMs: inStartMs + maxEnd(4, 8),
+  };
+
   // Section 6.3 模型声部分离：用 Demucs 四声部替换零模型分频器，真实人声电平用于门控与动态前导窗
   let stems: AutoMixPlan["stems"];
   if (models.beat) {
-    const ranges = separationRanges(tracks, outStartMs, inStartMs, durationMs, outgoingRate);
+    const ranges = separationRanges(tracks, outgoingSpan, incomingSpan);
     if (ranges) {
+      const stemsStartAt = performance.now();
       const separation = await runAutoMixTask(signal, () =>
         separateAutoMixStems(tracks, ranges, signal),
       ).catch((error) => {
@@ -796,6 +817,7 @@ export const planAutoMixPro = async (
         return undefined;
       });
       if (separation) {
+        stemsMs = performance.now() - stemsStartAt;
         const voiced = applyStemVocalDensity(list, separation);
         [outgoing, incoming] = voiced;
         const stem = (index: number): AutoMixStemWindow => ({
@@ -829,10 +851,13 @@ export const planAutoMixPro = async (
     Math.min(incoming.endMs, inStartMs + barMsForLead * 2),
   );
   // 节拍越稳、入曲前导人声越低，动态前导小节数越充裕；不兼容桥接自动压缩至 2 小节内
+  // iOS 27 / 27 Pro 前导效果窗最多 2 小节：前导窗内 B 只有空气层，过长会稀释混音存在感；
+  // iOS 26 保留原 4 小节上限（其 modelPolicy=off 走纯 DSP 节奏编排）
+  const leadBarsCap = preset.id === "ios26" ? 4 : 2;
   const maxLeadBars = Math.max(
     1,
     Math.min(
-      preset.maxBarCount >= 16 ? 4 : preset.schedulingPolicy === "early_to_early" ? 4 : 3,
+      leadBarsCap,
       Math.round((beatMatched ? 4 : 2) * stabilityWeight * (1 - incomingLeadVocal * 0.45)),
     ),
   );
@@ -844,14 +869,20 @@ export const planAutoMixPro = async (
     0,
     (outStartMs - outgoing.startMs - 500) / Math.max(0.5, outgoingRate),
   );
+  const leadOverlapCap = preset.id === "ios26" ? 0.72 : 0.5;
   const rawDynamicLeadMs = beatMatched
     ? Math.min(
         maxLeadBars * barMsForLead,
         dynamicBudgetMs,
         maxLeadByRoom,
-        handoverDurationMs * 0.72,
+        handoverDurationMs * leadOverlapCap,
       )
-    : Math.min(barMsForLead * 1.5, dynamicBudgetMs, maxLeadByRoom, handoverDurationMs * 0.5);
+    : Math.min(
+        barMsForLead * (preset.id === "ios26" ? 1.5 : 1),
+        dynamicBudgetMs,
+        maxLeadByRoom,
+        handoverDurationMs * 0.5,
+      );
   const effectiveLeadMs = rawDynamicLeadMs >= 1500 ? rawDynamicLeadMs : 0;
 
   // Section 6.2 Outgoing 释放尾段（1 小节，限幅 0.75–2.8s）：endTime 后干声 A 连续归零，预淡出 mid 送入的扩散尾音与拍同步回声继续自然消散
@@ -894,13 +925,6 @@ export const planAutoMixPro = async (
       preset.id === "ios27_pro");
 
   const useReverbDelay = !preset.fxOnlyForIncompatible || strategy === "bridge" || keyCompat < 0.72;
-  const rawEnvelopes = buildProEnvelopes(
-    strategy,
-    handoverDurationMs,
-    beatPeriodMs,
-    incoming,
-    inStartMs,
-  );
   // 包络仅覆盖 overlapBegin → endTime；进入 outgoingTail 后干声 A 已连续归零、B 保持满电平
   const envelopes = rawEnvelopes.map((env) =>
     clampEnvelope(env.startMs + effectiveLeadMs, env.endMs + effectiveLeadMs, overlapEndMs),
@@ -936,6 +960,15 @@ export const planAutoMixPro = async (
     outgoingDelayWet: preset.outgoingDelayWet,
     outgoingDelayMs,
   };
+
+  if (options.useModels) {
+    playerLog.info("AutoMix Pro 模型分析耗时", {
+      beatMs: Math.round(beatMs),
+      stemsMs: Math.round(stemsMs),
+      totalMs: Math.round(performance.now() - modelStartAt),
+      modelStems: stems != null,
+    });
+  }
 
   return {
     outStartMs: finalOutStartMs,

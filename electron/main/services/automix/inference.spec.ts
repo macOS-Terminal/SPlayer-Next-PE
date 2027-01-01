@@ -8,6 +8,7 @@ vi.mock("electron", () => ({ app: { once: vi.fn() } }));
 vi.mock("@main/utils/logger", () => ({ playerLog: { info: vi.fn() } }));
 vi.mock("./assets", () => ({ AUTOMIX_WORKER: "automix-worker.exe" }));
 vi.mock("@main/utils/paths", () => ({
+  automixCacheDir: undefined,
   automixDirs: { beat: "beat", demucs: "demucs", runtime: "runtime" },
 }));
 
@@ -91,8 +92,8 @@ describe("独立模型进程与串行任务", () => {
 
     const first = runAutoMixModel("beat", windows, new AbortController().signal);
     const spawnOptions = mocks.spawn.mock.calls[0]?.[2] as { env?: Record<string, string> };
-    expect(spawnOptions.env?.OMP_WAIT_POLICY).toBe("PASSIVE");
-    expect(spawnOptions.env?.GOMP_SPINCOUNT).toBe("0");
+    expect(spawnOptions.env?.OMP_WAIT_POLICY).toBe("ACTIVE");
+    expect(spawnOptions.env?.GOMP_SPINCOUNT).toBeUndefined();
     expect(Number(spawnOptions.env?.OMP_NUM_THREADS)).toBeGreaterThanOrEqual(1);
     const firstPayload = JSON.parse(String(firstChild.stdin.end.mock.calls[0]?.[0])) as {
       skipValidate: boolean;

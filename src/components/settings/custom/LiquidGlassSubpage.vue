@@ -3,6 +3,7 @@ import previewBgUrl from "@/assets/liquid-glass/ios27-preview-bg.webp";
 import eggBgUrl from "@/assets/liquid-glass/ios27-egg.webp";
 import { useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
+import type { ThemeMode } from "@/types/theme";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
 import { clearExactGlass } from "@/composables/useLiquidGlassWidget";
 
@@ -17,9 +18,46 @@ const theme = useThemeStore();
 const scrollBoxRef = ref<HTMLElement | null>(null);
 const floatMenuRef = ref<HTMLElement | null>(null);
 const searchPillRef = ref<HTMLElement | null>(null);
+const freeColorWindowRef = ref<HTMLElement | null>(null);
+const wheelBoxRef = ref<HTMLElement | null>(null);
+const wheelCanvasRef = ref<HTMLCanvasElement | null>(null);
+
 const eggActive = ref(false);
 const searchText = ref("");
 const searchTextMode = ref<"idle" | "solid" | "rainbow">("idle");
+
+const freeColorOpen = ref(false);
+const wheelHue = ref(208);
+const wheelSat = ref(1);
+const wheelVal = ref(1);
+const customHexInput = ref("#0088FF");
+const wheelDragging = ref(false);
+
+const PRESET_HEX_MAP: Record<string, string> = {
+  blue: "#007AFF",
+  purple: "#AF52DE",
+  pink: "#FF2D55",
+  red: "#FF3B30",
+  orange: "#FF9500",
+  yellow: "#FFCC00",
+  green: "#34C759",
+  graphite: "#8E8E93",
+};
+
+const CRAYON_COLORS = [
+  "#0088FF",
+  "#34C759",
+  "#FF3B30",
+  "#FF9500",
+  "#AF52DE",
+  "#FF2D55",
+  "#FFCC00",
+  "#00C7BE",
+  "#5856D6",
+  "#30B0C7",
+  "#A2845E",
+  "#8E8E93",
+] as const;
 
 let overscrollAccum = 0;
 let touchStartY = 0;
@@ -50,26 +88,319 @@ const followThemeColor = computed<boolean>({
   },
 });
 
+const appearanceLocked = computed(() => theme.appearanceStyle === "image");
+
+const appearanceOptions = computed<Array<{ mode: ThemeMode; label: string; thumbClass: string }>>(
+  () => [
+    {
+      mode: "system",
+      label: t("settings.liquidGlassSubpage.appearanceAuto"),
+      thumbClass: "mac-thumb-auto",
+    },
+    {
+      mode: "light",
+      label: t("settings.liquidGlassSubpage.appearanceLight"),
+      thumbClass: "mac-thumb-light",
+    },
+    {
+      mode: "dark",
+      label: t("settings.liquidGlassSubpage.appearanceDark"),
+      thumbClass: "mac-thumb-dark",
+    },
+  ],
+);
+
 const accentOptions = computed(() => [
   {
     key: "multicolor",
     label: t("settings.liquidGlassAccent.multicolor"),
-    swatch: "linear-gradient(135deg, #007aff 0%, #34c759 52%, #af52de 100%)",
+    swatch:
+      "conic-gradient(#007aff, #34c759, #ffcc00, #ff9500, #ff3b30, #ff2d55, #af52de, #007aff)",
   },
-  { key: "blue", label: t("settings.liquidGlassAccent.blue"), swatch: "#007aff" },
-  { key: "purple", label: t("settings.liquidGlassAccent.purple"), swatch: "#af52de" },
-  { key: "pink", label: t("settings.liquidGlassAccent.pink"), swatch: "#ff2d55" },
-  { key: "red", label: t("settings.liquidGlassAccent.red"), swatch: "#ff3b30" },
-  { key: "orange", label: t("settings.liquidGlassAccent.orange"), swatch: "#ff9500" },
-  { key: "yellow", label: t("settings.liquidGlassAccent.yellow"), swatch: "#ffcc00" },
-  { key: "green", label: t("settings.liquidGlassAccent.green"), swatch: "#34c759" },
-  { key: "graphite", label: t("settings.liquidGlassAccent.graphite"), swatch: "#8e8e93" },
+  { key: "blue", label: t("settings.liquidGlassAccent.blue"), swatch: "#007AFF" },
+  { key: "purple", label: t("settings.liquidGlassAccent.purple"), swatch: "#AF52DE" },
+  { key: "pink", label: t("settings.liquidGlassAccent.pink"), swatch: "#FF2D55" },
+  { key: "red", label: t("settings.liquidGlassAccent.red"), swatch: "#FF3B30" },
+  { key: "orange", label: t("settings.liquidGlassAccent.orange"), swatch: "#FF9500" },
+  { key: "yellow", label: t("settings.liquidGlassAccent.yellow"), swatch: "#FFCC00" },
+  { key: "green", label: t("settings.liquidGlassAccent.green"), swatch: "#34C759" },
+  { key: "graphite", label: t("settings.liquidGlassAccent.graphite"), swatch: "#8E8E93" },
 ]);
 
+/** 判断当前强调色是否为自由选色自定义十六进制值 */
+const isCustomHexAccent = computed(() => {
+  if (followThemeColor.value) return false;
+  const val = (settings.appearance.liquidGlassAccentColor || "").trim();
+  return /^#[0-9a-fA-F]{6}$/.test(val);
+});
+
+/** 当前自定义色块展示的 HEX 色值 */
+const activeCustomHex = computed(() => {
+  const raw = (settings.appearance.liquidGlassAccentColor || "").trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw.toUpperCase();
+  const mapped = PRESET_HEX_MAP[raw.toLowerCase()];
+  return mapped ?? "#0088FF";
+});
+
+/**
+ * 将 HSV 转换为 RGB 三元组
+ * @param h - 色相 [0, 360)
+ * @param s - 饱和度 [0, 1]
+ * @param v - 明度 [0, 1]
+ * @returns [R, G, B] 整数数组
+ */
+const hsvToRgb = (h: number, s: number, v: number): [number, number, number] => {
+  const c = v * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = v - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) {
+    r = c;
+    g = x;
+  } else if (h < 120) {
+    r = x;
+    g = c;
+  } else if (h < 180) {
+    g = c;
+    b = x;
+  } else if (h < 240) {
+    g = x;
+    b = c;
+  } else if (h < 300) {
+    r = x;
+    b = c;
+  } else {
+    r = c;
+    b = x;
+  }
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+};
+
+/**
+ * 将 RGB 转换为大写十六进制颜色字符串
+ * @param r - 红色通道
+ * @param g - 绿色通道
+ * @param b - 蓝色通道
+ * @returns #RRGGBB
+ */
+const rgbToHex = (r: number, g: number, b: number): string =>
+  `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+
+/**
+ * 将十六进制颜色解析为 HSV，用于初始化色轮游标位置与亮度滑块
+ * @param hex - #RRGGBB 颜色值
+ */
+const syncWheelFromHex = (hex: string): void => {
+  const clean = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return;
+  const r = parseInt(clean.slice(1, 3), 16) / 255;
+  const g = parseInt(clean.slice(3, 5), 16) / 255;
+  const b = parseInt(clean.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = 60 * (((g - b) / d) % 6);
+    else if (max === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+  }
+  if (h < 0) h += 360;
+  wheelHue.value = h;
+  wheelSat.value = max === 0 ? 0 : d / max;
+  wheelVal.value = Math.max(0.2, max);
+  customHexInput.value = clean.toUpperCase();
+};
+
+const pickedRgbLabel = computed(() => {
+  const hex = activeCustomHex.value;
+  const r = parseInt(hex.slice(1, 3), 16) || 0;
+  const g = parseInt(hex.slice(3, 5), 16) || 136;
+  const b = parseInt(hex.slice(5, 7), 16) || 255;
+  return `RGB(${r}, ${g}, ${b})`;
+});
+
+const wheelCursorStyle = computed(() => {
+  const rad = 88;
+  const angle = (wheelHue.value * Math.PI) / 180;
+  const dist = wheelSat.value * rad;
+  const x = rad + Math.cos(angle) * dist;
+  const y = rad + Math.sin(angle) * dist;
+  return {
+    left: `${x.toFixed(1)}px`,
+    top: `${y.toFixed(1)}px`,
+    background: activeCustomHex.value,
+  };
+});
+
+/**
+ * 切换系统外观模式（自动 / 浅色 / 深色）
+ * @param mode - 目标主题模式
+ */
+const selectAppearanceMode = (mode: ThemeMode): void => {
+  if (appearanceLocked.value) return;
+  theme.mode = mode;
+};
+
+/**
+ * 选择预置强调色并关闭“跟随全局取色”
+ * @param key - 预设键名
+ */
 const selectAccentPreset = (key: string): void => {
   settings.appearance.liquidGlassFollowThemeColor = false;
   settings.appearance.liquidGlassAccentColor = key;
+  const mapped = PRESET_HEX_MAP[key];
+  if (mapped) syncWheelFromHex(mapped);
 };
+
+/**
+ * 应用自由选色窗口选出的十六进制强调色
+ * @param hex - #RRGGBB 颜色值
+ */
+const applyCustomAccentHex = (hex: string): void => {
+  const normalized = hex.trim().toUpperCase();
+  if (!/^#[0-9A-F]{6}$/.test(normalized)) return;
+  settings.appearance.liquidGlassFollowThemeColor = false;
+  settings.appearance.liquidGlassAccentColor = normalized;
+  customHexInput.value = normalized;
+};
+
+/** 绘制 176x176 HSV 连续色轮画布 */
+const drawColorWheel = (): void => {
+  const canvas = wheelCanvasRef.value;
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w / 2;
+  const cy = h / 2;
+  const rad = w / 2;
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  const v = wheelVal.value;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > rad) continue;
+      let ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (ang < 0) ang += 360;
+      const [r, g, b] = hsvToRgb(ang, Math.min(1, dist / rad), v);
+      const idx = (y * w + x) * 4;
+      d[idx] = r;
+      d[idx + 1] = g;
+      d[idx + 2] = b;
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+};
+
+/**
+ * 根据指针在色轮上的坐标更新 HSV 并应用自定义强调色
+ * @param clientX - 指针视口 X 坐标
+ * @param clientY - 指针视口 Y 坐标
+ */
+const pickWheelPoint = (clientX: number, clientY: number): void => {
+  const box = wheelBoxRef.value;
+  if (!box) return;
+  const rect = box.getBoundingClientRect();
+  const cx = rect.width / 2;
+  const cy = rect.height / 2;
+  const rad = rect.width / 2;
+  let dx = clientX - rect.left - cx;
+  let dy = clientY - rect.top - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > rad && dist > 0) {
+    dx = (dx / dist) * rad;
+    dy = (dy / dist) * rad;
+  }
+  let ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (ang < 0) ang += 360;
+  wheelHue.value = ang;
+  wheelSat.value = Math.min(1, dist / Math.max(1, rad));
+  const [r, g, b] = hsvToRgb(wheelHue.value, wheelSat.value, wheelVal.value);
+  applyCustomAccentHex(rgbToHex(r, g, b));
+};
+
+const onWheelPointerDown = (e: PointerEvent): void => {
+  wheelDragging.value = true;
+  try {
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  } catch {
+    // 忽略指针捕获受限
+  }
+  pickWheelPoint(e.clientX, e.clientY);
+};
+
+const onWheelPointerMove = (e: PointerEvent): void => {
+  if (!wheelDragging.value) return;
+  pickWheelPoint(e.clientX, e.clientY);
+};
+
+const onWheelPointerUp = (): void => {
+  wheelDragging.value = false;
+};
+
+/** 亮度滑块变更时重绘色轮并实时更新强调色 */
+const onBrightnessInput = (e: Event): void => {
+  const raw = Number((e.target as HTMLInputElement).value);
+  wheelVal.value = Math.min(1, Math.max(0.2, raw / 100));
+  drawColorWheel();
+  const [r, g, b] = hsvToRgb(wheelHue.value, wheelSat.value, wheelVal.value);
+  applyCustomAccentHex(rgbToHex(r, g, b));
+};
+
+/** 手动输入十六进制色值时同步更新色轮与强调色 */
+const onHexInput = (e: Event): void => {
+  const raw = (e.target as HTMLInputElement).value.trim();
+  customHexInput.value = raw;
+  if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+    syncWheelFromHex(raw);
+    drawColorWheel();
+    applyCustomAccentHex(raw);
+  }
+};
+
+/** 点击预设蜡笔快捷色 */
+const selectCrayonColor = (hex: string): void => {
+  syncWheelFromHex(hex);
+  drawColorWheel();
+  applyCustomAccentHex(hex);
+};
+
+/** 打开独立自由选色窗口（NSColorPanel）并挂载 Liquid Glass 材质 */
+const openFreeColorModal = (): void => {
+  syncWheelFromHex(activeCustomHex.value);
+  freeColorOpen.value = true;
+  nextTick(() => {
+    drawColorWheel();
+    if (freeColorWindowRef.value) {
+      LiquidGlassUI.applyGlass(freeColorWindowRef.value, "lgAlert", {
+        fixed: true,
+        initiallyHidden: false,
+      });
+      LiquidGlassUI.setGlassActive(freeColorWindowRef.value, true);
+    }
+  });
+};
+
+/** 关闭独立自由选色窗口 */
+const closeFreeColorModal = (): void => {
+  freeColorOpen.value = false;
+  clearExactGlass(freeColorWindowRef.value);
+};
+
+useEventListener(window, "keydown", (e: KeyboardEvent) => {
+  if (e.key === "Escape" && freeColorOpen.value) {
+    e.preventDefault();
+    closeFreeColorModal();
+  }
+});
 
 /** 触发 Clarus 彩蛋与搜索框 macOS终端！动画 */
 const triggerMoofEgg = (): void => {
@@ -180,6 +511,7 @@ onBeforeUnmount(() => {
   clearEggTimers();
   clearExactGlass(floatMenuRef.value);
   clearExactGlass(searchPillRef.value);
+  clearExactGlass(freeColorWindowRef.value);
 });
 </script>
 
@@ -217,7 +549,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- iOS 27 / Demo HTML 1:1 实时光学折射效果预览舞台 + 内置交互菜单 -->
+    <!-- iOS 27 / Demo HTML 1:1 实时光学折射效果预览舞台 + macOS 外观与强调色设置 -->
     <div
       class="ios27-stage rounded-2xl border border-solid border-outline-variant/18 bg-surface-panel/70 p-4 flex flex-col items-center gap-4"
     >
@@ -292,14 +624,43 @@ onBeforeUnmount(() => {
         <p class="m-0 px-1 text-xs leading-relaxed text-on-surface-variant/75">
           {{ t("settings.liquidGlassOpacity.hint") }}
         </p>
+      </div>
 
-        <!-- 跟随全局主题取色 + 强调色预设选择 -->
-        <div
-          class="rounded-2xl bg-surface-panel/70 border border-solid border-outline-variant/18 px-3.5 py-3 flex flex-col gap-3"
-        >
-          <div class="flex items-center justify-between gap-3">
+      <!-- 1:1 macOS 外观与主题颜色设置（已移除文本高亮标记颜色） -->
+      <div class="mac-pref-wrap w-full max-w-[540px]">
+        <div class="mac-pref-group">
+          <div class="mac-pref-row" :class="appearanceLocked ? 'opacity-50' : ''">
+            <span class="mac-pref-label">{{ t("settings.group.appearance") }}</span>
+            <div class="mac-appear-thumbs">
+              <button
+                v-for="item in appearanceOptions"
+                :key="item.mode"
+                type="button"
+                class="mac-appear-btn"
+                :class="{ active: theme.mode === item.mode }"
+                :disabled="appearanceLocked"
+                @click="selectAppearanceMode(item.mode)"
+              >
+                <div class="mac-thumb" :class="item.thumbClass">
+                  <div class="mac-thumb-dots">
+                    <i style="background: #ff5f57" />
+                    <i style="background: #febc2e" />
+                    <i style="background: #28c840" />
+                  </div>
+                </div>
+                <span>{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mac-pref-section-title">
+          {{ t("settings.liquidGlassSubpage.themeSection") }}
+        </div>
+        <div class="mac-pref-group">
+          <div class="mac-pref-row">
             <div class="min-w-0">
-              <div class="text-sm font-medium text-on-surface">
+              <div class="mac-pref-label">
                 {{ t("settings.liquidGlassAccent.followThemeLabel") }}
               </div>
               <div class="text-xs text-on-surface-variant/75 mt-0.5">
@@ -310,36 +671,139 @@ onBeforeUnmount(() => {
           </div>
 
           <div
-            class="flex flex-col gap-2 pt-2 border-t border-t-solid border-t-outline-variant/16"
+            class="mac-pref-row mac-pref-row--swatches"
             :class="followThemeColor ? 'opacity-65' : ''"
           >
-            <div class="text-xs font-medium text-on-surface-variant">
-              {{ t("settings.liquidGlassAccent.presetLabel") }}
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                v-for="opt in accentOptions"
-                :key="opt.key"
-                type="button"
-                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-solid text-xs font-medium cursor-pointer transition-colors"
-                :class="
-                  !followThemeColor && settings.appearance.liquidGlassAccentColor === opt.key
-                    ? 'bg-primary text-on-primary border-primary'
-                    : 'bg-on-surface/6 text-on-surface-variant border-outline-variant/20 hover:bg-on-surface/10'
-                "
-                @click="selectAccentPreset(opt.key)"
-              >
-                <span
-                  class="size-3 rounded-full shrink-0 border border-solid border-white/40"
+            <span class="mac-pref-label mt-0.5">
+              {{ t("settings.liquidGlassSubpage.colorLabel") }}
+            </span>
+            <div class="mac-swatches-row">
+              <div v-for="opt in accentOptions" :key="opt.key" class="mac-swatch-item">
+                <button
+                  type="button"
+                  class="mac-swatch-btn"
+                  :class="{
+                    active:
+                      !followThemeColor && settings.appearance.liquidGlassAccentColor === opt.key,
+                  }"
+                  :title="opt.label"
+                  :aria-label="opt.label"
                   :style="{ background: opt.swatch }"
+                  @click="selectAccentPreset(opt.key)"
                 />
-                <span>{{ opt.label }}</span>
-              </button>
+                <span class="mac-swatch-name">{{ opt.label }}</span>
+              </div>
+              <div class="mac-swatch-item">
+                <button
+                  type="button"
+                  class="mac-free-color-btn"
+                  :class="{ active: isCustomHexAccent }"
+                  :style="{ '--free-pick-bg': activeCustomHex }"
+                  :title="t('settings.liquidGlassSubpage.customColorTitle')"
+                  :aria-label="t('settings.liquidGlassSubpage.customColor')"
+                  @click="openFreeColorModal"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                  >
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+                <span class="mac-swatch-name">
+                  {{ t("settings.liquidGlassSubpage.customColor") }}
+                </span>
+              </div>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+    <!-- 独立自由选色窗口（NSColorPanel） -->
+    <Teleport to="body">
+      <div
+        v-if="freeColorOpen"
+        class="free-color-modal-portal open"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('settings.liquidGlassSubpage.freeColorTitle')"
+      >
+        <div class="free-color-modal-backdrop" @click="closeFreeColorModal" />
+        <div ref="freeColorWindowRef" class="free-color-window">
+          <div class="free-color-titlebar">
+            <button
+              type="button"
+              class="free-color-close"
+              :aria-label="t('common.close')"
+              @click="closeFreeColorModal"
+            />
+            <span class="free-color-title">
+              {{ t("settings.liquidGlassSubpage.freeColorTitle") }}
+            </span>
+            <button type="button" class="free-color-done" @click="closeFreeColorModal">
+              {{ t("settings.liquidGlassSubpage.done") }}
+            </button>
+          </div>
+
+          <div class="macos-cp-head">
+            <span>{{ t("settings.liquidGlassSubpage.colorWheelLabel") }}</span>
+            <span class="font-mono font-medium text-xs">{{ pickedRgbLabel }}</span>
+          </div>
+
+          <div
+            ref="wheelBoxRef"
+            class="macos-wheel-box"
+            @pointerdown="onWheelPointerDown"
+            @pointermove="onWheelPointerMove"
+            @pointerup="onWheelPointerUp"
+            @pointercancel="onWheelPointerUp"
+          >
+            <canvas ref="wheelCanvasRef" width="176" height="176" class="block rounded-full" />
+            <div class="macos-wheel-cursor" :style="wheelCursorStyle" />
+          </div>
+
+          <div class="macos-v-row">
+            <span>{{ t("settings.liquidGlassSubpage.brightnessLabel") }}</span>
+            <input
+              type="range"
+              class="macos-v-slider"
+              min="20"
+              max="100"
+              :value="Math.round(wheelVal * 100)"
+              @input="onBrightnessInput"
+            />
+          </div>
+
+          <div class="macos-readout">
+            <div class="macos-preview-chip" :style="{ background: activeCustomHex }" />
+            <input
+              type="text"
+              class="macos-hex-input"
+              :value="customHexInput"
+              maxlength="7"
+              @input="onHexInput"
+            />
+          </div>
+
+          <div class="macos-crayons">
+            <button
+              v-for="hex in CRAYON_COLORS"
+              :key="hex"
+              type="button"
+              class="macos-crayon"
+              :style="{ background: hex }"
+              :title="hex"
+              :aria-label="hex"
+              @click="selectCrayonColor(hex)"
+            />
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -501,5 +965,412 @@ onBeforeUnmount(() => {
 }
 :global(:root:not(.dark)) .ios27-search-text.moof-solid {
   color: rgba(28, 28, 30, 0.9);
+}
+
+/* 1:1 macOS 系统设置 · 外观与强调色色板 */
+.mac-pref-wrap {
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(var(--s-on-surface), 0.1);
+}
+.mac-pref-group {
+  --mac-group-bg: rgba(255, 255, 255, 0.055);
+  background: var(--mac-group-bg);
+  border: 0.5px solid rgba(var(--s-on-surface), 0.12);
+  border-radius: 14px;
+  padding: 0 16px;
+}
+:global(:root:not(.dark)) .mac-pref-group {
+  --mac-group-bg: rgba(0, 0, 0, 0.032);
+}
+.mac-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+}
+.mac-pref-row--swatches {
+  align-items: flex-start;
+  padding-top: 15px;
+}
+.mac-pref-row + .mac-pref-row {
+  border-top: 0.5px solid rgba(var(--s-on-surface), 0.1);
+}
+.mac-pref-label {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgb(var(--s-on-surface));
+  white-space: nowrap;
+}
+.mac-pref-section-title {
+  margin: 16px 0 8px 4px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: rgb(var(--s-on-surface));
+}
+.mac-appear-thumbs {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.mac-appear-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  color: rgba(var(--s-on-surface-variant), 0.8);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.mac-appear-btn:disabled {
+  cursor: not-allowed;
+}
+.mac-appear-btn.active {
+  color: rgb(var(--s-on-surface));
+  font-weight: 700;
+}
+.mac-thumb {
+  position: relative;
+  width: 66px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+  transition:
+    border-color 0.16s ease,
+    transform 0.14s ease;
+}
+.mac-appear-btn.active .mac-thumb {
+  border-color: var(--lg-accent, #0088ff);
+  box-shadow:
+    0 0 0 1px var(--lg-accent, #0088ff),
+    0 3px 10px rgba(0, 136, 255, 0.28);
+}
+.mac-appear-btn:active .mac-thumb {
+  transform: scale(0.96);
+}
+.mac-thumb-light {
+  background: linear-gradient(135deg, #d7ecff 0%, #7eb8f7 48%, #4789e6 100%);
+}
+.mac-thumb-light::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 42px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+.mac-thumb-dark {
+  background: linear-gradient(135deg, #273770 0%, #162357 52%, #0a1026 100%);
+}
+.mac-thumb-dark::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 42px;
+  height: 24px;
+  border-radius: 6px;
+  background: rgba(22, 24, 30, 0.95);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+}
+.mac-thumb-auto {
+  background: linear-gradient(90deg, #8ec5fc 0%, #8ec5fc 50%, #1b285c 50%, #0b1128 100%);
+}
+.mac-thumb-auto::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  bottom: -4px;
+  width: 27px;
+  height: 24px;
+  border-radius: 6px 0 0 0;
+  background: rgba(255, 255, 255, 0.94);
+}
+.mac-thumb-auto::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 37px;
+  height: 24px;
+  border-radius: 6px 0 0 0;
+  background: rgba(20, 22, 28, 0.95);
+}
+.mac-thumb-dots {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  gap: 3px;
+}
+.mac-thumb-dots i {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  display: block;
+}
+.mac-swatches-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding-bottom: 18px;
+}
+.mac-swatch-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.mac-swatch-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.16);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.16s ease;
+}
+.mac-swatch-btn:hover {
+  transform: scale(1.1);
+}
+.mac-swatch-btn.active {
+  box-shadow:
+    0 0 0 2px var(--mac-group-bg),
+    0 0 0 4px var(--lg-accent, #0088ff);
+}
+.mac-swatch-name {
+  position: absolute;
+  top: 28px;
+  font-size: 11px;
+  color: rgba(var(--s-on-surface-variant), 0.78);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.mac-swatch-btn.active + .mac-swatch-name,
+.mac-free-color-btn.active + .mac-swatch-name {
+  opacity: 1;
+  color: rgb(var(--s-on-surface));
+  font-weight: 500;
+}
+.mac-free-color-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  background: conic-gradient(
+    #ff3b30,
+    #ff9500,
+    #ffcc00,
+    #34c759,
+    #007aff,
+    #af52de,
+    #ff2d55,
+    #ff3b30
+  );
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.16s ease;
+}
+.mac-free-color-btn::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--free-pick-bg, #1c1c1e);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28);
+}
+.mac-free-color-btn svg {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  color: #ffffff;
+  pointer-events: none;
+}
+.mac-free-color-btn:hover {
+  transform: scale(1.12);
+}
+.mac-free-color-btn.active {
+  box-shadow:
+    0 0 0 2px var(--mac-group-bg),
+    0 0 0 4px var(--lg-accent, #0088ff);
+}
+</style>
+
+<style>
+/* 独立自由选色窗口（NSColorPanel，挂载于 body） */
+.free-color-modal-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.free-color-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+}
+.free-color-window {
+  position: relative;
+  z-index: 2;
+  width: min(312px, calc(100vw - 32px));
+  border-radius: 22px;
+  padding: 14px 16px 16px;
+  background: rgba(var(--lg-glass-rgb, 32, 32, 32), max(var(--lg-glass-tint-alpha, 0.22), 0.28));
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  color: rgb(var(--s-on-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:root:not(.dark) .free-color-window {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+.free-color-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.free-color-close {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: #ff5f57;
+  cursor: pointer;
+}
+.free-color-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+.free-color-done {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: var(--lg-accent, #0088ff);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.macos-cp-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.82;
+}
+.macos-wheel-box {
+  position: relative;
+  width: 176px;
+  height: 176px;
+  margin: 0 auto 2px;
+  border-radius: 50%;
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.35),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  cursor: crosshair;
+  touch-action: none;
+}
+.macos-wheel-cursor {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.65);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.macos-v-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+.macos-v-slider {
+  flex: 1;
+  accent-color: var(--lg-accent, #0088ff);
+  cursor: pointer;
+}
+.macos-readout {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 36px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(128, 128, 128, 0.12);
+}
+.macos-preview-chip {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.macos-hex-input {
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+:root:not(.dark) .macos-hex-input {
+  background: rgba(255, 255, 255, 0.94);
+}
+.macos-crayons {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.macos-crayon {
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+.macos-crayon:hover {
+  transform: translateY(-2px);
 }
 </style>

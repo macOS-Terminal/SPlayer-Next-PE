@@ -108,19 +108,19 @@ pub(crate) fn stem_gains(envelopes: &[MixEnvelope; 8], progress: f32) -> [[f32; 
         let (outgoing, incoming) = match index {
             // 贝斯与低频采用柔和余弦/正弦等功率平滑，避免低端能量凹陷或重叠浊音（cos/sin 必须非负防 powf 产生 NaN）
             1 => (cos_out.powf(1.2), sin_in.powf(1.2)),
-            // 下一曲的鼓按平方曲线叠入，交换前保持低电平，避免两套鼓同时突出
-            0 => (cos_out, sin_in.powi(2)),
+            // 下一曲鼓采用 1.25 次正弦：早期融合可闻，又不会像线性曲线那样让两套鼓过早满功率叠加
+            0 => (cos_out, sin_in.powf(1.25)),
             _ => (cos_out, sin_in),
         };
         let norm = outgoing.hypot(incoming).max(1.0);
         gains[0][index] = (outgoing / norm).clamp(0.0, 1.0);
         gains[1][index] = (incoming / norm).clamp(0.0, 1.0);
     }
-    // 下一曲的底鼓与当前曲的鼓在同一重拍换手，之前只有踩镲等高频提前叠入，避免两套底鼓并存
+    // 底鼓换手系数与 B 鼓包络同源：旧实现用 A 鼓包络驱动 g[1][4]，当其与 B 鼓包络错开时
+    // (g[1][4]-g[1][0]) 会变成大负值，经低通后反相抵消 B 的底鼓（听感为 B 鼓中途凹陷/消失）。
+    // 模型鼓声部本身已含完整底鼓，令附加换手系数归零即可由 g[1][0] 干净控制。
     gains[0][4] = gains[0][0];
-    gains[1][4] = (smooth_step(envelopes[0].phase(progress)) * FRAC_PI_2)
-        .sin()
-        .clamp(0.0, 1.0);
+    gains[1][4] = gains[1][0];
     gains
 }
 
@@ -417,6 +417,8 @@ pub struct AutoMixProDspConfig {
 /// - 进入双曲乐句交接后按原序逐样本回放已捕获的 B 曲前奏样本，确保 B 曲播放指针零偏移
 pub(crate) struct TransitionPreRoll {
     air_buf: Vec<f32>,
+    stem_buf: Vec<f32>,
+    stem_valid: Vec<u8>,
     channels: usize,
     cap_frames: usize,
     captured_frames: usize,
@@ -453,6 +455,16 @@ impl TransitionPreRoll {
             } else {
                 Vec::new()
             },
+            stem_buf: if active {
+                vec![0.0; cap_frames * ch * 3]
+            } else {
+                Vec::new()
+            },
+            stem_valid: if active {
+                vec![0; cap_frames]
+            } else {
+                Vec::new()
+            },
             channels: ch,
             cap_frames,
             captured_frames: 0,
@@ -483,13 +495,35 @@ impl TransitionPreRoll {
     /// @param channel - 声道索引
     #[inline]
     pub(crate) fn push_capture(&mut self, sample: f32, channel: usize) {
+        self.push_capture_with_stems(sample, None, channel);
+    }
+
+    /// 捕获 B 曲前奏样本的同时缓存同帧模型声部（无模型声部时传 None，回放走同源分频兜底）
+    /// @param sample - B 曲原始样本
+    /// @param stems - 同帧模型三路声部（鼓/贝斯/人声）
+    /// @param channel - 声道索引
+    #[inline]
+    pub(crate) fn push_capture_with_stems(
+        &mut self,
+        sample: f32,
+        stems: Option<[f32; 3]>,
+        channel: usize,
+    ) {
         if !self.active || self.captured_frames >= self.cap_frames {
             return;
         }
         let ch = channel % self.channels;
-        let idx = self.captured_frames * self.channels + ch;
+        let frame = self.captured_frames;
+        let idx = frame * self.channels + ch;
         if idx < self.air_buf.len() {
             self.air_buf[idx] = sample;
+            let sbase = idx * 3;
+            if let Some(values) = stems {
+                for lane in 0..3 {
+                    self.stem_buf[sbase + lane] = values[lane];
+                }
+                self.stem_valid[frame] = self.stem_valid[frame].saturating_add(1);
+            }
         }
         if ch + 1 == self.channels {
             self.captured_frames += 1;
@@ -500,13 +534,32 @@ impl TransitionPreRoll {
     /// @returns 待交接的 B 曲原始样本
     #[inline]
     pub(crate) fn pop_captured(&mut self) -> Option<f32> {
+        self.pop_captured_with_stems().map(|item| item.0)
+    }
+
+    /// 与 pop_captured 同步吐出同帧模型声部，保证回放段干声与声部严格对齐
+    #[inline]
+    pub(crate) fn pop_captured_with_stems(&mut self) -> Option<(f32, Option<[f32; 3]>)> {
         let total = self.captured_frames * self.channels;
         if !self.active || self.drain_pos >= total {
             return None;
         }
-        let sample = self.air_buf[self.drain_pos];
+        let pos = self.drain_pos;
+        let sample = self.air_buf[pos];
+        let frame = pos / self.channels;
+        let ch = pos % self.channels;
+        let stems = if usize::from(self.stem_valid[frame]) >= self.channels {
+            let sbase = (frame * self.channels + ch) * 3;
+            Some([
+                self.stem_buf[sbase],
+                self.stem_buf[sbase + 1],
+                self.stem_buf[sbase + 2],
+            ])
+        } else {
+            None
+        };
         self.drain_pos += 1;
-        Some(sample)
+        Some((sample, stems))
     }
 
     /// 前导窗单样本处理：A 曲 >10 kHz 缓降 0→35%，B 曲 2 秒往返 >2.5 kHz 空气层 0→0.18 渗入
@@ -928,6 +981,86 @@ mod tests {
         let correlated_sum = correlated_gains[0] + correlated_gains[1];
         assert!(correlated_sum < 1.05, "{correlated_sum}");
         assert!(correlated_sum > 0.95, "{correlated_sum}");
+    }
+
+    #[test]
+    /// 新 Pro 分层包络在 stem_gains 下保持 A 单调退出、B 单调叠入，且底鼓附加换手系数不为负
+    fn pro_stem_gains_keep_b_monotonic_and_kick_term_nonnegative() {
+        // phrase10_lead2 对应的真实归一化包络（D=10000ms, lead=2240ms, tail=1680ms）
+        let total_ms = 13_920.0_f32;
+        let lead_ms = 2_240.0_f32;
+        let raw = [
+            (640.0, 7600.0),
+            (860.0, 8100.0),
+            (1800.0, 9300.0),
+            (800.0, 8800.0),
+            (0.0, 7000.0),
+            (1950.0, 7000.0),
+            (4750.0, 9000.0),
+            (0.0, 5000.0),
+        ];
+        let envelopes: [MixEnvelope; 8] = std::array::from_fn(|i| {
+            let (s, e) = raw[i];
+            MixEnvelope {
+                start: (s + lead_ms) / total_ms,
+                end: (e + lead_ms) / total_ms,
+            }
+        });
+        let mut prev = stem_gains(&envelopes, 0.0);
+        for step in 1..=4000 {
+            let p = step as f32 / 4000.0;
+            let cur = stem_gains(&envelopes, p);
+            for stem in 0..4 {
+                assert!(
+                    cur[1][stem] >= prev[1][stem] - 1e-4,
+                    "B stem {stem} dropped at p={p}: {} -> {}",
+                    prev[1][stem],
+                    cur[1][stem]
+                );
+                assert!(
+                    cur[0][stem] <= prev[0][stem] + 1e-4,
+                    "A stem {stem} rose at p={p}: {} -> {}",
+                    prev[0][stem],
+                    cur[0][stem]
+                );
+            }
+            assert!((cur[1][4] - cur[1][0]).abs() < 1e-6);
+            prev = cur;
+        }
+        let end = stem_gains(&envelopes, 0.92);
+        assert!(end[1].iter().all(|g| *g > 0.99));
+        assert!(end[0].iter().all(|g| *g < 0.01));
+    }
+
+    #[test]
+    /// 前导窗捕获段同步缓存并回放模型声部；缺模型声部的帧返回 None 走同源分频兜底
+    fn preroll_captures_and_replays_model_stems_aligned() {
+        let mut pre = TransitionPreRoll::new(48_000, 2, 0.2);
+        assert!(pre.needs_capture());
+        let frames = 480usize; // 10ms 立体声
+        for f in 0..frames {
+            let left_stems = if f == 7 { None } else { Some([f as f32 * 0.1, 0.0, 0.0]) };
+            let right_stems = if f == 7 { None } else { Some([f as f32 * 0.2, 2.0, 2.0]) };
+            pre.push_capture_with_stems(f as f32, left_stems, 0);
+            pre.push_capture_with_stems(f as f32 + 0.5, right_stems, 1);
+        }
+        let mut popped = 0usize;
+        while let Some((l, stems)) = pre.pop_captured_with_stems() {
+            let frame = popped / 2;
+            let r = popped % 2;
+            let expected_sample = if r == 0 { frame as f32 } else { frame as f32 + 0.5 };
+            assert!((l - expected_sample).abs() < 1e-6);
+            if frame == 7 {
+                assert!(stems.is_none(), "第 7 帧右声道缺模型声部，整帧声部应判为无效");
+            } else if r == 0 {
+                assert_eq!(stems, Some([frame as f32 * 0.1, 0.0, 0.0]));
+            } else {
+                assert_eq!(stems, Some([frame as f32 * 0.2, 2.0, 2.0]));
+            }
+            popped += 1;
+        }
+        assert_eq!(popped, frames * 2);
+        assert!(pre.pop_captured_with_stems().is_none());
     }
 
     #[test]

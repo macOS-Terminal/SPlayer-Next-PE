@@ -2,7 +2,6 @@
 import { useMediaStore } from "@/stores/media";
 import { useStatusStore } from "@/stores/status";
 import { useSettingsStore } from "@/stores/settings";
-import { useThemeStore } from "@/stores/theme";
 import { useKaraokeVocal } from "@/composables/useKaraokeVocal";
 import { isWordPinyinRuby } from "@/utils/lyric/chineseRuby";
 import { LiquidGlassUI } from "@/vendor/liquid-glass-ui";
@@ -51,7 +50,6 @@ const { t } = useI18n();
 const media = useMediaStore();
 const status = useStatusStore();
 const settings = useSettingsStore();
-const theme = useThemeStore();
 const { onBarEnter, onBarLeave } = useFullPlayer();
 
 const hasTrack = computed(() => Boolean(media.track ?? status.currentTrack));
@@ -301,118 +299,10 @@ const teardownTranslate = (): void => {
   if (translateMountRef.value) translateMountRef.value.innerHTML = "";
 };
 
-/** 当前液态玻璃透明度设置值（0~1，默认 0.5） */
-const glassOpacity = computed(() =>
-  Math.min(1, Math.max(0, Number(settings.appearance?.liquidGlassOpacity ?? 0.5))),
-);
-
 /**
- * 同步翻译弹出菜单的液态玻璃材质、透明度、上下高光边与深浅色文字配色
- * 保留 GlassMenu 原生 tier="regular" 光学折射与动态 regBlur，确保随透明度设置实时变化
- */
-const syncTranslateGlassMaterial = (): void => {
-  const tVal = glassOpacity.value;
-  const dark = theme.isDark;
-  if (typeof LiquidGlassUI.setTheme === "function") {
-    LiquidGlassUI.setTheme(dark ? "dark" : "light");
-  }
-  if (typeof LiquidGlassUI.setTint === "function") {
-    LiquidGlassUI.setTint(tVal, { silent: true });
-  }
-  const platter = mountedTranslateMenu?.platterEl;
-  if (!platter) return;
-  platter.dataset.glassTheme = dark ? "dark" : "light";
-  if (dark) {
-    // 对标正版 Apple Music 深色液态玻璃：内部均匀通透微提亮，无上下浑浊白雾带，随透明度从清透过渡到浓郁磨砂
-    const lowT = Math.min(1, tVal * 2);
-    const highT = Math.max(0, (tVal - 0.5) * 2);
-    const fillR = Math.round(118 - highT * 70);
-    const fillG = Math.round(110 - highT * 68);
-    const fillB = Math.round(104 - highT * 66);
-    const fillAlpha = tVal <= 0.5 ? 0.04 + lowT * 0.12 : 0.16 + highT * 0.4;
-    const rimTop = 0.31 - tVal * 0.06;
-    const rimCornerTop = 0.155 - tVal * 0.03;
-    const rimShoulderTop = 0.05 - tVal * 0.012;
-    const rimShoulderBot = 0.038 - tVal * 0.01;
-    const rimCornerBot = 0.12 - tVal * 0.025;
-    const rimBot = 0.23 - tVal * 0.045;
-    const bevelTop = 0.065 - tVal * 0.015;
-    const bevelBot = 0.085 - tVal * 0.02;
-    platter.style.setProperty(
-      "--am-glass-bg",
-      `rgba(${fillR}, ${fillG}, ${fillB}, ${fillAlpha.toFixed(3)})`,
-    );
-    platter.style.setProperty("--am-glass-text", "rgba(255, 255, 255, 0.94)");
-    platter.style.setProperty("--am-glass-text-selected", "#ffffff");
-    platter.style.setProperty("--am-glass-text-shadow", "0 1px 2px rgba(0, 0, 0, 0.22)");
-    platter.style.setProperty("--am-glass-hover", "rgba(255, 255, 255, 0.14)");
-    platter.style.setProperty("--am-glass-rim-top", `rgba(255, 255, 255, ${rimTop.toFixed(3)})`);
-    platter.style.setProperty(
-      "--am-glass-rim-corner-top",
-      `rgba(255, 255, 255, ${rimCornerTop.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-shoulder-top",
-      `rgba(255, 255, 255, ${rimShoulderTop.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-shoulder-bot",
-      `rgba(255, 255, 255, ${rimShoulderBot.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-corner-bot",
-      `rgba(255, 255, 255, ${rimCornerBot.toFixed(3)})`,
-    );
-    platter.style.setProperty("--am-glass-rim-bot", `rgba(255, 255, 255, ${rimBot.toFixed(3)})`);
-    platter.style.setProperty("--am-glass-rim-blend", "plus-lighter");
-    platter.style.setProperty(
-      "--am-glass-shadow",
-      `0 0 0 0.75px rgba(0, 0, 0, 0.48), 0 18px 42px rgba(0, 0, 0, 0.34), inset 0 1px 2px rgba(255, 255, 255, ${bevelTop.toFixed(3)}), inset 0 -2px 5px rgba(255, 255, 255, ${bevelBot.toFixed(3)})`,
-    );
-  } else {
-    const fillAlpha = 0.22 + tVal * 0.5;
-    const rimTop = 0.74 - tVal * 0.1;
-    const rimCornerTop = 0.38 - tVal * 0.07;
-    const rimShoulderTop = 0.12 - tVal * 0.025;
-    const rimShoulderBot = 0.095 - tVal * 0.02;
-    const rimCornerBot = 0.3 - tVal * 0.06;
-    const rimBot = 0.56 - tVal * 0.09;
-    const bevelTop = 0.42 - tVal * 0.08;
-    const bevelBot = 0.24 - tVal * 0.06;
-    platter.style.setProperty("--am-glass-bg", `rgba(250, 250, 254, ${fillAlpha.toFixed(3)})`);
-    platter.style.setProperty("--am-glass-text", "rgba(17, 17, 22, 0.92)");
-    platter.style.setProperty("--am-glass-text-selected", "#111116");
-    platter.style.setProperty("--am-glass-text-shadow", "0 1px 0 rgba(255, 255, 255, 0.28)");
-    platter.style.setProperty("--am-glass-hover", "rgba(0, 0, 0, 0.07)");
-    platter.style.setProperty("--am-glass-rim-top", `rgba(255, 255, 255, ${rimTop.toFixed(3)})`);
-    platter.style.setProperty(
-      "--am-glass-rim-corner-top",
-      `rgba(255, 255, 255, ${rimCornerTop.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-shoulder-top",
-      `rgba(255, 255, 255, ${rimShoulderTop.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-shoulder-bot",
-      `rgba(255, 255, 255, ${rimShoulderBot.toFixed(3)})`,
-    );
-    platter.style.setProperty(
-      "--am-glass-rim-corner-bot",
-      `rgba(255, 255, 255, ${rimCornerBot.toFixed(3)})`,
-    );
-    platter.style.setProperty("--am-glass-rim-bot", `rgba(255, 255, 255, ${rimBot.toFixed(3)})`);
-    platter.style.setProperty("--am-glass-rim-blend", "normal");
-    platter.style.setProperty(
-      "--am-glass-shadow",
-      `0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 14px 36px rgba(0, 0, 0, 0.14), inset 0 1px 1.5px rgba(255, 255, 255, ${bevelTop.toFixed(3)}), inset 0 -1.5px 3px rgba(255, 255, 255, ${bevelBot.toFixed(3)})`,
-    );
-  }
-};
-
-/**
- * 挂载原版 Liquid Glass Portal 液滴弹出菜单到翻译按钮（即使只有 1 个选项也会弹出）：
- * 触发器沿用 demo.html 的 GlassTranslateButton，菜单保留原生 Glasmio tier="regular" 折射并随透明度设置与深浅色自适应
+ * 挂载新版 Liquid Glass Portal 液滴弹出菜单到翻译按钮（即使只有 1 个选项也会弹出）：
+ * 直接复用新版 GlassMenu 光学玻璃材质，通过 fixedTheme/fixedTint 锁定恒定通透外观（不受深浅色与全局透明度参数影响），
+ * 并固定一致圆角半径（1/2/3 项均保持统一 R 角不坍缩为胶囊）
  */
 const mountTranslate = (): void => {
   teardownTranslate();
@@ -428,10 +318,23 @@ const mountTranslate = (): void => {
       label: " ",
       preferUp: isHorizontalLayout.value,
       align: isSplitLayout.value ? "left" : "right",
-      width: 248,
+      width: 244,
+      cornerRadius: 26,
       anchorGap: 0,
       keepTriggerVisible: false,
-      menuFilter: { specOp: 0, bezel: 24, refr: 1.22 },
+      menuFilter: {
+        r: 26,
+        bezel: 22,
+        thick: 96,
+        ior: 1.52,
+        blur: 6.5,
+        sat: 3.4,
+        specOp: 0.88,
+        refr: 0.94,
+        rimBoost: 1.18,
+        fixedTheme: "dark",
+        fixedTint: 0.28,
+      },
       items: list.map((sw) => ({
         value: sw.key,
         label: `<span class="am-lyric-menu-text">${sw.label}</span>`,
@@ -451,7 +354,6 @@ const mountTranslate = (): void => {
     if (ghostEl) {
       ghostEl.innerHTML = `<span class="am-translate-ghost-icon">${normalizeInlineSvg(AM_TRANSLATE_SVG)}</span>`;
     }
-    syncTranslateGlassMaterial();
 
     const enter = () => onBarEnter();
     const leave = () => onBarLeave();
@@ -466,6 +368,7 @@ const mountTranslate = (): void => {
   const triggerEl = mountedTranslateMenu.view.el.querySelector<HTMLElement>(".lg-yzrt-mini");
   if (triggerEl) {
     translateTriggerEl = triggerEl;
+    triggerEl.classList.remove("lg-glasmio-btn", "is-regular", "is-icon");
     triggerEl.classList.add("lg-translate-btn");
     triggerEl.style.width = `${size}px`;
     triggerEl.style.height = `${size}px`;
@@ -554,10 +457,6 @@ watch(
   { flush: "post" },
 );
 
-watch([glassOpacity, () => theme.isDark], () => {
-  syncTranslateGlassMaterial();
-});
-
 watch(
   () => props.hidden,
   (hidden) => {
@@ -632,89 +531,47 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 对标正版 Apple Music 翻译液态玻璃弹出菜单（原生 Glasmio tier=regular 折射与动态模糊，不覆盖变形期 border-radius，随透明度设置与深浅色自适应） */
+/* 直接采用新版 Liquid Glass GlassMenu 原生材质，锁定恒定透明外观（无深浅色白底/黑底叠加，不受透明度参数影响） */
 .lg-menu-portal.am-translate-portal .lg-menu-main {
-  background: var(--am-glass-bg, rgba(38, 34, 32, 0.3)) !important;
-  border: none !important;
-  box-shadow: var(
-    --am-glass-shadow,
-    0 18px 42px rgba(0, 0, 0, 0.34),
-    inset 0 1px 2px rgba(255, 255, 255, 0.24)
-  ) !important;
-}
-
-/* 锐利 1px 上下极性包角高光细边（仅在非 clip-path 轮廓态显露，变形轮廓期由 SVG rimSpec 同款极性渐变无缝接管，绝不出现切角断线） */
-.lg-menu-portal.am-translate-portal .lg-menu-main::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(
-    180deg,
-    var(--am-glass-rim-top, rgba(255, 255, 255, 0.46)) 0%,
-    var(--am-glass-rim-corner-top, rgba(255, 255, 255, 0.235)) 10%,
-    var(--am-glass-rim-shoulder-top, rgba(255, 255, 255, 0.076)) 23%,
-    rgba(255, 255, 255, 0) 37%,
-    rgba(255, 255, 255, 0) 63%,
-    var(--am-glass-rim-shoulder-bot, rgba(255, 255, 255, 0.058)) 77%,
-    var(--am-glass-rim-corner-bot, rgba(255, 255, 255, 0.18)) 90%,
-    var(--am-glass-rim-bot, rgba(255, 255, 255, 0.345)) 100%
-  );
-  mix-blend-mode: var(--am-glass-rim-blend, plus-lighter);
-  -webkit-mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  mask:
-    linear-gradient(#fff 0 0) content-box,
-    linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 8;
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-
-.lg-menu-portal.am-translate-portal.ready:not(.lg-contour-clipped) .lg-menu-main::after {
-  opacity: 1;
+  background: transparent !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-inner {
-  padding: 14px 22px !important;
-  gap: 6px !important;
+  padding: 14px 16px !important;
+  gap: 4px !important;
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item {
-  padding: 10px 10px !important;
-  gap: 18px !important;
-  border-radius: 18px !important;
-  font-size: 17px !important;
+  padding: 11px 10px !important;
+  gap: 14px !important;
+  border-radius: 14px !important;
+  font-size: 16.5px !important;
   line-height: 1.24 !important;
-  color: var(--am-glass-text, rgba(255, 255, 255, 0.94)) !important;
-  text-shadow: var(--am-glass-text-shadow, 0 1px 2px rgba(0, 0, 0, 0.22));
+  color: rgba(255, 255, 255, 0.92) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .lg-menu-portal.am-translate-portal .lg-menu-item.selected {
-  color: var(--am-glass-text-selected, #ffffff) !important;
+  color: #ffffff !important;
 }
 
-.lg-menu-portal.am-translate-portal .lg-menu-item:hover {
-  background: var(--am-glass-hover, rgba(255, 255, 255, 0.14)) !important;
+.lg-menu-portal.am-translate-portal .lg-menu-item:hover,
+.lg-menu-portal.am-translate-portal .lg-menu-item.hovered {
+  background: rgba(255, 255, 255, 0.14) !important;
 }
 
 .lg-menu-portal .am-lyric-menu-text {
   color: inherit;
   font-weight: 500;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.01em;
 }
 
 .lg-menu-portal .am-translate-item-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   color: inherit;
   flex-shrink: 0;
 }

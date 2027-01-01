@@ -2012,7 +2012,18 @@
       "showMap": "切换到地图场景",
       "showScene": "切换到风景场景",
       "resetScroll": "重置滚动位置",
-      "scrollHint": "上下拖动背景卡片，实时观察液态玻璃光学折射与菜单通透度"
+      "scrollHint": "上下拖动背景卡片，实时观察液态玻璃光学折射与菜单通透度",
+      "appearanceAuto": "自动",
+      "appearanceLight": "浅色",
+      "appearanceDark": "深色",
+      "themeSection": "主题",
+      "colorLabel": "颜色",
+      "customColor": "自定义",
+      "customColorTitle": "打开独立自由选色窗口",
+      "freeColorTitle": "自由选色",
+      "colorWheelLabel": "色轮取色",
+      "brightnessLabel": "亮度",
+      "done": "完成"
     },
     "liquidGlassAccent": {
       "followThemeLabel": "跟随全局取色",

@@ -2012,7 +2012,18 @@
       "showMap": "Switch to Map Scene",
       "showScene": "Switch to Photo Scene",
       "resetScroll": "Reset Scroll Position",
-      "scrollHint": "Drag the preview backdrop to test real-time Liquid Glass refraction and contrast"
+      "scrollHint": "Drag the preview backdrop to test real-time Liquid Glass refraction and contrast",
+      "appearanceAuto": "Auto",
+      "appearanceLight": "Light",
+      "appearanceDark": "Dark",
+      "themeSection": "Theme",
+      "colorLabel": "Color",
+      "customColor": "Custom",
+      "customColorTitle": "Open Free Color Picker",
+      "freeColorTitle": "Custom Color",
+      "colorWheelLabel": "Color Wheel",
+      "brightnessLabel": "Brightness",
+      "done": "Done"
     },
     "liquidGlassAccent": {
       "followThemeLabel": "Follow Global Theme Color",

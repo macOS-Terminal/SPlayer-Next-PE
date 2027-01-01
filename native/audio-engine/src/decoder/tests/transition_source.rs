@@ -962,3 +962,197 @@ fn linear_buffered(sample_rate: u32, frames: usize, amplitude: f32) -> Arc<Share
         .collect();
     buffered_at(sample_rate, samples)
 }
+
+
+/// 回归：iOS 27 / 27 Pro 模型三路模式下，前导窗后 B 鼓立刻可闻地平滑叠入（不再前十几秒为 0），
+/// 且换手过程中 B 鼓幅度无中途跌零，到 endTime（overlap 结束）前 B 已满电平、A 鼓已归零。
+#[test]
+fn pro_model_handover_blends_b_early_and_monotonically() {
+    use std::f32::consts::TAU;
+    let sr = 48_000usize;
+    let ch = 2usize;
+    let fa = [60.0f32, 150.0, 1200.0, 4500.0];
+    let fb = [80.0f32, 210.0, 800.0, 6500.0];
+    let amp = [0.22f32, 0.16, 0.16, 0.12];
+    let total_ms = 13_920.0_f64;
+    let lead_ms = 2_240.0_f64;
+    let handover_ms = 10_000.0_f64;
+    let tail_ms = 1_680.0_f64;
+    let overlap_end_ms = lead_ms + handover_ms;
+    let total_frames = (total_ms / 1000.0 * sr as f64) as usize + sr * 3;
+
+    let make_shared = |freqs: [f32; 4]| -> Arc<Shared> {
+        let mut dry = Vec::with_capacity(total_frames * ch);
+        let mut stems = [
+            Vec::with_capacity(total_frames * ch),
+            Vec::with_capacity(total_frames * ch),
+            Vec::with_capacity(total_frames * ch),
+        ];
+        for i in 0..total_frames {
+            let t = i as f32 / sr as f32;
+            let c = [
+                (freqs[0] * TAU * t).sin() * amp[0],
+                (freqs[1] * TAU * t).sin() * amp[1],
+                (freqs[2] * TAU * t).sin() * amp[2],
+                (freqs[3] * TAU * t).sin() * amp[3],
+            ];
+            for _ in 0..ch {
+                dry.push(c[0] + c[1] + c[2] + c[3]);
+            }
+            for s in 0..3 {
+                for _ in 0..ch {
+                    stems[s].push(c[s]);
+                }
+            }
+        }
+        let shared = Shared::new(sr as u32, ch as u16);
+        let step = sr * ch / 10;
+        shared.push_output(AudioChunk {
+            normalization_gain: 1.0,
+            player_samples: dry[..step].to_vec(),
+            fft_samples: Vec::new(),
+            source_sample_count: step as u64,
+            stem_samples: Some(Box::new([
+                stems[0][..step].to_vec(),
+                stems[1][..step].to_vec(),
+                stems[2][..step].to_vec(),
+            ])),
+        });
+        let producer_shared = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            let mut off = step;
+            while off < dry.len() {
+                let end = (off + step).min(dry.len());
+                producer_shared.push_output(AudioChunk {
+                    normalization_gain: 1.0,
+                    player_samples: dry[off..end].to_vec(),
+                    fft_samples: Vec::new(),
+                    source_sample_count: (end - off) as u64,
+                    stem_samples: Some(Box::new([
+                        stems[0][off..end].to_vec(),
+                        stems[1][off..end].to_vec(),
+                        stems[2][off..end].to_vec(),
+                    ])),
+                });
+                off = end;
+            }
+            producer_shared.mark_output_eof();
+        });
+        shared
+    };
+
+    // 与 buildProEnvelopes("phrase", 10000, 560, ...) 一致的分层错开包络，平移 lead 后按总跨度归一化
+    let beat_ms = 560.0;
+    let bar = beat_ms * 4.0;
+    let drum_at = 4000.0_f64;
+    let bass_at = (drum_at + bar * 0.45).min(handover_ms * 0.54);
+    let vocal_at = (drum_at + bar * 0.95).min(handover_ms * 0.62);
+    let raw_spans = [
+        (drum_at - bar * 0.35, drum_at + bar * 0.6),
+        (drum_at + bar * 0.1, bass_at + bar * 0.55),
+        (vocal_at - bar * 0.55, (vocal_at + bar * 0.55).min(handover_ms * 0.86)),
+        (handover_ms * 0.08, handover_ms * 0.88),
+        (0.0, drum_at + bar * 0.3),
+        (drum_at - bar * 0.3, bass_at + bar * 0.4),
+        (vocal_at - bar * 0.45, vocal_at + bar * 0.65),
+        (0.0, (drum_at + bar * 0.8).min(handover_ms * 0.5)),
+    ];
+    let mut envs = [MixEnvelope { start: 0.0, end: 1.0 }; 8];
+    for (i, (s, e)) in raw_spans.iter().enumerate() {
+        envs[i] = MixEnvelope {
+            start: ((s + lead_ms) / total_ms) as f32,
+            end: ((e + lead_ms) / total_ms) as f32,
+        };
+    }
+    let lead_ratio = (lead_ms / total_ms) as f32;
+    let tail_ratio = (tail_ms / total_ms) as f32;
+    let plan = TransitionPlan {
+        auto_start_sample: Some(0),
+        fade_samples: ((total_ms / 1000.0) * sr as f64) as u64 * ch as u64,
+        envelopes: Some(envs),
+        level_ratio: Some(1.0),
+        pro_dsp: Some(AutoMixProDspConfig {
+            sub_bass_swap: false,
+            sub_bass_crossover_hz: 150.0,
+            sub_bass_depth: 0.0,
+            filter_sweep: false,
+            sweep_start_hz: 20_000.0,
+            sweep_end_hz: 12_000.0,
+            sweep_q: 0.707,
+            loop_enabled: false,
+            loop_beat_ms: 500.0,
+            loop_repetitions: 0,
+            reverb_wet: 0.0,
+            delay_wet: 0.0,
+            delay_ms: 250.0,
+            effect_lead_ratio: lead_ratio,
+            outgoing_tail_ratio: tail_ratio,
+            pre_roll_handoff_ratio: (300.0 / total_ms) as f32,
+            outgoing_delay_feedback: 0.32,
+            outgoing_delay_wet: 0.0,
+            outgoing_delay_ms: 250.0,
+        }),
+        ..Default::default()
+    };
+    let mut source = TransitionSource::new(
+        make_shared(fa),
+        Arc::new(FftAnalyzer::new()),
+    );
+    source.control().queue(make_shared(fb), plan).unwrap();
+    let mut out = Vec::with_capacity((total_frames + sr) * ch);
+    while out.len() < total_frames * ch {
+        source.begin_callback();
+        let block = 960usize.min(total_frames * ch - out.len());
+        for _ in 0..block {
+            out.push(source.next().unwrap_or(0.0));
+        }
+    }
+
+    // 0.5 秒窗内 60Hz / 80Hz 均为整数周期，矩形窗 DFT 即精确幅度（相对输入振幅归一化）
+    let amp_at = |start_frame: usize, freq: f32| -> f32 {
+        let n_len = sr / 2;
+        let mut re = 0.0f64;
+        let mut im = 0.0f64;
+        for n in 0..n_len {
+            let x = out[(start_frame + n) * ch] as f64;
+            let ph = -f64::from(TAU) * f64::from(freq) * n as f64 / sr as f64;
+            re += x * ph.cos();
+            im += x * ph.sin();
+        }
+        (2.0 * (re * re + im * im).sqrt() / n_len as f64 / 0.22) as f32
+    };
+    let window_sec = 0.5;
+    let windows_count = ((overlap_end_ms / 1000.0) / window_sec).ceil() as usize;
+    let mut b_drums = Vec::with_capacity(windows_count);
+    let mut a_drums = Vec::with_capacity(windows_count);
+    for w in 0..windows_count {
+        let start_frame = (w as f64 * window_sec * sr as f64) as usize;
+        b_drums.push(amp_at(start_frame, 80.0));
+        a_drums.push(amp_at(start_frame, 60.0));
+    }
+    // 前导窗结束前 B 鼓不应提前出现
+    let pre_idx = ((lead_ms - 600.0) / 1000.0 / window_sec).floor() as usize;
+    assert!(b_drums[pre_idx] < 0.06, "前导窗内 B 鼓过早出现: {}", b_drums[pre_idx]);
+    // 重叠前 25% 处 B 鼓已明显融入（旧包络此处为 0.00）
+    let early_idx = ((lead_ms + handover_ms * 0.25) / 1000.0 / window_sec).floor() as usize;
+    assert!(
+        b_drums[early_idx] > 0.2,
+        "重叠前 25% B 鼓融合度过低: {}",
+        b_drums[early_idx]
+    );
+    // 从重叠开始到 overlap_end 前 1.5s，B 鼓不允许出现明显中途跌落
+    let end_check_idx = ((overlap_end_ms - 1500.0) / 1000.0 / window_sec).floor() as usize;
+    let mut peak = 0.0_f32;
+    for w in ((lead_ms / 1000.0 / window_sec).ceil() as usize)..=end_check_idx {
+        assert!(
+            b_drums[w] >= peak - 0.05,
+            "B 鼓在窗口 {w} 出现中途凹陷: {} < peak {peak} ({b_drums:?})",
+            b_drums[w]
+        );
+        peak = peak.max(b_drums[w]);
+    }
+    // overlap 结束前 0.5s 窗：B 鼓已接近满电平、A 鼓已基本归零（提交切歌零跳变）
+    let last_overlap_idx = ((overlap_end_ms - 600.0) / 1000.0 / window_sec).floor() as usize;
+    assert!(b_drums[last_overlap_idx] > 0.95, "B 鼓未在 endTime 前拉满: {}", b_drums[last_overlap_idx]);
+    assert!(a_drums[last_overlap_idx] < 0.05, "A 鼓未在 endTime 前归零: {}", a_drums[last_overlap_idx]);
+}

@@ -233,7 +233,13 @@ const mountGlassMenu = (): void => {
   if (triggerEl && customEl) {
     LiquidGlassUI.unapplyGlass?.(triggerEl);
     triggerEl.innerHTML = "";
-    triggerEl.classList.remove("lg-yzrt-mini", "lg-yzrt-mini-circle");
+    triggerEl.classList.remove(
+      "lg-yzrt-mini",
+      "lg-yzrt-mini-circle",
+      "lg-glasmio-btn",
+      "is-regular",
+      "is-icon",
+    );
     triggerEl.dataset.lgCustomTrigger = "1";
     triggerEl.style.display = "inline-flex";
     triggerEl.style.alignItems = "center";

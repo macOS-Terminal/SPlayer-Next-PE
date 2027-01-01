@@ -211,9 +211,23 @@ export declare const LiquidGlassUI: {
     align?: 'left' | 'center' | 'right';
     preferUp?: boolean;
     width?: number;
+    cornerRadius?: number;
     anchorGap?: number;
     keepTriggerVisible?: boolean;
-    menuFilter?: { specOp?: number; bezel?: number; refr?: number; rimBoost?: number };
+    menuFilter?: {
+      r?: number;
+      bezel?: number;
+      thick?: number;
+      ior?: number;
+      blur?: number;
+      sat?: number;
+      specOp?: number;
+      refr?: number;
+      rimBoost?: number;
+      rimBrightness?: number;
+      fixedTheme?: 'dark' | 'light';
+      fixedTint?: number;
+    };
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;
@@ -228,9 +242,23 @@ export declare const LiquidGlassUI: {
     align?: 'left' | 'center' | 'right';
     preferUp?: boolean;
     width?: number;
+    cornerRadius?: number;
     anchorGap?: number;
     keepTriggerVisible?: boolean;
-    menuFilter?: { specOp?: number; bezel?: number; refr?: number; rimBoost?: number };
+    menuFilter?: {
+      r?: number;
+      bezel?: number;
+      thick?: number;
+      ior?: number;
+      blur?: number;
+      sat?: number;
+      specOp?: number;
+      refr?: number;
+      rimBoost?: number;
+      rimBrightness?: number;
+      fixedTheme?: 'dark' | 'light';
+      fixedTint?: number;
+    };
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;
@@ -269,6 +297,19 @@ export declare const LiquidGlassUI: {
     setSelected?: (idx: number) => void;
     resetThemeCache?: () => void;
   };
+  GlasmioTabBar(opts?: {
+    binding?: State<number>;
+    tabs?: TabItem[];
+    sidebarTitle?: string;
+    bare?: boolean;
+    hideBody?: boolean;
+    onSelect?: (idx: number, tab: TabItem) => void;
+    onSidebarToggle?: (open: boolean) => void;
+  }): View & {
+    setSelected?: (idx: number) => void;
+    resetThemeCache?: () => void;
+  };
+  GlasmioButton: typeof LiquidGlassUI.GlassButton;
   GlassSegmentedControl(opts?: {
     binding?: State<number>;
     tabs?: TabItem[];

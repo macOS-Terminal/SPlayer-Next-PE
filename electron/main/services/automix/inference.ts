@@ -1,28 +1,133 @@
 import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { app } from "electron";
 import { playerLog } from "@main/utils/logger";
-import { automixDirs } from "@main/utils/paths";
+import { automixCacheDir, automixDirs } from "@main/utils/paths";
 import { AUTOMIX_WORKER } from "./assets";
 
 let pending: Promise<unknown> = Promise.resolve();
 const shutdown = new AbortController();
 /** 同会话已通过模型前向校验的模型键集合，避免每首切歌重复执行校验推理 */
 const validatedModels = new Set<string>();
+/** 跨会话校验凭证：模型/校验向量/worker 均未变化时，重启应用也无需重跑整段探测前向 */
+let validationStamps: Record<string, string> | undefined;
+let validationStampFile: string | undefined;
 app.once("before-quit", () => shutdown.abort());
 
 /**
- * 为推理子进程计算线程上限，为音频解码与界面线程保留余量
- * 低配 4 核 8 线程（如 i5-8565U）按物理核估算并只给 2 线程，避免与实时音频抢占
+ * 读取磁盘上记录的模型校验凭证
+ * @returns 模型键到文件指纹的映射
+ */
+const loadValidationStamps = (): Record<string, string> => {
+  if (validationStamps) return validationStamps;
+  validationStamps = {};
+  try {
+    if (!automixCacheDir) return validationStamps;
+    validationStampFile = path.join(automixCacheDir, "validated-models.json");
+    const raw = JSON.parse(readFileSync(validationStampFile, "utf8")) as unknown;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [key, value] of Object.entries(raw)) {
+        if (typeof value === "string") validationStamps[key] = value;
+      }
+    }
+  } catch {
+    // 首次运行、缓存缺失或损坏时按需要重新校验
+  }
+  return validationStamps;
+};
+
+/**
+ * 解析推理 worker 可执行文件路径：优先使用运行时目录下的本地自编译覆盖版本
+ * （`automix-worker.local.exe`，Windows），不存在时回退官方组件下载的 `automix-worker.exe`。
+ * 本地覆盖版放在同一目录可直接复用组件包里的 onnxruntime.dll，且不改动官方组件文件。
+ * @returns worker 可执行文件绝对路径
+ */
+const resolveAutoMixWorkerPath = (): string => {
+  const localName =
+    process.platform === "win32" ? "automix-worker.local.exe" : "automix-worker.local";
+  const candidate = path.join(automixDirs.runtime, localName);
+  try {
+    if (existsSync(candidate)) return candidate;
+  } catch {
+    // 路径探测失败时使用官方组件
+  }
+  return path.join(automixDirs.runtime, AUTOMIX_WORKER);
+};
+
+/**
+ * 生成模型校验指纹：应用版本、模型文件、校验向量与推理 worker 任一变化都会重新校验
+ * @param kind - 节拍或声部分离模型
+ * @param modelPath - 模型文件路径
+ * @returns 指纹字符串；文件暂不可访问时为空
+ */
+const modelValidationStamp = (kind: "beat" | "demucs", modelPath: string): string => {
+  try {
+    if (!automixCacheDir) return "";
+    const model = statSync(modelPath);
+    const check = statSync(modelPath.replace(/\.onnx$/, ".check.json"));
+    const workerPath = resolveAutoMixWorkerPath();
+    const worker = statSync(workerPath);
+    let version = "";
+    try {
+      version = app.getVersion?.() ?? "";
+    } catch {
+      version = "";
+    }
+    return [
+      version,
+      kind,
+      modelPath,
+      workerPath,
+      model.size,
+      Math.round(model.mtimeMs),
+      check.size,
+      Math.round(check.mtimeMs),
+      worker.size,
+      Math.round(worker.mtimeMs),
+    ].join("|");
+  } catch {
+    return "";
+  }
+};
+
+/**
+ * 记录已经通过前向校验的模型，下次启动直接跳过探测推理
+ * @param key - 模型键
+ * @param stamp - 当前文件指纹
+ */
+const persistValidationStamp = (key: string, stamp: string): void => {
+  if (!stamp || !automixCacheDir) return;
+  try {
+    const stamps = loadValidationStamps();
+    stamps[key] = stamp;
+    if (!validationStampFile)
+      validationStampFile = path.join(automixCacheDir, "validated-models.json");
+    mkdirSync(automixCacheDir, { recursive: true });
+    const temp = `${validationStampFile}.part`;
+    try {
+      writeFileSync(temp, JSON.stringify(stamps));
+      renameSync(temp, validationStampFile);
+    } catch {
+      writeFileSync(validationStampFile, JSON.stringify(stamps));
+    }
+  } catch {
+    // 缓存目录不可写时退回仅本会话有效
+  }
+};
+
+/**
+ * 为推理子进程计算线程上限：按物理核估算，让 8565U 这类 4 核 8 线程低配本用满
+ * 4 个物理核的矩阵算力，同时子进程保持低于普通优先级，实时音频与界面可随时抢占；
+ * 2 核以下设备只给 1 线程，避免推理把系统拖住
  * @returns 推荐的最大算子线程数
  */
 const computeWorkerThreads = (): number => {
   const logical = os.availableParallelism?.() ?? os.cpus().length;
   const physical = Math.max(1, Math.ceil(logical / 2));
   if (physical <= 2) return 1;
-  if (physical <= 4) return 2;
-  return Math.min(3, Math.max(2, Math.floor(physical / 2)));
+  return Math.min(4, physical);
 };
 
 /**
@@ -68,8 +173,11 @@ export const runAutoMixModel = <T>(
     );
     const validationKey = `${kind}:${modelPath}`;
     const maxThreads = computeWorkerThreads();
-    const skipValidate = validatedModels.has(validationKey);
-    const child = spawn(path.join(automixDirs.runtime, AUTOMIX_WORKER), [], {
+    const stamp = modelValidationStamp(kind, modelPath);
+    const skipValidate =
+      validatedModels.has(validationKey) ||
+      (stamp !== "" && loadValidationStamps()[validationKey] === stamp);
+    const child = spawn(resolveAutoMixWorkerPath(), [], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
       env: {
@@ -77,13 +185,13 @@ export const runAutoMixModel = <T>(
         OMP_NUM_THREADS: String(maxThreads),
         OPENBLAS_NUM_THREADS: String(maxThreads),
         MKL_NUM_THREADS: String(maxThreads),
-        OMP_WAIT_POLICY: "PASSIVE",
-        GOMP_SPINCOUNT: "0",
+        // 仅在分析进程存活期间允许自旋等待，减少 OpenMP/ORT 线程屏障唤醒延迟
+        OMP_WAIT_POLICY: "ACTIVE",
       },
     });
     if (typeof child.pid === "number") {
       try {
-        os.setPriority(child.pid, os.constants.priority.PRIORITY_LOW);
+        os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
       } catch {
         // 子进程已退出或权限受限时忽略
       }
@@ -109,6 +217,7 @@ export const runAutoMixModel = <T>(
             backend: "DirectML" | "CPU";
           };
           if (result.windows.length !== windows.length) throw new Error("分析窗口数量不匹配");
+          if (!skipValidate) persistValidationStamp(validationKey, stamp);
           if (validatedModels.size >= 8) validatedModels.clear();
           validatedModels.add(validationKey);
           playerLog.info(kind === "beat" ? "AutoMix 节拍分析完成" : "AutoMix 声部分离完成", {

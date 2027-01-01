@@ -9,9 +9,19 @@ import { getAutoMixComponentStatus } from "./components";
 import { runAutoMixModel, runAutoMixTask } from "./inference";
 import { createAutoMixProfile } from "./features";
 
-/** 节拍模型的固定输入帧数与梅尔维度 */
+/** 节拍模型的固定输出帧数（29.76 秒）与梅尔维度 */
 const MODEL_FRAMES = 1488;
 const MEL_BINS = 128;
+
+/** 节拍模型分析选项 */
+export interface AnalyzeAutoMixOptions {
+  /**
+   * 仅对曲尾/曲首有效区域跑一段 29.76 秒节拍推理（Pro 模式使用）：
+   * 曲尾窗口对齐到最后可听位置之后 0.5 秒，曲首窗口对齐到首次可听位置之前 0.2 秒，
+   * 既覆盖固件动态时间规则的最大跨度，又把每首曲子的节拍前向次数从 2 次降为 1 次
+   */
+  compactBeats?: boolean;
+}
 
 /** 复用最近二十四个紧凑档案（LRU），不保留频谱、PCM 或模型张量 */
 const MAX_PROFILE_CACHE = 24;
@@ -33,6 +43,7 @@ export interface AnalysisTrack {
 export const analyzeAutoMixTracks = (
   tracks: AnalysisTrack[],
   signal: AbortSignal,
+  options: AnalyzeAutoMixOptions = {},
 ): Promise<AutoMixProfile[] | null> =>
   runAutoMixTask(signal, async () => {
     const components = await getAutoMixComponentStatus();
@@ -47,7 +58,13 @@ export const analyzeAutoMixTracks = (
     const keys = await Promise.all(
       tracks.map(async (track) => {
         const info = await stat(track.source);
-        return JSON.stringify([track, info.size, info.mtimeMs, info.ctimeMs]);
+        return JSON.stringify([
+          options.compactBeats ? "pro-compact" : "pro",
+          track,
+          info.size,
+          info.mtimeMs,
+          info.ctimeMs,
+        ]);
       }),
     );
     signal.throwIfAborted();
@@ -77,16 +94,37 @@ export const analyzeAutoMixTracks = (
             track.tail,
           );
           const { mel, ...metadata } = feature;
-          if (mel.length < MODEL_FRAMES * MEL_BINS) return null;
+          const totalFrames = Math.floor(mel.length / MEL_BINS);
+          if (totalFrames < MODEL_FRAMES) return null;
           const input = path.join(directory, `${index}.mel`);
           const output = path.join(directory, `${index}.beats`);
-          await writeFile(input, Buffer.from(mel.buffer, mel.byteOffset, mel.byteLength));
-          return { metadata, window: { input, output, frames: mel.length / MEL_BINS } };
+          let startFrame = 0;
+          let frames = totalFrames;
+          if (options.compactBeats && totalFrames > MODEL_FRAMES) {
+            const startMs = metadata.startSeconds * 1000;
+            const target = track.tail
+              ? (metadata.lastAudibleSeconds * 1000 + 500 - startMs) / 20 - MODEL_FRAMES
+              : (metadata.firstAudibleSeconds * 1000 - 200 - startMs) / 20;
+            startFrame = Math.max(0, Math.min(totalFrames - MODEL_FRAMES, Math.round(target)));
+            frames = MODEL_FRAMES;
+          }
+          const startSample = startFrame * MEL_BINS;
+          const endSample = startSample + frames * MEL_BINS;
+          const slice = mel.subarray(startSample, endSample);
+          await writeFile(input, Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength));
+          return {
+            metadata,
+            startFrame,
+            totalFrames,
+            window: { input, output, frames },
+          };
         }),
       );
       if (prepared.some((item) => item == null)) return null;
       const valid = prepared as {
         metadata: Omit<JsAutoMixFeatures, "mel">;
+        startFrame: number;
+        totalFrames: number;
         window: { input: string; output: string; frames: number };
       }[];
       const features = valid.map((item) => item.metadata);
@@ -94,12 +132,15 @@ export const analyzeAutoMixTracks = (
       await runAutoMixModel("beat", windows, signal);
       for (const [offset, index] of pending.entries()) {
         const data = await readFile(windows[offset].output);
-        if (data.byteLength !== windows[offset].frames * 8) throw new Error("节拍预测帧数不匹配");
-        const profile = createAutoMixProfile(
-          features[offset],
-          new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4),
-          tracks[index].tail,
-        );
+        const expectedFrames = windows[offset].frames;
+        if (data.byteLength !== expectedFrames * 8) throw new Error("节拍预测帧数不匹配");
+        const scores = new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4);
+        let fullScores = scores;
+        if (valid[offset].startFrame > 0 || valid[offset].totalFrames > expectedFrames) {
+          fullScores = new Float32Array(valid[offset].totalFrames * 2).fill(-1000);
+          fullScores.set(scores, valid[offset].startFrame * 2);
+        }
+        const profile = createAutoMixProfile(features[offset], fullScores, tracks[index].tail);
         cache.set(keys[index], profile);
         profiles[index] = profile;
       }

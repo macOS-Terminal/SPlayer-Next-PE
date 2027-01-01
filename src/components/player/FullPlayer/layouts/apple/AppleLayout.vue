@@ -130,13 +130,13 @@ const portraitBrightScrimStyle = computed(() => {
 
 const landscapeVars = computed(() => ({
   "--apple-left-inset": landscapeImmersive.value
-    ? "clamp(20px, 5.0vw, 110px)"
+    ? "clamp(20px, 4.6vw, 110px)"
     : "clamp(20px, 4.8vw, 96px)",
   "--apple-right-inset": "clamp(16px, 2.8vw, 56px)",
   "--apple-col-w": landscapeImmersive.value
-    ? "min(41.2vw, 58.6vh)"
+    ? "min(42.0vw, 60.0vh)"
     : "min(46vh, 36vw, max(150px, calc(100vh - var(--apple-controls-h) - clamp(90px, 14vh, 140px))))",
-  "--apple-imm-w": "calc(var(--apple-col-w) + clamp(8px, 1.3vw, 32px))",
+  "--apple-imm-w": "calc(var(--apple-col-w) + clamp(18px, 4.0vw, 52px))",
   "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : 240}px`,
 }));
 
@@ -485,9 +485,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
-      <!-- 底栏：使用统一宽高比安全单位 --apple-u，确保任意窗口比例与 Windows 高 DPI 下隔空投送间隙及右下图标比例始终均衡 -->
+      <!-- 底栏：纵向按 vh 锚定对齐正版 iPadOS（~93vh），图标尺寸由 --apple-u 等比缩放防窄高比例或高 DPI 溢出 -->
       <div
-        class="pointer-events-none absolute bottom-[clamp(10px,calc(var(--apple-u)*2.8),34px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,calc(var(--apple-u)*4.6),48px)] flex items-center"
+        class="pointer-events-none absolute bottom-[clamp(12px,3.8vh,42px)] left-[var(--apple-left-inset)] right-[var(--apple-right-inset)] h-[clamp(24px,calc(var(--apple-u)*4.6),48px)] flex items-center"
       >
         <AppleBarIcons class="pointer-events-auto" mode="landscape" />
       </div>
@@ -566,9 +566,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 }
 
 .landscape-root {
-  /* 统一宽高比安全缩放基准：1.42:1/16:10/16:9/21:9 下等价 1vh，窄高横屏（4:3、5:4、近方形）自动按宽收敛防按钮与间隙失衡 */
+  /* 统一宽高比安全缩放基准：1.42:1/16:10/16:9/21:9 下等价 1vh，窄高横屏（4:3、5:4）按宽收敛图标字号，纵向重心按 vh 锚定防封面与播控栏脱节 */
   --apple-u: min(1vh, 0.72vw);
-  --apple-controls-bottom: clamp(44px, calc(var(--apple-u) * 11.8), 130px);
+  --apple-controls-bottom: clamp(54px, 14vh, 152px);
   --apple-controls-top: calc(100vh - var(--apple-controls-bottom) - var(--apple-controls-h));
   --apple-stack-top: max(
     clamp(28px, 5.5vh, 56px),
@@ -617,7 +617,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），底缘紧跟实时 --apple-controls-top 锚定，消除 Windows 高 DPI 与窄高比例下封面偏移或脱节 */
+/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），底缘紧跟实时 --apple-controls-top 锚定，消除窄高比例与高 DPI 下封面偏高或与歌名脱节 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-imm-w) / 2);
@@ -625,7 +625,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   height: min(
     74vh,
     calc(var(--apple-imm-w) * 1.32),
-    max(54vh, calc(var(--apple-controls-top) + clamp(40px, calc(var(--apple-u) * 8.2), 96px)))
+    max(56vh, calc(var(--apple-controls-top) + clamp(44px, 8.6vh, 96px)))
   );
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);

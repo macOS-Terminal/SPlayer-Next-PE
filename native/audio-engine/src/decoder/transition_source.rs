@@ -603,17 +603,25 @@ impl TransitionSource {
                 let cap_b = if transition.head_index < transition.command.intro_frame.len() {
                     let s = transition.command.intro_frame[transition.head_index];
                     transition.head_index += 1;
-                    Some(s)
+                    (Some(s), None)
                 } else {
                     let next_s = transition.command.next.next();
                     if transition.command.next.is_underrun() {
-                        None
+                        (None, None)
                     } else {
-                        Some(next_s.unwrap_or(0.0))
+                        let stems = if transition.command.next.has_model_stems() {
+                            Some(transition.command.next.current_stems())
+                        } else {
+                            None
+                        };
+                        (next_s, stems)
                     }
                 };
-                if let Some(s) = cap_b {
-                    transition.command.pro_preroll.push_capture(s, channel_idx);
+                if let (Some(s), stems) = cap_b {
+                    transition
+                        .command
+                        .pro_preroll
+                        .push_capture_with_stems(s, stems, channel_idx);
                 }
             }
             if transition.faded == 0 {
@@ -639,7 +647,9 @@ impl TransitionSource {
             return Some(soft_clip(shaped + tail_out));
         }
 
-        let from_captured = transition.command.pro_preroll.pop_captured();
+        let popped_captured = transition.command.pro_preroll.pop_captured_with_stems();
+        let captured_stems_b = popped_captured.and_then(|item| item.1);
+        let from_captured = popped_captured.map(|item| item.0);
         let from_intro = from_captured.is_none()
             && transition.head_index < transition.command.intro_frame.len();
         let b = if let Some(captured) = from_captured {
@@ -846,7 +856,12 @@ impl TransitionSource {
                 } else {
                     transition.command.pro_stems_a.split(effective_a, channel_idx)
                 };
-                active_stems_b = if has_model_stems_b {
+                // 前导窗捕获回放（pop_captured）与 intro_frame 回放期间 command.next 并未推进，
+                // current_stems 停留在捕获末尾的同一帧；若直接使用会与 b 错位 0~2 秒。
+                // 这两段改用与 b 严格同源的频段分频，回放结束后模型声部与 b 的源位置自然对齐。
+                active_stems_b = if let Some(cached) = captured_stems_b {
+                    cached
+                } else if has_model_stems_b && from_captured.is_none() && !from_intro {
                     stems_b
                 } else {
                     transition.command.pro_stems_b.split(b, channel_idx)
@@ -907,7 +922,7 @@ impl TransitionSource {
                 mixed += active_stems_b[index] * (g[1][index] - g[1][3]) * transition.levels[1];
             }
             mixed += transition.command.kick.low(active_stems_b[0], channel_idx)
-                * (g[1][4] - g[1][0])
+                * (g[1][4] - g[1][0]).max(0.0)
                 * transition.levels[1];
         }
         if transition.command.real_audio && !gapless && !cancel_requested {

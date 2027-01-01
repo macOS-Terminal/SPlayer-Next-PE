@@ -1,7 +1,7 @@
 /*!
  * Liquid Glass UI — SwiftUI-Style Component Library v2.1.0
  * True Kube Snell-Descartes optical refraction · Liquid Morph portal metaball & 1:1 stacked submenu
- * Natural background-adaptive yzrt buttons · Apple Music iOS 26 scroll-minimize dock
+ * Glasmio GlassButtons.kt 1:1 Liquid Glass buttons · Apple Music iOS 26 scroll-minimize dock
  */
 :root {
   --lg-sf-display: 'SF Pro', 'SF Pro Display', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
@@ -99,26 +99,60 @@ body.light, .lg-theme-light {
 .lg-slider-wrap { position: relative; flex: 1; height: 38px; touch-action: none; min-width: 140px; }
 .lg-slider-track {
   position: absolute; left: 0; top: 16px; width: 100%; height: 6px;
-  border-radius: 3px; background: rgba(137, 137, 143, 0.34); cursor: pointer; overflow: hidden;
+  border-radius: 3px; background: rgba(120, 120, 128, 0.36); cursor: pointer; overflow: hidden;
+}
+body.light .lg-slider-track {
+  background: rgba(120, 120, 120, 0.20);
 }
 .lg-slider-fill {
-  height: 100%; background: var(--lg-slider-accent); border-radius: 3px; width: 50%;
-  pointer-events: none; transition: background-color 0.2s ease;
+  position: absolute; left: 0; top: 0; height: 100%; background: var(--lg-slider-accent);
+  border-radius: 3px; width: 50%; pointer-events: none; transition: background-color 0.2s ease;
 }
 .lg-slider-ticks { position: absolute; inset: 0; pointer-events: none; }
 .lg-slider-tick-line {
   position: absolute; top: 12px; width: 2px; height: 14px; border-radius: 1px;
-  transform: translateX(-50%); background: var(--lg-sub); opacity: 0.48;
+  transform: translateX(-50%); background: rgba(142, 142, 147, 0.55);
 }
 .lg-slider-tick-dot {
-  position: absolute; top: 26px; width: 4px; height: 4px; border-radius: 50%;
-  transform: translateX(-50%); background: var(--lg-sub); opacity: 0.56;
+  position: absolute; top: 26px; width: 3px; height: 3px; border-radius: 50%;
+  transform: translateX(-50%); background: #48484a;
 }
+body.light .lg-slider-tick-dot { background: #c6c6c8; }
 .lg-slider-thumb {
-  position: absolute; top: 1px; width: 60px; height: 36px; border-radius: 18px;
-  cursor: grab; touch-action: none;
-  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22), inset 0 1px 1px rgba(255, 255, 255, 0.68);
+  position: absolute; top: 1px; width: 56px; height: 36px; border-radius: 18px;
+  background: #ffffff; cursor: grab; touch-action: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 0.5px 1.5px rgba(0, 0, 0, 0.12);
   transform-origin: center center; will-change: transform;
+}
+.lg-slider-thumb::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  /* Exact 1:1 Glasmio NativeControlLens(SliderThumb) dome finish (image_b5f39f.png):
+     soft top/bottom glass reflection + subtle dark inner ring (lensRingOpacity=0.40) + zero harsh edge step */
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.02) 38%, rgba(0, 0, 0, 0.03) 68%, rgba(255, 255, 255, 0.08) 100%);
+  box-shadow:
+    inset 0 0 0 0.65px rgba(255, 255, 255, 0.22),
+    inset 0 1px 1.6px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1.6px rgba(255, 255, 255, 0.20),
+    inset 0 2.5px 5px rgba(0, 0, 0, 0.22),
+    inset 0 -2.5px 5px rgba(0, 0, 0, 0.28);
+  opacity: var(--sl-lift, 0);
+}
+body.light .lg-slider-thumb::after {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.06) 36%, rgba(0, 0, 0, 0.02) 68%, rgba(255, 255, 255, 0.28) 100%);
+  box-shadow:
+    inset 0 0 0 0.75px rgba(0, 0, 0, 0.10),
+    inset 0 1.2px 1.8px rgba(255, 255, 255, 0.90),
+    inset 0 -1.2px 1.8px rgba(255, 255, 255, 0.72),
+    inset 0 2.5px 5px rgba(0, 0, 0, 0.08),
+    inset 0 -2.5px 5px rgba(0, 0, 0, 0.10);
+}
+.lg-slider-thumb.is-lifted {
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.34), 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+body.light .lg-slider-thumb.is-lifted {
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.15), 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 .lg-slider-thumb:active { cursor: grabbing; }
 
@@ -180,48 +214,66 @@ body.light .lg-switch-thumb::after {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), 0 1.5px 4px rgba(0, 0, 0, 0.14);
 }
 
-/* 3. Subtle, Natural Background-Adaptive yzrt Buttons (ZERO harsh neon halo!) */
-.lg-yzrt-btn {
-  --w: 100px; --h: 100px; --r: 9999px;
-  position: relative; width: var(--w); height: var(--h);
-  display: inline-flex; justify-content: center; align-items: center;
-  border-radius: var(--r);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  background: rgba(var(--lg-glass-rgb), var(--lg-btn-tint-alpha));
-  box-shadow:
-    inset 0 1px 1px var(--lg-glass-rim),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.18),
-    0 6px 18px rgba(0, 0, 0, 0.2);
-  cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none;
+/* 3. Authentic Glasmio Liquid Glass Buttons (GlassButtons.kt: Small 28 / Medium 34 / Large 50 / Icon 44) */
+.lg-glasmio-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: var(--lg-text);
+  font-family: var(--lg-sf-text);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24), inset 0 1px 1px var(--lg-glass-rim);
+  transition: box-shadow 0.18s ease, opacity 0.18s ease;
   will-change: transform;
 }
-.lg-yzrt-btn .lg-yzrt-inner-ring {
-  position: absolute; inset: 2px; border-radius: var(--r); pointer-events: none;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+body.light .lg-glasmio-btn {
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.10), inset 0 1px 1px rgba(255, 255, 255, 0.72);
 }
-.lg-yzrt-btn svg { width: 28px; position: relative; z-index: 3; }
-.lg-yzrt-pill { --w: 280px; --h: 88px; padding: 0 20px; gap: 14px; }
-.lg-yzrt-pill span { font-family: var(--lg-sf-display); font-size: 25px; font-weight: 600; color: var(--lg-text); position: relative; z-index: 3; }
-.lg-yzrt-pill .lg-btn-icon {
-  width: 50px; height: 50px; border-radius: 50%; background: rgba(40, 42, 52, 0.85); position: relative; z-index: 3;
-  display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+.lg-glasmio-btn.is-small { height: 28px; padding: 0 12px; font-size: 13.5px; }
+.lg-glasmio-btn.is-medium { height: 36px; padding: 0 16px; font-size: 15px; }
+.lg-glasmio-btn.is-large { height: 50px; padding: 0 24px; font-size: 16.5px; font-weight: 600; }
+.lg-glasmio-btn.is-icon { width: 44px; height: 44px; padding: 0; font-size: 20px; }
+.lg-glasmio-btn.is-prominent {
+  background: var(--lg-accent, #0088ff);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--lg-accent, #0088ff) 38%, transparent), inset 0 1px 1px rgba(255, 255, 255, 0.36);
 }
-.lg-yzrt-pill .lg-btn-icon svg { width: 20px; fill: #f5f5f5; }
-
-.lg-yzrt-mini {
+.lg-glasmio-btn.is-destructive {
+  color: #ff453a;
+}
+.lg-glasmio-btn.is-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.lg-glasmio-btn-glow {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  background: radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0) 68%);
+  opacity: 0; transition: opacity 0.24s ease;
+}
+.lg-glasmio-btn.is-pressed .lg-glasmio-btn-glow { opacity: 1; transition: opacity 0.06s ease; }
+.lg-glasmio-btn-content {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.lg-glasmio-btn-ic { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; }
+.lg-glasmio-btn-ic svg, .lg-glasmio-btn.is-icon svg { width: 19px; height: 19px; }
+.lg-glasmio-toolbar-pill {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(var(--lg-glass-rgb), var(--lg-btn-tint-alpha));
-  box-shadow:
-    inset 0 1px 1px var(--lg-glass-rim),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.16),
-    0 4px 12px rgba(0, 0, 0, 0.22);
-  color: #fff; cursor: pointer; touch-action: none;
-
+  height: 44px; padding: 0 16px; gap: 16px; border-radius: 22px;
+  border: 0.5px solid rgba(255, 255, 255, 0.14); background: transparent;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22), inset 0 1px 1px var(--lg-glass-rim);
+  color: var(--lg-text); cursor: pointer;
 }
-.lg-yzrt-mini-pill { height: 46px; padding: 0 16px; gap: 16px; }
-.lg-yzrt-mini-circle { width: 46px; height: 46px; font-size: 22px; font-weight: 400; }
-.lg-yzrt-mini-drop { height: 36px; padding: 0 13px; gap: 6px; font-size: 13.5px; font-weight: 600; color: #7dd3fc; }
 
 /* 4. Portal-Mounted Liquid Morph Metaball Menu + 1:1 Stacked Submenu (image_ba2522.png) */
 .lg-menu-anchor { position: relative; display: inline-block; }
@@ -234,11 +286,8 @@ body.light .lg-switch-thumb::after {
 .lg-menu-main {
   position: absolute; left: 0; top: 0; width: 100%; border-radius: 34px; overflow: hidden;
   background: rgba(var(--lg-glass-rgb), var(--lg-menu-tint-alpha));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 14px 34px var(--lg-glass-shadow),
-    inset 1px 1.5px 1.5px var(--lg-glass-rim),
-    inset -1px -1.5px 1.5px rgba(255, 255, 255, 0.08);
+  border: 0;
+  box-shadow: 0 18px 44px var(--lg-glass-shadow);
   transform-origin: center center;
   will-change: transform, clip-path, opacity;
 }
@@ -315,7 +364,7 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
     0 20px 48px rgba(0, 0, 0, 0.48),
     inset 0 1px 1px var(--lg-glass-rim),
     inset 0 -1px 1px rgba(0, 0, 0, 0.18);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
 
 }
 .lg-sub-head {
@@ -344,25 +393,29 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
 /* 6. iOS 26 Floating Dock Tab Bar + Apple Music Scroll-Minimize MiniPlayer */
 .lg-dock-bar {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 80;
-  width: 362px; max-width: calc(100vw - 24px); height: 52px; contain: layout style;
+  width: 380px; max-width: calc(100vw - 24px); height: 58px; contain: layout style;
   user-select: none; -webkit-user-select: none;
 }
-.lg-dock-bar.has-mini { height: 110px; }
+.lg-dock-bar.has-mini { height: 116px; }
 .lg-dock-fusion {
-  position: absolute; left: 0; top: -12px; width: 100%; height: 76px; z-index: 1;
+  position: absolute; left: -16px; top: -9px; width: calc(100% + 32px); height: 82px; z-index: 1;
   background: var(--lg-dock-bg);
   pointer-events: none; visibility: hidden;
   will-change: opacity;
 }
 .lg-dock-fusion-svg {
-  position: absolute; left: 0; top: -12px; width: 100%; height: 76px; z-index: 2;
+  position: absolute; left: -16px; top: -9px; width: calc(100% + 32px); height: 82px; z-index: 2;
   pointer-events: none; opacity: 0; overflow: visible;
 }
 .lg-dock-bar.has-mini .lg-dock-fusion,
-.lg-dock-bar.has-mini .lg-dock-fusion-svg { top: 46px; }
+.lg-dock-bar.has-mini .lg-dock-fusion-svg { top: 49px; }
 .lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-left,
 .lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-right {
   background: transparent; border-color: transparent; box-shadow: none;
+}
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-left > .lg-dock-press-glow,
+.lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-right > .lg-dock-press-glow {
+  opacity: 0;
 }
 .lg-dock-bar.unified-glass.is-fusing:not(.search-mode):not(.minimized) .lg-dock-fusion {
   visibility: visible; opacity: 1;
@@ -371,16 +424,16 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
   opacity: 1;
 }
 .lg-dock-left {
-  position: absolute; left: 0; top: 0; width: 303px; height: 52px; border-radius: 26px; z-index: 4;
+  position: absolute; left: 0; top: 0; width: 314px; height: 58px; border-radius: 29px; z-index: 4;
   background: var(--lg-dock-bg);
-  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 12px 32px var(--lg-glass-shadow);
+  border: 0;
   touch-action: none; cursor: pointer; will-change: transform; transform-origin: center center;
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
-.lg-dock-bar.search-mode .lg-dock-left { width: 52px; }
+.lg-dock-bar.search-mode .lg-dock-left { width: 58px; }
 .lg-dock-grid {
-  position: absolute; inset: 3px;
+  position: absolute; inset: 4px;
   transition: opacity 0.2s ease, transform 0.32s cubic-bezier(0.22, 1.12, 0.36, 1), filter 0.2s ease;
 }
 .lg-dock-bar.search-mode .lg-dock-grid { opacity: 0; transform: scale(0.84); pointer-events: none; }
@@ -392,67 +445,78 @@ body.light .lg-menu-item.hovered, body.light .lg-menu-portal.ready .lg-menu-item
   position: absolute; top: 0; left: 0; width: 27.5%; height: 100%; border-radius: 23px;
   overflow: hidden; pointer-events: none; z-index: 5;
   transform-origin: 0 0; will-change: transform, width, height;
-  /* Idle state: sleek recessed pill matching image_38a980.png */
-  background: rgba(0, 0, 0, 0.30);
-  box-shadow: none;
+  /* Exact Glasmio NativeTabIdleDarkRows: deep dark sunken resting capsule (image_b55d7a.png) */
+  background: rgba(0, 0, 0, 0.50);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+}
+/* Exact 1:1 Glasmio PressHighlightRenderer.kt + RegularHighlight (image_b55d5b.png) */
+.lg-dock-press-glow {
+  position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
+  background:
+    radial-gradient(ellipse 48% 115% at var(--press-x, 50%) 50%, rgba(255, 255, 255, 0.078) 0%, rgba(255, 255, 255, 0.022) 55%, rgba(255, 255, 255, 0) 88%),
+    rgba(255, 255, 255, 0.062);
+  opacity: var(--dock-press, 0);
+  transition: opacity 0.06s linear;
+}
+body.light .lg-dock-press-glow {
+  background:
+    radial-gradient(ellipse 46% 115% at var(--press-x, 50%) 50%, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.055) 55%, rgba(255, 255, 255, 0) 88%),
+    rgba(255, 255, 255, 0.12);
 }
 .lg-dock-lens::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 6;
-  /* Exact Glasmio nativeHighlightStrip + nativeHighlightAngular + nativeControlFace (image_399261.png) */
+  /* Exact 1:1 Glasmio NativeControlLens(TabBarIndicator): luminous top/bottom glass crown + crisp bevel (image_b55d5b.png) */
   background:
-    radial-gradient(ellipse 92% 58% at 50% 12%, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.09) 46%, rgba(255, 255, 255, 0) 80%),
-    radial-gradient(ellipse 86% 36% at 50% 94%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0) 76%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.045) 20%, rgba(255, 255, 255, 0) 40%, rgba(255, 255, 255, 0) 70%, rgba(255, 255, 255, 0.12) 100%);
   box-shadow:
-    inset 0 0 0 0.8px rgba(255, 255, 255, 0.28),
-    inset 0 1.4px 2.4px rgba(255, 255, 255, 0.66),
-    inset 0 -1.2px 2.2px rgba(255, 255, 255, 0.36),
-    inset 1.2px 0 2px rgba(255, 255, 255, 0.16),
-    inset -1.2px 0 2px rgba(255, 255, 255, 0.16);
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.24),
+    inset 0 1.3px 2.2px rgba(255, 255, 255, 0.44),
+    inset 0 -1.3px 2.2px rgba(255, 255, 255, 0.30),
+    inset 0 3px 6px rgba(0, 0, 0, 0.16),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.18);
   opacity: var(--lens-lift, 0);
 }
 body.light .lg-dock-lens {
-  background: rgba(0, 0, 0, 0.055);
+  background: rgba(0, 0, 0, 0.065);
 }
 body.light .lg-dock-lens::after {
   background:
-    radial-gradient(ellipse 90% 34% at 50% 0%, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.08) 45%, rgba(255, 255, 255, 0) 76%),
-    radial-gradient(ellipse 86% 30% at 50% 100%, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.05) 44%, rgba(255, 255, 255, 0) 74%);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 28%, rgba(0, 0, 0, 0) 74%, rgba(255, 255, 255, 0.14) 100%);
   box-shadow:
-    inset 0 0 0 1px rgba(0, 0, 0, 0.10),
-    inset 0 1.6px 2.2px rgba(255, 255, 255, 0.98),
-    inset 0 -1.6px 2.2px rgba(255, 255, 255, 0.88),
-    inset 0 4px 7px rgba(0, 0, 0, 0.065),
-    inset 0 -3.5px 6px rgba(0, 0, 0, 0.055),
-    inset 1.5px 0 2.2px rgba(255, 255, 255, 0.56),
-    inset -1.5px 0 2.2px rgba(255, 255, 255, 0.56);
+    inset 0 0 0 0.65px rgba(0, 0, 0, 0.07),
+    inset 0 1px 1.4px rgba(255, 255, 255, 0.64),
+    inset 0 -1px 1.4px rgba(255, 255, 255, 0.48),
+    inset 0 2px 5px rgba(0, 0, 0, 0.04),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.05);
 }
 .lg-dock-lens.is-lifted {
-  /* Glasmio active crystal lens face lift: luminous translucent sheen without blurring icons */
-  background: rgba(255, 255, 255, 0.045);
-  backdrop-filter: saturate(1.22) brightness(1.08);
-  -webkit-backdrop-filter: saturate(1.22) brightness(1.08);
+  /* Pure crystal-clear lifted lens (matching image_c30ba2.png & nav_drag_*.png: zero milky fog!) */
+  background: rgba(255, 255, 255, 0.015);
+  backdrop-filter: saturate(1.14);
+  -webkit-backdrop-filter: saturate(1.14);
 }
 body.light .lg-dock-lens.is-lifted {
-  background: rgba(255, 255, 255, 0.035);
-  backdrop-filter: saturate(1.18) brightness(1.03);
-  -webkit-backdrop-filter: saturate(1.18) brightness(1.03);
+  background: rgba(255, 255, 255, 0.025);
+  backdrop-filter: saturate(1.10);
+  -webkit-backdrop-filter: saturate(1.10);
 }
 .lg-dock-lens-refract {
   position: absolute; inset: 0; width: 100%; height: 100%;
   overflow: hidden; border-radius: inherit; pointer-events: none;
 }
 .lg-dock-lens-grid {
-  position: absolute; top: 0; left: 0; width: 297px; height: 46px;
+  position: absolute; top: 0; left: 0; width: 306px; height: 50px;
   transform-origin: 0 0; will-change: transform; pointer-events: none;
 }
 .lg-dock-tab {
   position: absolute; top: 0; height: 100%; z-index: 3;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 1.5px; font-size: 9.5px; font-weight: 600; color: var(--lg-text); opacity: 0.88; pointer-events: none;
+  gap: 2px; font-size: 10px; font-weight: 600; color: #ffffff; opacity: 1; pointer-events: none;
 }
+body.light .lg-dock-tab { color: #000000; }
 .lg-dock-lens-grid .lg-dock-tab { color: var(--lg-accent); opacity: 1; }
-.lg-dock-tab svg { width: 18px; height: 18px; display: block; }
-.lg-dock-tab .lg-tab-ic { position: relative; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; }
+.lg-dock-tab svg { width: 20px; height: 20px; display: block; }
+.lg-dock-tab .lg-tab-ic { position: relative; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; }
 .lg-dock-tab .lg-tab-ic-filled { display: none; }
 .lg-dock-tab.is-selected.has-filled .lg-tab-ic-outline { display: none; }
 .lg-dock-tab.is-selected.has-filled .lg-tab-ic-filled { display: block; }
@@ -469,19 +533,20 @@ body.light .lg-dock-lens.is-lifted {
 .lg-dock-collapsed svg { width: 22px; height: 22px; }
 
 .lg-dock-right {
-  position: absolute; right: 0; top: 0; width: 52px; height: 52px; border-radius: 26px; z-index: 3;
+  position: absolute; right: 0; top: 0; width: 58px; height: 58px; border-radius: 29px; z-index: 3;
   background: var(--lg-dock-bg);
-  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 12px 32px var(--lg-glass-shadow);
+  border: 0;
   display: flex; align-items: center; justify-content: center;
   color: var(--lg-text); cursor: pointer; overflow: hidden;
   will-change: transform;
   transition: width 0.4s cubic-bezier(0.22, 1.18, 0.36, 1);
 }
 .lg-dock-bar.search-mode .lg-dock-right {
-  width: 302px; justify-content: flex-start; padding: 0 12px 0 16px; gap: 8px;
+  width: 314px; justify-content: flex-start; padding: 0 14px 0 18px; gap: 8px;
 }
-.lg-dock-right svg.mag-ic { flex-shrink: 0; color: var(--lg-text); opacity: 0.88; }
+.lg-dock-right svg.mag-ic { flex-shrink: 0; color: #ffffff; opacity: 1; }
+body.light .lg-dock-right svg.mag-ic { color: #000000; }
 .lg-dock-right input {
   display: none; flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
   color: var(--lg-text); caret-color: var(--lg-blue);
@@ -508,7 +573,7 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
   position: absolute; left: 0; top: 0; width: 100%; height: 50px; border-radius: 25px; z-index: 5;
   background: var(--lg-dock-bg);
   box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-dock-rim), inset 0 -1px 1px rgba(0, 0, 0, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
   display: flex; align-items: center; gap: 10px; padding: 0 14px 0 8px;
   color: var(--lg-text); overflow: hidden; cursor: pointer;
   transform-origin: center center;
@@ -538,13 +603,24 @@ body.light .lg-dock-clear { background: rgba(0, 0, 0, 0.72); color: #fff; }
 .lg-dock-bar.has-mini .lg-dock-left,
 .lg-dock-bar.has-mini .lg-dock-right { top: 58px; }
 
-.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left { width: 52px; }
-.lg-dock-bar.minimized:not(.search-mode) .lg-dock-grid { opacity: 0; transform: scale(0.78); filter: blur(4px); pointer-events: none; }
-.lg-dock-bar.minimized:not(.search-mode) .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); color: #ff375f; }
-.lg-dock-bar.minimized:not(.search-mode) .lg-mini-player {
-  left: 58px; width: calc(100% - 118px); height: 52px; border-radius: 26px;
-  transform: translate3d(0, 59px, 0);
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left {
+  width: 48px; height: 48px; border-radius: 24px; top: 63px;
 }
+.lg-dock-bar.minimized:not(.search-mode):not(.has-mini) .lg-dock-left,
+.lg-dock-bar.minimized:not(.search-mode):not(.has-mini) .lg-dock-right {
+  top: 5px;
+}
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-right {
+  width: 48px; height: 48px; border-radius: 24px; top: 63px;
+}
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-grid { opacity: 0; transform: scale(0.78); filter: blur(4px); pointer-events: none; }
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-collapsed { opacity: 1; pointer-events: auto; transform: scale(1); color: var(--lg-accent, #0088ff); }
+.lg-dock-bar.minimized:not(.search-mode) .lg-mini-player {
+  left: 58px; width: calc(100% - 116px); height: 48px; border-radius: 24px;
+  padding: 0 10px 0 8px; gap: 8px;
+  transform: translate3d(0, 63px, 0);
+}
+.lg-dock-bar.minimized:not(.search-mode) .lg-mini-art { width: 32px; height: 32px; border-radius: 7px; }
 .lg-dock-bar.minimized:not(.search-mode) .lg-mini-next { width: 0; opacity: 0; pointer-events: none; overflow: hidden; padding: 0; }
 .lg-dock-bar.search-mode .lg-mini-player { opacity: 0; pointer-events: none; transform: translate3d(0, 14px, 0) scale(0.92); }
 
@@ -608,42 +684,51 @@ body.light .lg-pad-stage {
   position: relative; z-index: 6; display: flex; align-items: center; justify-content: center;
   padding: 20px 18px 12px;
 }
-/* 8. FlClash prism_ui SegmentedControl (Original compact inline-flex width & resting glass state) */
+/* 8. 1:1 Glasmio GlassControls.kt GlasmioSegmentedControl (36px ConvexCapsule track, #636366 dark / #FFF light resting pill, +24x+16 lifted crystal lens) */
 .lg-flseg-track {
   position: relative; display: inline-flex; align-items: center;
-  height: 48px; padding: 3px;
-  border-radius: 24px; overflow: visible;
-  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 10px 28px var(--lg-glass-shadow), inset 0 1px 1px var(--lg-glass-rim);
+  height: 36px; padding: 2px;
+  border-radius: 18px; overflow: visible;
+  background: rgba(118, 118, 128, 0.24);
+  border: 0;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   touch-action: none; cursor: pointer;
   user-select: none; -webkit-user-select: none; caret-color: transparent;
 }
+body.light .lg-flseg-track {
+  background: rgba(118, 118, 128, 0.12);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
 .lg-flseg-base {
   position: relative; z-index: 2; display: inline-flex; align-items: center;
-  height: 42px;
+  height: 32px;
   pointer-events: none; will-change: clip-path;
-  color: var(--lg-sub);
+  color: rgba(255, 255, 255, 0.86);
+}
+body.light .lg-flseg-base {
+  color: rgba(0, 0, 0, 0.82);
 }
 .lg-flseg-thumb {
-  position: absolute; top: 0; left: 0; height: 42px; border-radius: 21px;
+  position: absolute; top: 0; left: 0; height: 32px; border-radius: 16px;
   overflow: hidden; pointer-events: none; z-index: 5;
   transform-origin: 0 0; will-change: transform, width, height;
   background: transparent;
 }
 .lg-flseg-thumb.is-lifted {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(255, 255, 255, 0.03);
 }
 body.light .lg-flseg-thumb.is-lifted {
   background: rgba(255, 255, 255, 0.04);
 }
 .lg-flseg-fill {
   position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1;
-  background: rgba(255, 255, 255, 0.105);
+  background: #636366;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
   will-change: opacity;
 }
 body.light .lg-flseg-fill {
-  background: rgba(0, 0, 0, 0.052);
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), 0 0.5px 1px rgba(0, 0, 0, 0.06);
 }
 .lg-flseg-lens-refract {
   position: absolute; inset: 0; width: 100%; height: 100%;
@@ -651,9 +736,12 @@ body.light .lg-flseg-fill {
 }
 .lg-flseg-lens-labels {
   position: absolute; top: 0; left: 0; display: inline-flex; align-items: center;
-  padding: 0 3px; box-sizing: border-box;
+  padding: 0 2px; box-sizing: border-box;
   transform-origin: 0 0; will-change: transform; pointer-events: none;
-  color: var(--lg-accent);
+  color: #ffffff;
+}
+body.light .lg-flseg-lens-labels {
+  color: #000000;
 }
 /* prism_ui liquid_glass.frag rim (dark 0.3 / light 0.6), endShade (0.045), hairline (0.42) */
 .lg-flseg-rim {
@@ -679,9 +767,9 @@ body.light .lg-flseg-rim {
     inset 0 -1.0px 1.5px rgba(255, 255, 255, 0.52);
 }
 .lg-flseg-seg {
-  position: relative; z-index: 3; padding: 0 18px; height: 42px;
+  position: relative; z-index: 3; padding: 0 16px; height: 32px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  font-size: 14px; font-weight: 600;
+  font-size: 13.5px; font-weight: 600;
   pointer-events: none; white-space: nowrap;
   user-select: none; -webkit-user-select: none; caret-color: transparent;
 }
@@ -694,67 +782,54 @@ body.light .lg-flseg-rim {
 }
 .lg-alert-portal.open { pointer-events: auto; visibility: visible; }
 .lg-alert-backdrop {
-  position: absolute; inset: 0; background: rgba(0, 0, 0, 0.32);
-  opacity: 0; transition: opacity 0.22s ease-out;
+  position: absolute; inset: 0; background: rgba(0, 0, 0, 0.20);
+  opacity: 0;
 }
-.lg-alert-portal.open .lg-alert-backdrop { opacity: 1; }
+body.light .lg-alert-backdrop { background: rgba(0, 0, 0, 0.08); }
+/* 1:1 Glasmio IosAlerts.kt AlertSurface: 300dp width, ContinuousRoundedRectangle(34dp), RegularMedium glass, 14dp padding */
 .lg-alert-card {
-  position: relative; z-index: 2; width: min(312px, calc(100vw - 40px));
-  border-radius: 32px; overflow: hidden;
-  background: rgba(26, 28, 36, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.44),
-    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.42),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.22);
+  position: relative; z-index: 2; width: min(300px, calc(100vw - 40px));
+  padding: 14px; border-radius: 34px; overflow: hidden;
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
   color: #f5f5f7;
   transform-origin: center center;
-
 }
 body.light .lg-alert-card {
-  background: rgba(255, 255, 255, 0.24);
-  border-color: rgba(255, 255, 255, 0.82);
-  box-shadow:
-    0 20px 52px rgba(0, 0, 0, 0.16),
-    inset 0 1.2px 1.2px rgba(255, 255, 255, 0.95),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.16);
   color: #1c1c1e;
 }
-/* Glasmio transparent inner content wrapper — lets outer Glasmio refractive shell shine unobstructed */
-.lg-alert-frost {
-  position: relative; z-index: 2; padding: 22px 18px 16px; border-radius: 31px;
-  background: rgba(24, 26, 36, 0.18);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-body.light .lg-alert-frost {
-  background: rgba(255, 255, 255, 0.24);
+.lg-alert-header {
+  padding: 8px 8px 24px 8px;
+  display: flex; flex-direction: column; gap: 10px;
 }
 .lg-alert-title {
-  margin: 0 0 6px; padding: 0 4px;
+  margin: 0;
   font-family: var(--lg-sf-display); font-size: 17px; font-weight: 700;
   letter-spacing: -0.02em; text-align: left;
 }
 .lg-alert-msg {
-  margin: 0 0 18px; padding: 0 4px;
-  font-size: 13.5px; line-height: 1.46; color: rgba(235, 235, 245, 0.72); text-align: left;
+  margin: 0;
+  font-size: 15px; line-height: 1.4; color: rgba(235, 235, 245, 0.78); text-align: left;
 }
-body.light .lg-alert-msg { color: rgba(60, 60, 67, 0.72); }
-.lg-alert-actions { display: flex; gap: 10px; }
+body.light .lg-alert-msg { color: rgba(60, 60, 67, 0.76); }
+.lg-alert-actions { display: flex; gap: 8px; }
 .lg-alert-actions.vertical { flex-direction: column; gap: 8px; }
+/* 1:1 Glasmio GlasmioAlertButton: 48dp ConvexCapsule, 0x52787880 dark / 0x28787880 light, #0088FF Default */
 .lg-alert-btn {
-  flex: 1; height: 44px; border-radius: 22px; border: 0;
-  background: rgba(255, 255, 255, 0.13);
+  flex: 1; min-height: 48px; padding: 0 16px; border-radius: 999px; border: 0;
+  background: rgba(120, 120, 128, 0.32);
   color: #f5f5f7;
-  font-family: var(--lg-sf-text); font-size: 15.5px; font-weight: 600; cursor: pointer;
+  font-family: var(--lg-sf-text); font-size: 16px; font-weight: 600; cursor: pointer;
   transition: transform 0.14s cubic-bezier(0.22, 1.2, 0.36, 1), background-color 0.14s ease, filter 0.14s ease;
 }
-.lg-alert-btn:hover { background: rgba(255, 255, 255, 0.19); }
+.lg-alert-btn:hover { background: rgba(120, 120, 128, 0.42); }
 body.light .lg-alert-btn {
-  background: rgba(118, 118, 128, 0.14);
+  background: rgba(120, 120, 128, 0.16);
   color: #1c1c1e;
 }
-body.light .lg-alert-btn:hover { background: rgba(118, 118, 128, 0.21); }
+body.light .lg-alert-btn:hover { background: rgba(120, 120, 128, 0.24); }
 .lg-alert-btn:active { transform: scale(0.96); }
 .lg-alert-btn.primary,
 body.light .lg-alert-btn.primary {
@@ -763,20 +838,20 @@ body.light .lg-alert-btn.primary {
 .lg-alert-btn.primary:hover,
 body.light .lg-alert-btn.primary:hover { filter: brightness(1.08); background: var(--lg-accent); color: #ffffff; }
 .lg-alert-btn.destructive {
-  background: rgba(255, 69, 58, 0.20); color: #ff453a;
+  background: rgba(120, 120, 128, 0.32); color: #ff453a;
 }
-.lg-alert-btn.destructive:hover { background: rgba(255, 69, 58, 0.28); }
+.lg-alert-btn.destructive:hover { background: rgba(120, 120, 128, 0.42); }
 body.light .lg-alert-btn.destructive {
-  background: rgba(255, 59, 48, 0.13); color: #ff3b30;
+  background: rgba(120, 120, 128, 0.16); color: #ff3b30;
 }
-body.light .lg-alert-btn.destructive:hover { background: rgba(255, 59, 48, 0.20); }
+body.light .lg-alert-btn.destructive:hover { background: rgba(120, 120, 128, 0.24); }
 
 /* 10. iOS 26 Long-Press Floating Dock Context Options Popover */
 .lg-dock-ctx {
   position: fixed; z-index: 105; width: 214px; border-radius: 24px; padding: 8px;
   background: rgba(var(--lg-glass-rgb), var(--lg-menu-tint-alpha));
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 1px var(--lg-glass-rim);
+  border: 0;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
   pointer-events: none; visibility: hidden;
   transform-origin: bottom center; 
 }
@@ -1079,11 +1154,13 @@ body.light .lg-pad-stage.bare { background: transparent; }
   align-items: center;
   justify-content: center;
   gap: 4px;
-  color: var(--lg-ink, #fff);
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
+  box-shadow: 0 12px 32px var(--lg-glass-shadow);
+  color: var(--lg-text, #fff);
   overflow: hidden;
 }
 .lg-material-regular-large { min-height: 112px; }
-.lg-material-clear { min-height: 112px; }
+.lg-material-clear { min-height: 112px; background: transparent; color: #ffffff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.38); }
 .lg-material-regular-medium { min-height: 88px; }
 .lg-material-regular-small { min-height: 76px; }
 .lg-material-glass, .lg-material-prominent {
@@ -1104,3 +1181,126 @@ body.light .lg-pad-stage.bare { background: transparent; }
   font-size: 12px;
   opacity: 0.72;
 }
+
+
+/* 1:1 Apple Music iOS 26 minimized bar: equal 48px height & aligned horizontal centerline across all 3 pills */
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-left,
+.lg-dock-bar.minimized:not(.search-mode) .lg-dock-right {
+  width: 48px !important; height: 48px !important; border-radius: 24px !important; top: 63px !important;
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1), height 0.38s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.38s cubic-bezier(0.22, 1, 0.36, 1), top 0.38s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.lg-dock-bar.minimized:not(.search-mode):not(.has-mini) .lg-dock-left,
+.lg-dock-bar.minimized:not(.search-mode):not(.has-mini) .lg-dock-right {
+  top: 5px !important;
+}
+.lg-dock-bar:not(.minimized) .lg-dock-left,
+.lg-dock-bar:not(.minimized) .lg-dock-right {
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1), height 0.38s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* 1:1 Glasmio GlassBottomBar.kt + image_b7455a.jpg + nav_drag_000.png */
+.lg-dock-lens {
+  background: rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+}
+body.light .lg-dock-lens {
+  background: rgba(0, 0, 0, 0.075);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.03);
+}
+.lg-dock-lens.is-lifted {
+  background: rgba(255, 255, 255, 0.03) !important;
+  box-shadow: none;
+}
+body.light .lg-dock-lens.is-lifted {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+.lg-dock-tab.is-selected {
+  color: var(--lg-accent);
+}
+.lg-dock-bar.is-fusing .lg-dock-tabs-base .lg-dock-tab.is-selected {
+  color: var(--lg-text);
+}
+.lg-dock-lens-grid .lg-dock-tab {
+  color: var(--lg-accent) !important;
+  opacity: 1 !important;
+}
+.lg-dock-lens-grid .lg-dock-tab span {
+  font-weight: 600;
+}
+
+/* 1:1 Glasmio GlasmioTabBar.kt Floating Top Pill Bar (image_c30f5d.jpg) */
+
+/* Glasmio GlasmioTabBar.kt (Section 8 Floating Top Bar Capsule with optional Sidebar & Search) */
+.lg-glasmio-padbar-shell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0px;
+  height: 44px;
+  padding: 4px;
+  border-radius: 22px;
+  background: rgba(var(--lg-glass-rgb), var(--lg-glass-tint-alpha));
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0.8px var(--lg-glass-rim);
+  max-width: 100%;
+  overflow: visible;
+}
+body.light .lg-glasmio-padbar-shell {
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.10), inset 0 1px 1px rgba(255, 255, 255, 0.78);
+}
+.lg-glasmio-padbar-action {
+  position: relative; z-index: 3;
+  width: 44px; height: 36px; border-radius: 18px;
+  border: 0; background: transparent; color: #ffffff;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; flex-shrink: 0;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.14s ease;
+}
+body.light .lg-glasmio-padbar-action { color: #1c1c1e; }
+.lg-glasmio-padbar-action.is-active { color: var(--lg-accent) !important; }
+.lg-glasmio-padbar-action:hover { background: rgba(255, 255, 255, 0.10); }
+body.light .lg-glasmio-padbar-action:hover { background: rgba(0, 0, 0, 0.06); }
+.lg-glasmio-padbar-action:active { transform: scale(0.92); }
+.lg-glasmio-padbar-shell .lg-flseg-track {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  height: 36px;
+  padding: 0;
+  overflow: visible;
+}
+.lg-glasmio-padbar-shell .lg-flseg-base {
+  inset: 0;
+}
+.lg-glasmio-padbar-shell .lg-flseg-seg {
+  height: 36px;
+  padding: 0 18px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.94);
+}
+body.light .lg-glasmio-padbar-shell .lg-flseg-seg {
+  color: rgba(28, 28, 30, 0.92);
+}
+.lg-glasmio-padbar-shell .lg-flseg-seg.active,
+.lg-glasmio-padbar-shell .lg-flseg-lens-labels .lg-flseg-seg {
+  color: var(--lg-accent) !important;
+}
+.lg-glasmio-padbar-shell .lg-flseg-thumb.is-lifted .lg-flseg-lens-labels .lg-flseg-seg {
+  font-weight: 700;
+}
+/* 1:1 image_b74576.png resting pill: darker translucent capsule inside glass shell */
+.lg-glasmio-padbar-shell .lg-flseg-fill {
+  background: rgba(14, 18, 30, 0.42);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+body.light .lg-glasmio-padbar-shell .lg-flseg-fill {
+  background: rgba(0, 0, 0, 0.085);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+
+/* Exact Glasmio GlasmioSlider.kt track (6px) & tick dots (3px, 8.5px below center) */
+.lg-slider-track { height: 6px; border-radius: 3px; }
+.lg-slider-fill { border-radius: 3px; }
+.lg-slider-tick-dot { width: 3px; height: 3px; opacity: 0.45; }
