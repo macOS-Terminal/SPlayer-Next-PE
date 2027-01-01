@@ -120,6 +120,7 @@ const buildContextKey = (track: Track): string => {
       : settings.player.transitionMode === "automix-pro"
         ? [
             settings.player.automixProPreset,
+            settings.player.automixProUseModels,
             status.speed,
             status.pitch,
             status.currentTrack?.id,
@@ -386,6 +387,7 @@ export const scheduleNextTrackPreload = (): void => {
                     mode: "automix-pro" as const,
                     endMs: cueEndMs,
                     proPreset: settings.player.automixProPreset,
+                    proUseModels: settings.player.automixProUseModels,
                   }
                 : { mode: "automix" as const, endMs: cueEndMs }
           : settings.player.transitionMode === "none"
@@ -480,7 +482,10 @@ const scheduleNextTrackMotionCoverPreload = (): void => {
 export const installNextTrackPreloadWatchers = (): void => {
   if (stopContextWatch) return;
   const settings = useSettingsStore();
-  if (settings.player.transitionMode === "automix")
+  if (
+    settings.player.transitionMode === "automix" ||
+    settings.player.transitionMode === "automix-pro"
+  )
     stopAutoMixComponents = connectAutoMixComponents();
   const status = useStatusStore();
   const streaming = useStreamingStore();
@@ -492,6 +497,7 @@ export const installNextTrackPreloadWatchers = (): void => {
       settings.player.portraitImmersiveCover,
       settings.player.transitionMode,
       settings.player.automixProPreset,
+      settings.player.automixProUseModels,
       settings.player.transitionPreference,
       ...(settings.player.transitionMode === "automix"
         ? [isAutoMixReady(), status.speed, status.pitch]
@@ -531,7 +537,10 @@ export const installNextTrackPreloadWatchers = (): void => {
         .join(";"),
     ],
     () => {
-      if (settings.player.transitionMode === "automix") {
+      if (
+        settings.player.transitionMode === "automix" ||
+        settings.player.transitionMode === "automix-pro"
+      ) {
         stopAutoMixComponents ??= connectAutoMixComponents();
       } else {
         stopAutoMixComponents?.();

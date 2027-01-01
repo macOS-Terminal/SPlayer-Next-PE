@@ -57,6 +57,12 @@ impl DecoderSampleReader {
         self.current_stems
     }
 
+    /// 当前块是否携带外部模型声部（iOS 27 `MPCVocalAttenuationModel` 通道）
+    /// @returns 有模型声部窗口时为 true，此时 `current_stems` 为模型输出
+    pub fn has_model_stems(&self) -> bool {
+        self.stem_buffer.is_some()
+    }
+
     /// 获取包含当前回调尚未发布部分的源采样位置
     /// @returns 从本次解码起点累计的交错源采样数
     pub fn source_sample_position(&self) -> u64 {

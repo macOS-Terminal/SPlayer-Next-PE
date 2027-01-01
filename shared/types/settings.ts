@@ -56,6 +56,8 @@ export interface PlayerSettings {
   volume: number;
   /** 音量均衡（响度归一化） */
   loudnessNormalization: boolean;
+  /** iOS 27 Pro 是否启用 Beat This! + Demucs 端侧模型（关闭后走纯 DSP） */
+  automixProUseModels: boolean;
   /** 杜比全景声对象渲染 */
   joc: JocSettings;
   /** 音频输出模式：共享（默认）/ WASAPI 独占（仅 Windows） */

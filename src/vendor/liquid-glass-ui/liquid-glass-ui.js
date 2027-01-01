@@ -2337,11 +2337,28 @@
 
     const rimSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     rimSvg.setAttribute('class', 'lg-menu-glass-rim');
+    const rimDefs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    const rimGradId = `lgMenuRim_${Math.random().toString(36).slice(2, 9)}`;
+    const rimGrad = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
+    rimGrad.setAttribute('id', rimGradId);
+    rimGrad.setAttribute('x1', '0%');
+    rimGrad.setAttribute('y1', '0%');
+    rimGrad.setAttribute('x2', '0%');
+    rimGrad.setAttribute('y2', '100%');
+    rimGrad.innerHTML =
+      '<stop offset="0%" stop-color="#fff" stop-opacity="0.3"/>' +
+      '<stop offset="12%" stop-color="#fff" stop-opacity="0.15"/>' +
+      '<stop offset="28%" stop-color="#fff" stop-opacity="0.04"/>' +
+      '<stop offset="50%" stop-color="#fff" stop-opacity="0"/>' +
+      '<stop offset="72%" stop-color="#fff" stop-opacity="0.03"/>' +
+      '<stop offset="88%" stop-color="#fff" stop-opacity="0.12"/>' +
+      '<stop offset="100%" stop-color="#fff" stop-opacity="0.22"/>';
+    rimDefs.appendChild(rimGrad);
     const rimSpec = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     rimSpec.setAttribute('fill', 'none');
-    rimSpec.setAttribute('stroke', 'rgba(255, 255, 255, 0.16)');
-    rimSpec.setAttribute('stroke-width', '1');
-    rimSvg.append(rimSpec);
+    rimSpec.setAttribute('stroke', opts.menuFilter ? `url(#${rimGradId})` : 'rgba(255, 255, 255, 0.16)');
+    rimSpec.setAttribute('stroke-width', opts.menuFilter ? '1.25' : '1');
+    rimSvg.append(rimDefs, rimSpec);
     const sourceHasGlass = !isDrop;
     const subCard = document.createElement('div'); subCard.className = 'lg-sub-card';
     if (sourceHasGlass) {
@@ -2525,10 +2542,27 @@
         platter.classList.remove('ready');
         syncPortalPosition();
 
-        const mfId = `lgMenu_${fullW}x${fullH}`;
+        const mfOpt = opts.menuFilter;
+        const mfTag = mfOpt
+          ? `_s${Math.round((mfOpt.specOp ?? 0.86) * 100)}_b${Math.round(mfOpt.bezel ?? 30)}_r${Math.round((mfOpt.refr ?? 1.48) * 100)}`
+          : '';
+        const mfId = `lgMenu_${fullW}x${fullH}${mfTag}`;
         curMfId = mfId;
         if (!filters[mfId]) {
-          registerFilter(mfId, { w: fullW, h: fullH, r: 34, bezel: 30, thick: 136, ior: 1.54, blur: 0, sat: 4.4, specOp: 0.86, refr: 1.48, rimBoost: 1.22, tier: 'regular' });
+          registerFilter(mfId, {
+            w: fullW,
+            h: fullH,
+            r: 34,
+            bezel: mfOpt?.bezel ?? 30,
+            thick: 136,
+            ior: 1.54,
+            blur: 0,
+            sat: 4.4,
+            specOp: mfOpt?.specOp ?? 0.86,
+            refr: mfOpt?.refr ?? 1.48,
+            rimBoost: mfOpt?.rimBoost ?? 1.22,
+            tier: 'regular',
+          });
         }
         matBlendS.snap(0);
         setFilterBlend(mfId, 0);
@@ -2693,6 +2727,7 @@
         if (!needsContour) {
           // Single-lobe fast path (100% of Dropdown + settling phase of Popup):
           // Native border-radius + live #mfId bevel refraction + smooth inset rim & shadow on EVERY frame!
+          platter.classList.remove('lg-contour-clipped');
           boxL = f.l; boxT = f.t;
           const bw = Math.max(2, f.w), bh = Math.max(2, f.h);
           mainCard.style.left = `${boxL.toFixed(2)}px`;
@@ -2720,6 +2755,7 @@
           // Two-lobe Gaussian liquid fusion path (Popup '+' opening/closing bridge):
           // Zero outer pad so #mfId (objectBoundingBox) bevel refraction & specular rim stay locked
           // directly to the live outer edge with ZERO shift when transitioning to single-lobe!
+          platter.classList.add('lg-contour-clipped');
           matBlendS.snap(0);
           const minL = hasVisibleSrc ? Math.min(f.l, sl.cx - sl.hw) : f.l;
           const minT = hasVisibleSrc ? Math.min(f.t, sl.cy - sl.hh) : f.t;
@@ -2753,10 +2789,18 @@
           mainCard.style.borderRadius = '0px';
           mainCard.style.borderColor = 'transparent';
           mainCard.style.boxShadow = 'none';
-          rimSpec.setAttribute('stroke', cachedIsLight ? 'rgba(255, 255, 255, 0.28)' : 'rgba(255, 255, 255, 0.15)');
+          rimSpec.setAttribute(
+            'stroke',
+            opts.menuFilter
+              ? `url(#${rimGradId})`
+              : cachedIsLight
+                ? 'rgba(255, 255, 255, 0.28)'
+                : 'rgba(255, 255, 255, 0.15)',
+          );
           rimSvg.style.opacity = '1';
         }
       } else {
+        platter.classList.remove('lg-contour-clipped');
         boxL = 0; boxT = 0;
         mainCard.style.left = '0px';
         mainCard.style.top = '0px';

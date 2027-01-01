@@ -13,6 +13,7 @@ import { canAutoMix, planAutoMix, planAutoMixBridge } from "./automix/planner";
 import { analyzeAutoMixTracks } from "./automix/analysisHost";
 import { enhanceAutoMixPlan } from "./automix/enhancement";
 import { planAutoMixPro } from "./automix/proPlanner";
+import { resolveAutoMixModelUse, resolveAutoMixProPreset } from "./automix/proPresets";
 import {
   getVocalTarget,
   prepareVocalIntro,
@@ -245,11 +246,17 @@ export const prepareNextTrack = async (
         { source: range.source, startMs: range.startMs, endMs: range.endMs, tail: true },
         { source, startMs, endMs: options.endMs, tail: false },
       ];
+      const proPreset = resolveAutoMixProPreset(options.proPreset);
+      const useModels = resolveAutoMixModelUse(
+        proPreset,
+        options.proUseModels ?? store.get("player.automixProUseModels"),
+      );
       task.automix = await planAutoMixPro(
         tracks,
         range.endMs,
         options.proPreset,
         task.analysis.signal,
+        { useModels },
       ).catch((error) => {
         if (!task.analysis.signal.aborted) playerLog.warn("AutoMix Pro 规划失败", error);
         return undefined;
@@ -258,7 +265,14 @@ export const prepareNextTrack = async (
         const { strategy, durationMs, outStartMs, inStartMs, outgoingRate, proDsp } = task.automix;
         playerLog.info(
           `AutoMix Pro (${proDsp?.preset ?? "ios27_pro"}) 就绪：${strategy === "bridge" ? "特效桥接" : "对拍融合"} · ${(durationMs / 1000).toFixed(1)} 秒`,
-          { outStartMs, inStartMs, outgoingRate },
+          {
+            outStartMs,
+            inStartMs,
+            outgoingRate,
+            useModels,
+            modelBacked: task.automix.modelBacked === true,
+            modelStems: task.automix.stems != null,
+          },
         );
       }
     } else if (

@@ -869,3 +869,96 @@ fn pro_tail_keeps_decaying_wash_after_switch() {
     assert!(early > 1e-4, "wash missing after switch: {}", early);
     assert!(late < early * 0.35, "wash does not decay: early={} late={}", early, late);
 }
+
+/// 构造 Pro 包络交接计划（关闭所有湿声效果，仅保留 8 包络 + 外部模型声部）
+fn pro_model_stems_plan(fade_samples: u64) -> TransitionPlan {
+    let mut plan = pro_tail_plan(fade_samples, 0.0);
+    if let Some(pro) = plan.pro_dsp.as_mut() {
+        pro.reverb_wet = 0.0;
+        pro.delay_wet = 0.0;
+        pro.outgoing_delay_wet = 0.0;
+    }
+    plan.envelopes = Some(mix_envelopes());
+    plan
+}
+
+/// 构造带模型声部的已处理音源：主路为 150Hz 低频正弦，模型声部全部标为人声
+/// （鼓/贝斯为 0）。这样「使用模型声部」与「零模型频段分频」的结果可区分。
+fn model_vocal_buffered(sample_rate: u32, frames: usize, amplitude: f32) -> Arc<Shared> {
+    let samples: Vec<f32> = (0..frames)
+        .map(|i| {
+            (i as f32 / sample_rate as f32 * 150.0 * std::f32::consts::TAU).sin() * amplitude
+        })
+        .collect();
+    let shared = Shared::new(sample_rate, 1);
+    shared.push_output(AudioChunk {
+        normalization_gain: 1.0,
+        player_samples: samples.clone(),
+        fft_samples: Vec::new(),
+        source_sample_count: frames as u64,
+        stem_samples: Some(Box::new([
+            vec![0.0; frames],
+            vec![0.0; frames],
+            samples,
+        ])),
+    });
+    shared.mark_output_eof();
+    shared
+}
+
+/// iOS 27.3 `MPCVocalAttenuationModel`：外部模型声部存在时 Pro 交接必须使用
+/// 模型的人声/鼓/贝斯三路，而不是零模型 180Hz/3kHz 分频器。
+#[test]
+fn pro_handover_prefers_model_stems_over_band_splitter() {
+    let sr = 48_000u32;
+    let fade = 4800u64;
+    let frames = 9600usize;
+    let amplitude = 0.4f32;
+
+    let render = |with_model: bool| -> Vec<f32> {
+        // 两个分支使用相同的 150Hz 主路素材，区别只在是否附带模型声部
+        let (a, b) = if with_model {
+            (
+                model_vocal_buffered(sr, frames, amplitude),
+                model_vocal_buffered(sr, frames, amplitude),
+            )
+        } else {
+            (
+                linear_buffered(sr, frames, amplitude),
+                linear_buffered(sr, frames, amplitude),
+            )
+        };
+        let mut source = TransitionSource::new(a, Arc::new(FftAnalyzer::new()));
+        let control = source.control();
+        control.queue(b, pro_model_stems_plan(fade)).unwrap();
+        source.begin_callback();
+        (0..fade).map(|_| source.next().unwrap_or(0.0)).collect()
+    };
+
+    let model = render(true);
+    let band = render(false);
+    // p ∈ [0.2, 0.44]：人声包络尚未换手（0.45 才开始），A 模型人声仍满电平。
+    let peak = |samples: &[f32]| -> f32 {
+        samples[960..2112].iter().fold(0.0f32, |m, x| m.max(x.abs()))
+    };
+    let model_peak = peak(&model);
+    let band_peak = peak(&band);
+    assert!(
+        model_peak > 0.34 && model_peak < 0.46,
+        "model vocal must dominate the window (peak {model_peak})"
+    );
+    assert!(
+        band_peak > model_peak * 1.15,
+        "band splitter path must differ (model {model_peak}, band {band_peak})"
+    );
+}
+
+/// 150Hz 主路正弦、无模型声部（零模型频段分频路径）
+fn linear_buffered(sample_rate: u32, frames: usize, amplitude: f32) -> Arc<Shared> {
+    let samples: Vec<f32> = (0..frames)
+        .map(|i| {
+            (i as f32 / sample_rate as f32 * 150.0 * std::f32::consts::TAU).sin() * amplitude
+        })
+        .collect();
+    buffered_at(sample_rate, samples)
+}

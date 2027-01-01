@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
       songLevel: "hq",
       allowTrialPlay: false,
       transitionMode: "crossfade",
+      automixProPreset: "ios27_pro",
+      automixProUseModels: true,
       transitionPreference: "standard",
     },
     system: {
@@ -65,6 +67,8 @@ describe("下一曲真实预载", () => {
     mocks.settings = reactive(mocks.settings);
     mocks.settings.player.preloadNextTrack = true;
     mocks.settings.player.transitionMode = "crossfade";
+    mocks.settings.player.automixProPreset = "ios27_pro";
+    mocks.settings.player.automixProUseModels = true;
     mocks.settings.player.transitionPreference = "standard";
     mocks.settings.system.cache.songCache = { enabled: true, cacheStreaming: true };
     mocks.candidate.track = { id: "next", source: "netease" };
@@ -656,5 +660,45 @@ describe("下一曲真实预载", () => {
     expect(
       preloader.consumePreloadedTrack(mocks.candidate.track as Track)?.preparedId,
     ).toBeTruthy();
+  });
+
+  it("AutoMix Pro 透传预设与端侧模型开关，并在切换开关时重新预载", async () => {
+    mocks.settings.player.transitionMode = "automix-pro";
+    mocks.settings.player.automixProPreset = "ios27_pro";
+    mocks.settings.player.automixProUseModels = true;
+    mocks.resolve.mockResolvedValue({
+      source: "C:/cache/next.bin",
+      provider: "cache",
+      fromCache: true,
+    });
+    const preloader = await import("./nextTrackPreloader");
+    preloader.installNextTrackPreloadWatchers();
+    preloader.scheduleNextTrackPreload();
+    await flushPromises();
+    expect(mocks.prepare).toHaveBeenLastCalledWith(
+      expect.any(String),
+      "C:/cache/next.bin",
+      undefined,
+      "standard",
+      expect.objectContaining({
+        mode: "automix-pro",
+        proPreset: "ios27_pro",
+        proUseModels: true,
+      }),
+    );
+
+    mocks.settings.player.automixProUseModels = false;
+    await flushPromises();
+    expect(mocks.prepare).toHaveBeenLastCalledWith(
+      expect.any(String),
+      "C:/cache/next.bin",
+      undefined,
+      "standard",
+      expect.objectContaining({
+        mode: "automix-pro",
+        proPreset: "ios27_pro",
+        proUseModels: false,
+      }),
+    );
   });
 });

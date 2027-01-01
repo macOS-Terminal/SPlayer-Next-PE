@@ -1136,10 +1136,14 @@
     },
     "automixProPreset": {
       "label": "AutoMix Pro Preset",
-      "description": "Switch between beat-matching, sub-bass swap, and FX bridge profiles with native Hi-Res support",
+      "description": "Switch between beat-matching, sub-bass swap, and FX bridge profiles; iOS 27 uses Beat This! + Demucs, iOS 27 Pro makes models optional, iOS 26 is pure DSP without models",
       "ios27Pro": "iOS 27 Pro",
       "ios27": "iOS 27.3",
       "ios26": "iOS 26"
+    },
+    "automixProUseModels": {
+      "label": "Use on-device AI models",
+      "description": "iOS 27 Pro uses the Beat This! beat model and Demucs stem model for beat matching and stem handoff; turn off for zero-model DSP with lower CPU usage"
     },
     "automixCrossfadeFallback": {
       "label": "Crossfade when mixing fails",
@@ -1147,7 +1151,7 @@
     },
     "automixComponents": {
       "label": "AutoMix model management",
-      "description": "Models for the AutoMix effect; falls back to the default effect when required models aren't ready",
+      "description": "Beat This! beat model and Demucs stem model: used by iOS 27, optional on iOS 27 Pro, never used by iOS 26; falls back to pure DSP when not ready",
       "configure": "Configure models",
       "download": "Download",
       "ready": "Installed",

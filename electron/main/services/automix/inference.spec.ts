@@ -97,9 +97,11 @@ describe("独立模型进程与串行任务", () => {
     const firstPayload = JSON.parse(String(firstChild.stdin.end.mock.calls[0]?.[0])) as {
       skipValidate: boolean;
       maxThreads: number;
+      cpuOnly: boolean;
     };
     expect(firstPayload.skipValidate).toBe(false);
     expect(firstPayload.maxThreads).toBeGreaterThanOrEqual(1);
+    expect(firstPayload.cpuOnly).toBe(true);
 
     firstChild.stdout.emit(
       "data",

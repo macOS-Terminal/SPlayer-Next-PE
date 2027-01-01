@@ -205,6 +205,7 @@ export const useSettingsStore = defineStore(
       preloadNextTrack: false,
       transitionMode: "none",
       automixProPreset: "ios27_pro",
+      automixProUseModels: true,
       transitionPreference: "standard",
       automixCrossfadeFallback: true,
       searchPlayBehavior: "current",
@@ -684,6 +685,9 @@ export const useSettingsStore = defineStore(
           player.automixProPreset !== "ios26"
         ) {
           player.automixProPreset = "ios27_pro";
+        }
+        if (typeof player.automixProUseModels !== "boolean") {
+          player.automixProUseModels = true;
         }
         if (
           player.transitionPreference !== "conservative" &&

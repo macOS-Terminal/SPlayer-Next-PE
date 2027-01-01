@@ -106,6 +106,8 @@ export interface AutoMixPlan {
   stems?: { outgoing: AutoMixStemWindow; incoming: AutoMixStemWindow };
   /** AutoMix Pro 实时 DSP 效果链配置，省略时沿用分轨混音路径 */
   proDsp?: AutoMixProDspPlan;
+  /** 本次计划是否由端侧模型（Beat This! / Demucs）参与求解，仅用于诊断与日志 */
+  modelBacked?: boolean;
 }
 
 /** 分轨窗口绑定前的声部编排 */
@@ -117,6 +119,8 @@ export interface AutoMixPrepareOptions {
   endMs?: number;
   /** AutoMix Pro 模式使用的预设档位 */
   proPreset?: AutoMixProPresetId;
+  /** AutoMix Pro（iOS 27 Pro 档位）是否启用端侧 AI 模型 */
+  proUseModels?: boolean;
 }
 
 /** 分析组件管理接口，不会在查询状态时自动下载 */

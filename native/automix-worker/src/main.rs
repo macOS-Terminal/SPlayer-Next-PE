@@ -251,7 +251,9 @@ fn run() -> Result<Value> {
             providers.push(ep::CPU::default().with_arena_allocator(false).build());
             builder = builder.with_execution_providers(providers)?;
             let mut session = builder.commit_from_file(&request.model)?;
-            if gpu || !request.skip_validate {
+            // 每个主进程会话只对同一模型做一次前向校验；后续切歌跳过额外推理。
+            // 主进程固定传 cpuOnly（核显不参与推理）；若其他调用方允许 GPU，失败时仍自动回退 CPU
+            if !request.skip_validate {
                 validate(&mut session, &request)?;
             }
             Ok(session)

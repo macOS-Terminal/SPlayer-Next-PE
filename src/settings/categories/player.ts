@@ -231,10 +231,29 @@ const playerCategory: SettingCategory = {
               visible: () => useSettingsStore().player.transitionMode === "automix-pro",
             },
             {
+              key: "automixProUseModels",
+              type: "switch",
+              binding: { store: "settings", path: "player.automixProUseModels" },
+              defaultValue: true,
+              visible: () => {
+                const player = useSettingsStore().player;
+                return (
+                  player.transitionMode === "automix-pro" && player.automixProPreset === "ios27_pro"
+                );
+              },
+            },
+            {
               key: "automixComponents",
               type: "custom",
               component: AutoMixComponents,
-              visible: () => useSettingsStore().player.transitionMode === "automix",
+              visible: () => {
+                const player = useSettingsStore().player;
+                if (player.transitionMode === "automix") return true;
+                if (player.transitionMode !== "automix-pro") return false;
+                // iOS 26 永不加载模型；iOS 27 强制使用；iOS 27 Pro 由开关决定
+                if (player.automixProPreset === "ios27") return true;
+                return player.automixProPreset === "ios27_pro" && player.automixProUseModels;
+              },
             },
             {
               key: "automixCrossfadeFallback",

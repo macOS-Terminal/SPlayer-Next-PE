@@ -14,14 +14,15 @@ app.once("before-quit", () => shutdown.abort());
 
 /**
  * 为推理子进程计算线程上限，为音频解码与界面线程保留余量
+ * 低配 4 核 8 线程（如 i5-8565U）按物理核估算并只给 2 线程，避免与实时音频抢占
  * @returns 推荐的最大算子线程数
  */
 const computeWorkerThreads = (): number => {
-  const cores = os.availableParallelism?.() ?? os.cpus().length;
-  if (cores <= 4) return 1;
-  if (cores <= 6) return 2;
-  // worker 已降为低优先级且关闭自旋等待，适度提高并行度可明显缩短 Demucs 预热延迟
-  return Math.min(4, Math.max(2, Math.floor(cores / 2)));
+  const logical = os.availableParallelism?.() ?? os.cpus().length;
+  const physical = Math.max(1, Math.ceil(logical / 2));
+  if (physical <= 2) return 1;
+  if (physical <= 4) return 2;
+  return Math.min(3, Math.max(2, Math.floor(physical / 2)));
 };
 
 /**
@@ -148,6 +149,8 @@ export const runAutoMixModel = <T>(
         windows,
         maxThreads,
         skipValidate,
+        // 低配机器核显（如 UHD 620）不参与推理，统一使用 CPU 并限制线程数，避免抢占音频与界面
+        cpuOnly: true,
       }),
     );
   });

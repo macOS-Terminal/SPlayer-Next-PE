@@ -213,6 +213,7 @@ export declare const LiquidGlassUI: {
     width?: number;
     anchorGap?: number;
     keepTriggerVisible?: boolean;
+    menuFilter?: { specOp?: number; bezel?: number; refr?: number; rimBoost?: number };
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;
@@ -229,6 +230,7 @@ export declare const LiquidGlassUI: {
     width?: number;
     anchorGap?: number;
     keepTriggerVisible?: boolean;
+    menuFilter?: { specOp?: number; bezel?: number; refr?: number; rimBoost?: number };
     quickActions?: QuickAction[];
     items?: MenuItem[];
     immediateSelect?: boolean;

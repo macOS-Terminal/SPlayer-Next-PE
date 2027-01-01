@@ -1136,10 +1136,14 @@
     },
     "automixProPreset": {
       "label": "AutoMix Pro 混音预设",
-      "description": "切换不同世代的对拍、低频切换与特效桥接策略，免模型原生支持高解析无损",
+      "description": "切换不同世代的对拍、低频切换与特效桥接策略；iOS 27 使用 Beat This! + Demucs 模型，iOS 27 Pro 可开关模型，iOS 26 为纯 DSP 不用模型",
       "ios27Pro": "iOS 27 Pro",
       "ios27": "iOS 27.3",
       "ios26": "iOS 26"
+    },
+    "automixProUseModels": {
+      "label": "使用端侧 AI 模型",
+      "description": "iOS 27 Pro 使用 Beat This! 节拍与 Demucs 分轨模型提升对拍和声部换手；关闭后走零模型纯 DSP，CPU 占用更低"
     },
     "automixCrossfadeFallback": {
       "label": "无法混音时交叉过渡",
@@ -1147,7 +1151,7 @@
     },
     "automixComponents": {
       "label": "AutoMix 模型管理",
-      "description": "AutoMix 效果必要的模型，未就绪时，将回退默认效果",
+      "description": "Beat This! 节拍与 Demucs 分轨模型：iOS 27 使用、iOS 27 Pro 可按开关启用、iOS 26 不使用；未就绪时回退纯 DSP",
       "configure": "模型配置",
       "download": "下载",
       "ready": "已安装",

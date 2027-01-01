@@ -55,6 +55,8 @@ struct TransitionCommand {
     tail_fx: TransitionTailFx,
     pro_dsp: Option<AutoMixProDspConfig>,
     pro_sweep: ProSweepFilter,
+    /// 模型声部（鼓/贝斯/人声）各自经同参数线性扫频，保证与干声扫频严格等价
+    pro_stems_sweep_a: [ProSweepFilter; 3],
     pro_loop: ProBarLoop,
     pro_delay: ProTempoDelay,
     pro_stems_a: StemSplitter,
@@ -225,6 +227,21 @@ impl TransitionControl {
                     cfg.filter_sweep,
                 ),
                 None => ProSweepFilter::new(sample_rate, ch, 18_000.0, 3_500.0, 0.9, false),
+            },
+            pro_stems_sweep_a: match pro {
+                Some(cfg) => std::array::from_fn(|_| {
+                    ProSweepFilter::new(
+                        sample_rate,
+                        ch,
+                        cfg.sweep_start_hz,
+                        cfg.sweep_end_hz,
+                        cfg.sweep_q,
+                        cfg.filter_sweep,
+                    )
+                }),
+                None => std::array::from_fn(|_| {
+                    ProSweepFilter::new(sample_rate, ch, 18_000.0, 3_500.0, 0.9, false)
+                }),
             },
             pro_loop: match pro {
                 Some(cfg) => ProBarLoop::new(
@@ -462,6 +479,7 @@ impl TransitionSource {
         let source_position = self.active.source_sample_position();
         let a = self.active.next();
         let stems_a = self.active.current_stems();
+        let has_model_stems_a = self.active.has_model_stems();
         let cancel_requested = self.control.cancel_requested.load(Ordering::Acquire);
         if cancel_requested && transition.faded == 0 {
             self.cancel_transition();
@@ -634,6 +652,7 @@ impl TransitionSource {
             transition.command.next.next().unwrap_or(0.0)
         };
         let stems_b = transition.command.next.current_stems();
+        let has_model_stems_b = transition.command.next.has_model_stems();
         // 相关度估计按采样推进，帧末选增益；同母带素材自动靠向线性曲线，避免中点过载。
         // 任一侧静音时相关度无定义，此时不更新估计：否则下一曲断流期间会被拖回等功率曲线，
         // 恢复出声的那一帧增益会突然抬高，听感就是交接中途“被推了一下”。
@@ -647,6 +666,7 @@ impl TransitionSource {
             if transition.command.envelopes.is_some() {
                 let fallback_stems = if transition.command.real_audio
                     && transition.command.pro_dsp.is_some()
+                    && !has_model_stems_a
                 {
                     transition.command.pro_stems_a.split(sample, channel_idx)
                 } else {
@@ -793,17 +813,44 @@ impl TransitionSource {
         let mut effective_a = shaped_sample;
         let mut mixed = if transition.command.real_audio && !cancel_requested {
             if use_pro_stems {
-                // AutoMix Pro Section 6 声部错开交接：先经人声安全微循环与预设扫频，再用零模型四声部分频器交由 8 包络与 150Hz KickSplit 混音
-                let looped_a = transition
-                    .command
-                    .pro_loop
-                    .process(shaped_sample, channel_idx, handover_p);
+                // AutoMix Pro Section 6 声部错开交接：Beat This!/Demucs 模型声部存在时
+                // 直接使用模型鼓/贝斯/人声三路，缺失时回退零模型 180Hz/3kHz 分频器。
+                // 微循环无法逐路重排模型声部，模型模式保持原速以保证三路与干声对齐
+                let looped_a = if has_model_stems_a {
+                    shaped_sample
+                } else {
+                    transition
+                        .command
+                        .pro_loop
+                        .process(shaped_sample, channel_idx, handover_p)
+                };
                 if frame_start {
                     transition.command.pro_sweep.update(handover_p);
+                    if has_model_stems_a {
+                        for sweep in &mut transition.command.pro_stems_sweep_a {
+                            sweep.update(handover_p);
+                        }
+                    }
                 }
                 effective_a = transition.command.pro_sweep.process(looped_a, channel_idx);
-                active_stems_a = transition.command.pro_stems_a.split(effective_a, channel_idx);
-                active_stems_b = transition.command.pro_stems_b.split(b, channel_idx);
+                // 扫频是线性低通：三路模型声部各自经过同参数扫频后相加，与整体扫频等价，
+                // 残差 effective_a - Σstems 即已扫频的伴奏层
+                active_stems_a = if has_model_stems_a {
+                    let s0 =
+                        transition.command.pro_stems_sweep_a[0].process(stems_a[0], channel_idx);
+                    let s1 =
+                        transition.command.pro_stems_sweep_a[1].process(stems_a[1], channel_idx);
+                    let s2 =
+                        transition.command.pro_stems_sweep_a[2].process(stems_a[2], channel_idx);
+                    [s0, s1, s2]
+                } else {
+                    transition.command.pro_stems_a.split(effective_a, channel_idx)
+                };
+                active_stems_b = if has_model_stems_b {
+                    stems_b
+                } else {
+                    transition.command.pro_stems_b.split(b, channel_idx)
+                };
                 effective_a * g[0][3] * transition.levels[0]
                     + b * g[1][3] * transition.levels[1]
                     + handoff_air * transition.levels[1]

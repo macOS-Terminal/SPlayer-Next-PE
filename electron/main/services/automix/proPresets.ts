@@ -1,5 +1,13 @@
 import type { AutoMixProPresetId } from "@shared/types/automix";
 
+/**
+ * 预设的端侧模型策略：
+ * - `off`：永不读取 Beat This! / Demucs（iOS 26 纯 DSP）
+ * - `required`：优先使用 Beat This! + Demucs，模型缺失时回退纯 DSP（iOS 27）
+ * - `toggle`：由设置开关 `player.automixProUseModels` 决定（iOS 27 Pro）
+ */
+export type AutoMixModelPolicy = "off" | "required" | "toggle";
+
 /** AutoMix Pro 单档预设参数（严格对齐 automix-engine 1.0.0 三预设规格） */
 export interface AutoMixProPreset {
   id: AutoMixProPresetId;
@@ -69,6 +77,8 @@ export interface AutoMixProPreset {
   outgoingDelayMaxMs: number;
   /** 仅在节奏/调性不兼容桥接时注入混响延迟 */
   fxOnlyForIncompatible: boolean;
+  /** 端侧模型策略（Beat This! 节拍 + Demucs 四声部分离） */
+  modelPolicy: AutoMixModelPolicy;
 }
 
 /** AutoMix Pro 三套洁净室预设表（默认 ios27_pro，严格对齐 automix-engine 1.0.0 TOML 校准表） */
@@ -111,6 +121,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     outgoingDelayMinMs: 110,
     outgoingDelayMaxMs: 900,
     fxOnlyForIncompatible: true,
+    modelPolicy: "toggle",
   },
   ios27: {
     id: "ios27",
@@ -150,6 +161,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     outgoingDelayMinMs: 110,
     outgoingDelayMaxMs: 900,
     fxOnlyForIncompatible: true,
+    modelPolicy: "required",
   },
   ios26: {
     id: "ios26",
@@ -189,6 +201,7 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
     outgoingDelayMinMs: 110,
     outgoingDelayMaxMs: 900,
     fxOnlyForIncompatible: false,
+    modelPolicy: "off",
   },
 };
 
@@ -199,3 +212,12 @@ export const AUTOMIX_PRO_PRESETS: Record<AutoMixProPresetId, AutoMixProPreset> =
  */
 export const resolveAutoMixProPreset = (id?: AutoMixProPresetId): AutoMixProPreset =>
   (id && AUTOMIX_PRO_PRESETS[id]) || AUTOMIX_PRO_PRESETS.ios27_pro;
+
+/**
+ * 判断当前预设是否应该运行端侧模型
+ * @param preset - 已解析的预设参数
+ * @param proToggle - 设置页中 iOS 27 Pro 的模型开关
+ * @returns 需要运行 Beat This! / Demucs 时为 true
+ */
+export const resolveAutoMixModelUse = (preset: AutoMixProPreset, proToggle: boolean): boolean =>
+  preset.modelPolicy === "required" ? true : preset.modelPolicy === "toggle" ? proToggle : false;

@@ -1,11 +1,8 @@
-import path from "node:path";
-import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
-import { getEngine } from "@main/services/engine";
-import { automixCacheDir, automixDirs } from "@main/utils/paths";
+import { rm, stat } from "node:fs/promises";
 import type { AutoMixPlan, AutoMixProfile } from "@shared/types/automix";
 import type { AnalysisTrack } from "./analysisHost";
-import { runAutoMixModel, runAutoMixTask } from "./inference";
-import { readStemCache, stemCacheKey, trimStemCache, writeStemCache } from "./stemCache";
+import { runAutoMixTask } from "./inference";
+import { MAX_SEPARATION_MS, separateAutoMixStems } from "./stems";
 import { measureVocalActivity, refineAutoMixVocals } from "./vocals";
 import { measureMixWindow } from "./features";
 import { playerLog } from "@main/utils/logger";
@@ -13,119 +10,6 @@ import type { AutoMixCandidate } from "./planner";
 
 /** 只保留最近四对交接的磁盘窗口，不缓存 PCM 或模型张量 */
 const completed = new Map<string, { plan: AutoMixPlan; directory: string | null }>();
-let workspace: Promise<void> | undefined;
-/** 声部分离窗口上限，对应 worker 与引擎的 1_058_444 帧（44.1kHz 下 24 秒） */
-const MAX_SEPARATION_MS = 24_000;
-/** 分离模型身份，模型升级后旧缓存自动失效 */
-let modelTag: Promise<string> | undefined;
-
-/** 一组分离窗口的磁盘结果 */
-interface Separation {
-  directory: string | null;
-  windows: { input: string; output: string; startMs: number; endMs: number }[];
-  frames: number[];
-  vocals: number[][];
-  cached: boolean;
-}
-
-/**
- * 读取分离模型文件身份，同一会话只统计一次
- * @returns 模型大小与修改时间拼成的标识
- */
-const demucsTag = (): Promise<string> => {
-  modelTag ??= stat(path.join(automixDirs.demucs, "htdemucs.onnx"))
-    .then((info) => `${info.size}:${Math.round(info.mtimeMs)}`)
-    .catch(() => "missing");
-  return modelTag;
-};
-
-/**
- * 导出窗口并运行声部分离，命中缓存时直接复用上次结果
- * @param tracks - 两路实际音源
- * @param ranges - 绝对毫秒窗口，第一项属于当前曲
- * @param signal - 当前预载的取消信号
- * @returns 分离结果，调用方负责保留或删除目录
- */
-const separate = async (
-  tracks: AnalysisTrack[],
-  ranges: { startMs: number; endMs: number }[],
-  signal: AbortSignal,
-): Promise<Separation> => {
-  // 只清理上一会话遗留的临时窗口，跨会话复用的分离缓存保留
-  workspace ??= mkdir(automixCacheDir, { recursive: true })
-    .then(async () => {
-      for (const name of await readdir(automixCacheDir)) {
-        if (name === "stems") continue;
-        await rm(path.join(automixCacheDir, name), { recursive: true, force: true }).catch(
-          () => {},
-        );
-      }
-    })
-    .then(() => trimStemCache())
-    .then(() => undefined);
-  await workspace;
-  const tag = await demucsTag();
-  const keys = await Promise.all(
-    ranges.map(async (range, index) => {
-      const info = await stat(tracks[index].source);
-      const identity = `${tracks[index].source}:${info.size}:${Math.round(info.mtimeMs)}`;
-      return stemCacheKey(identity, range.startMs, range.endMs, tag);
-    }),
-  );
-  const cached = await Promise.all(keys.map((key) => readStemCache(key)));
-  if (cached.every((entry) => entry != null)) {
-    playerLog.info("AutoMix 复用上次声部分离结果");
-    return {
-      directory: null,
-      windows: ranges.map((range, index) => ({
-        input: "",
-        output: cached[index]!.file,
-        startMs: range.startMs,
-        endMs: range.endMs,
-      })),
-      frames: cached.map((entry) => entry!.frames),
-      vocals: cached.map((entry) => entry!.vocals),
-      cached: true,
-    };
-  }
-  const directory = await mkdtemp(path.join(automixCacheDir, "mix-"));
-  const windows = ranges.map((window, index) => ({
-    input: path.join(directory, index + ".pcm"),
-    output: path.join(directory, index + ".stems"),
-    ...window,
-  }));
-  try {
-    await Promise.all(
-      windows.map(async (window, index) => {
-        signal.throwIfAborted();
-        await getEngine().exportAutoMixWindow(
-          tracks[index === 0 ? 0 : 1].source,
-          window.startMs / 1000,
-          window.endMs / 1000,
-          false,
-          window.input,
-        );
-      }),
-    );
-    const results = await runAutoMixModel<{ structure: { vocals: number[] }; frames: number }>(
-      "demucs",
-      windows,
-      signal,
-    );
-    const frames = results.map((result) => result.frames);
-    const vocals = results.map((result) => result.structure.vocals);
-    // 缓存写入失败不影响本次结果，下一对相同曲目再重算即可
-    await Promise.all(
-      keys.map((key, index) =>
-        writeStemCache(key, windows[index].output, frames[index], vocals[index]),
-      ),
-    );
-    return { directory, windows, frames, vocals, cached: false };
-  } catch (error) {
-    await rm(directory, { recursive: true, force: true });
-    throw error;
-  }
-};
 
 /**
  * 分析实际声部，唱句完整时安排分层对拍
@@ -170,7 +54,7 @@ export const enhanceAutoMixPlan = (
       playerLog.info("AutoMix 跳过区间超出声部分离窗口，不做混音");
       return undefined;
     }
-    const separation = await separate(tracks, ranges, signal);
+    const separation = await separateAutoMixStems(tracks, ranges, signal);
     const { directory, windows, frames, vocals } = separation;
     const voices = profiles.map((profile, index) =>
       measureVocalActivity(profile, vocals[index], windows[index].startMs),

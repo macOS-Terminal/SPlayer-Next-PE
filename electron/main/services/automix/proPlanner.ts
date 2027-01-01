@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { getEngine } from "@main/services/engine";
 import type { JsAutoMixFeatures } from "@splayer/audio-engine";
 import type {
@@ -6,9 +6,16 @@ import type {
   AutoMixPlan,
   AutoMixProDspPlan,
   AutoMixProPresetId,
+  AutoMixProfile,
+  AutoMixStemWindow,
 } from "@shared/types/automix";
-import type { AnalysisTrack } from "./analysisHost";
+import { playerLog } from "@main/utils/logger";
+import { analyzeAutoMixTracks, type AnalysisTrack } from "./analysisHost";
+import { getAutoMixComponentStatus } from "./components";
+import { runAutoMixTask } from "./inference";
 import { resolveAutoMixProPreset } from "./proPresets";
+import { MAX_SEPARATION_MS, separateAutoMixStems, type Separation } from "./stems";
+import { measureVocalActivity } from "./vocals";
 
 /** 梅尔谱固定帧率（22050 Hz / 441 hop = 50 fps）与频带数 */
 const MEL_FPS = 50;
@@ -291,6 +298,102 @@ const summarizeFeatures = (feature: JsAutoMixFeatures): ProTrackSummary => {
 };
 
 /**
+ * 将 Beat This! 模型档案转换为 Pro 结构摘要：节拍周期、稳定度与重拍网格全部来自模型
+ * @param profile - 模型节拍分析后的有限档案
+ * @returns 与纯 DSP 摘要同构的曲目结构
+ */
+const summarizeProfile = (profile: AutoMixProfile): ProTrackSummary => {
+  const levels = profile.levels;
+  const chroma = profile.chroma;
+  const sorted = [...levels].sort((a, b) => a - b);
+  const ref = Math.max(0.01, sorted[Math.floor(sorted.length * 0.8)] ?? 0.05);
+  const activeLevels = levels.filter((value) => value >= ref * 0.25);
+  const bodyRms = activeLevels.length
+    ? Math.sqrt(activeLevels.reduce((acc, value) => acc + value * value, 0) / activeLevels.length)
+    : ref;
+  const { keyIndex, keyMinor } = detectKey(chroma);
+  return {
+    startMs: profile.startMs,
+    endMs: profile.endMs,
+    firstAudibleMs: profile.firstAudibleMs,
+    lastAudibleMs: profile.lastAudibleMs,
+    bodyEndMs: profile.bodyEndMs,
+    bpm: profile.periodMs ? 60_000 / profile.periodMs : null,
+    periodMs: profile.periodMs,
+    stability: profile.stability,
+    downbeats: profile.downbeats,
+    levels,
+    chroma,
+    vocalDensity: new Array<number>(levels.length).fill(0),
+    keyIndex,
+    keyMinor,
+    bodyRms,
+  };
+};
+
+/**
+ * 计算交接段的声部分离窗口：只覆盖真正发生声部换手的重叠段，前后各留 200ms，
+ * 并约束在 worker 的 2–24 秒窗口范围内；超界时返回空回退零模型分频
+ * @param tracks - 两路音源范围
+ * @param outStartMs - 当前曲重叠起点（绝对毫秒）
+ * @param inStartMs - 下一曲入口（绝对毫秒）
+ * @param durationMs - 重叠乐句时长
+ * @param outgoingRate - 当前曲变速倍率
+ * @returns 两路分离窗口或空
+ */
+const separationRanges = (
+  tracks: AnalysisTrack[],
+  outStartMs: number,
+  inStartMs: number,
+  durationMs: number,
+  outgoingRate: number,
+): { startMs: number; endMs: number }[] | null => {
+  const build = (
+    track: AnalysisTrack,
+    startMs: number,
+    endMs: number,
+  ): { startMs: number; endMs: number } | null => {
+    const limitStart = track.startMs;
+    const limitEnd = track.endMs ?? Number.POSITIVE_INFINITY;
+    let start = Math.max(limitStart, startMs - 200);
+    let end = Math.min(limitEnd, endMs + 200);
+    if (end - start < 2000) {
+      const mid = (start + end) / 2;
+      start = Math.max(limitStart, mid - 1000);
+      end = Math.min(limitEnd, mid + 1000);
+    }
+    if (end - start < 2000 || end - start > MAX_SEPARATION_MS) return null;
+    return { startMs: Math.round(start), endMs: Math.round(end) };
+  };
+  const outgoing = build(tracks[0], outStartMs, outStartMs + durationMs * outgoingRate);
+  const incoming = build(tracks[1], inStartMs, inStartMs + durationMs);
+  return outgoing && incoming ? [outgoing, incoming] : null;
+};
+
+/**
+ * 将 Demucs 分离出的人声实际电平折算到摘要的 100ms 时间轴，用于 Vocal-Safe 门控与动态前导窗
+ * @param summaries - 两曲结构摘要
+ * @param separation - 分离结果（含逐百毫秒人声电平）
+ * @returns 带真实人声密度的摘要
+ */
+const applyStemVocalDensity = (
+  summaries: ProTrackSummary[],
+  separation: Separation,
+): ProTrackSummary[] =>
+  summaries.map((summary, index) => {
+    const window = separation.windows[index];
+    const levels = separation.vocals[index] ?? [];
+    if (!window || !levels.length) return summary;
+    const activity = measureVocalActivity(summary, levels, window.startMs);
+    const density = new Array<number>(summary.levels.length).fill(0);
+    for (let i = 0; i < activity.weights.length; i++) {
+      const at = Math.floor((activity.startMs + i * 100 - summary.startMs) / 100);
+      if (at >= 0 && at < density.length) density[at] = Math.max(density[at], activity.weights[i]);
+    }
+    return { ...summary, vocalDensity: density };
+  });
+
+/**
  * 提取两曲的纯本地 DSP 音乐特征摘要（无需下载 ONNX/Demucs 模型，跨平台通用）
  * @param tracks - 当前曲尾与下一曲首的本地音源范围
  * @param signal - 预载取消信号
@@ -486,16 +589,42 @@ const buildProEnvelopes = (
  * @param signal - 预载取消信号
  * @returns 可直接提交给原生引擎的 AutoMix Pro 计划，无法平滑过渡时返回 undefined
  */
+export interface AutoMixProOptions {
+  /** 是否启用 Beat This! 节拍与 Demucs 分轨模型；缺省为纯 DSP */
+  useModels?: boolean;
+}
+
 export const planAutoMixPro = async (
   tracks: AnalysisTrack[],
   currentEndMs: number,
   presetId: AutoMixProPresetId | undefined,
   signal: AbortSignal,
+  options: AutoMixProOptions = {},
 ): Promise<AutoMixPlan | undefined> => {
   const preset = resolveAutoMixProPreset(presetId);
-  const summaries = await analyzeProTracks(tracks, signal);
+  let summaries: ProTrackSummary[] | null = null;
+  let models = { beat: false, stems: false };
+  if (options.useModels) {
+    const components = await getAutoMixComponentStatus();
+    if (components.models.every((model) => model.state === "ready")) {
+      const profiles = await analyzeAutoMixTracks(tracks, signal).catch((error) => {
+        if (!signal.aborted) {
+          playerLog.warn("AutoMix Pro 节拍模型分析失败，回退纯 DSP 节拍网格", error);
+        }
+        return null;
+      });
+      if (profiles) {
+        summaries = profiles.map(summarizeProfile);
+        models.beat = true;
+      }
+    } else if (!signal.aborted) {
+      playerLog.info("AutoMix Pro 模型组件未全部就绪，回退纯 DSP（可在模型管理中安装）");
+    }
+  }
+  if (!summaries) summaries = await analyzeProTracks(tracks, signal);
   if (!summaries || summaries.length < 2) return undefined;
-  const [outgoing, incoming] = summaries;
+  const list: ProTrackSummary[] = summaries;
+  let [outgoing, incoming] = list;
 
   const outLimitMs = Math.min(currentEndMs, outgoing.lastAudibleMs + 250, outgoing.endMs);
   const rawEntryMs = Math.max(incoming.startMs, incoming.firstAudibleMs - 80);
@@ -653,6 +782,40 @@ export const planAutoMixPro = async (
     strategy = "bridge";
   }
 
+  // Section 6.3 模型声部分离：用 Demucs 四声部替换零模型分频器，真实人声电平用于门控与动态前导窗
+  let stems: AutoMixPlan["stems"];
+  if (models.beat) {
+    const ranges = separationRanges(tracks, outStartMs, inStartMs, durationMs, outgoingRate);
+    if (ranges) {
+      const separation = await runAutoMixTask(signal, () =>
+        separateAutoMixStems(tracks, ranges, signal),
+      ).catch((error) => {
+        if (!signal.aborted) {
+          playerLog.warn("AutoMix Pro 分轨模型不可用，回退零模型分频器", error);
+        }
+        return undefined;
+      });
+      if (separation) {
+        const voiced = applyStemVocalDensity(list, separation);
+        [outgoing, incoming] = voiced;
+        const stem = (index: number): AutoMixStemWindow => ({
+          path: separation.windows[index].output,
+          startMs: separation.windows[index].startMs,
+          frames: separation.frames[index],
+        });
+        stems = { outgoing: stem(0), incoming: stem(1) };
+        models = { ...models, stems: true };
+        await Promise.all(
+          separation.windows.map((window) =>
+            window.input ? rm(window.input, { force: true }) : undefined,
+          ),
+        );
+      }
+    } else if (!signal.aborted) {
+      playerLog.info("AutoMix Pro 分离窗口超出 24 秒或不足 2 秒，回退零模型分频器");
+    }
+  }
+
   // Section 6.1 固件动态时间规则（firmware_timing）：依据每对歌曲的小节网格、节拍稳定度、入曲前导人声与最大跨度动态求解前导效果窗，绝不硬编码固定时长
   const handoverDurationMs = durationMs;
   const barMsForLead = Math.min(3800, Math.max(1200, beatPeriodMs * 4));
@@ -718,7 +881,9 @@ export const planAutoMixPro = async (
   const loopHash = deterministicHash01(
     Math.round(outStartMs) * 31 + Math.round(inStartMs) * 17 + Math.round(beatPeriodMs),
   );
+  // 模型模式使用真实声部换手：节拍微循环会破坏模型三路与干声的时间对齐，故模型计划不启用循环
   const allowLoop =
+    !models.beat &&
     preset.loopEnabled &&
     preset.loopProbability > 0 &&
     loopHash <= preset.loopProbability &&
@@ -781,5 +946,7 @@ export const planAutoMixPro = async (
     envelopes,
     strategy,
     proDsp,
+    stems,
+    modelBacked: models.beat,
   };
 };

@@ -355,6 +355,8 @@ export interface PlayerSettings {
   transitionMode: TransitionMode;
   /** AutoMix Pro 过渡预设档位 */
   automixProPreset: import("@shared/types/automix").AutoMixProPresetId;
+  /** iOS 27 Pro 是否启用 Beat This! + Demucs 端侧模型（关闭后走零模型纯 DSP） */
+  automixProUseModels: boolean;
   /** 曲尾交接时机与淡化时长偏好 */
   transitionPreference: TransitionPreference;
   /** AutoMix 对拍与原速桥接都不适用时是否改用交叉过渡，关闭时直接切歌 */
