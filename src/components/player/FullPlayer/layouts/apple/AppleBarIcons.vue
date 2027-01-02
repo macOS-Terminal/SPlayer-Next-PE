@@ -117,7 +117,7 @@ const toggleLyric = (): void => {
       type="cover"
       variant="text"
       size="auto"
-      class="apple-bar-vibrant apple-airplay-landscape h-[clamp(24px,calc(var(--apple-u,1vh)*4.6),48px)] p-0 inline-flex items-center !justify-start text-white/[0.48] pointer-events-none"
+      class="apple-bar-vibrant apple-airplay-landscape h-[clamp(24px,calc(var(--apple-u,1vh)*4.6),72px)] p-0 inline-flex items-center !justify-start text-white/[0.48] pointer-events-none"
       :aria-label="t('player.airdrop')"
       :title="t('player.airdrop')"
       tabindex="-1"
@@ -126,12 +126,12 @@ const toggleLyric = (): void => {
       <IconSpAmAirdrop class="apple-airplay-svg shrink-0" />
     </SButton>
 
-    <div class="flex items-center gap-[clamp(12px,calc(var(--apple-u,1vh)*2.1),24px)]">
+    <div class="flex items-center gap-[clamp(12px,calc(var(--apple-u,1vh)*2.1),36px)]">
       <SButton
         type="cover"
         variant="text"
         size="auto"
-        class="apple-bar-vibrant size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),44px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="apple-bar-vibrant size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),68px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           !hasLyric
             ? 'text-white/[0.24]'
@@ -146,9 +146,9 @@ const toggleLyric = (): void => {
       >
         <IconSpAmLyricsActive
           v-if="lyricVisible"
-          class="size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),44px)]"
+          class="size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),68px)]"
         />
-        <IconSpAmLyrics v-else class="size-[clamp(20px,calc(var(--apple-u,1vh)*3.6),36px)]" />
+        <IconSpAmLyrics v-else class="size-[clamp(20px,calc(var(--apple-u,1vh)*3.6),54px)]" />
       </SButton>
 
       <SButton
@@ -156,7 +156,7 @@ const toggleLyric = (): void => {
         type="cover"
         variant="text"
         size="auto"
-        class="apple-bar-vibrant size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),44px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
+        class="apple-bar-vibrant size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),68px)] p-0 inline-flex items-center !justify-center transition-[opacity,transform,color] duration-200 active:scale-90"
         :class="
           status.fullQueueOpen
             ? 'text-white/[0.58] hover:text-white/[0.74]'
@@ -168,9 +168,9 @@ const toggleLyric = (): void => {
       >
         <IconSpAmPlaylistActive
           v-if="status.fullQueueOpen"
-          class="size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),44px)]"
+          class="size-[clamp(24px,calc(var(--apple-u,1vh)*4.5),68px)]"
         />
-        <IconSpAmPlaylist v-else class="size-[clamp(20px,calc(var(--apple-u,1vh)*3.5),35px)]" />
+        <IconSpAmPlaylist v-else class="size-[clamp(20px,calc(var(--apple-u,1vh)*3.5),52px)]" />
       </SButton>
     </div>
   </div>
@@ -184,7 +184,7 @@ const toggleLyric = (): void => {
 
 /* 补偿 am-airdrop.svg 左侧 11.86/64 (18.5%) 内边距，并按 --apple-u 保持各窗口比例一致体量 */
 .apple-airplay-svg {
-  --airplay-size: clamp(20px, calc(var(--apple-u, 1vh) * 4.3), 44px);
+  --airplay-size: clamp(20px, calc(var(--apple-u, 1vh) * 4.3), 66px);
   width: var(--airplay-size);
   height: var(--airplay-size);
   margin-left: calc(var(--airplay-size) * -0.185);
