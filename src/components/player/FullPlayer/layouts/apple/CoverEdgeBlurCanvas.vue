@@ -639,9 +639,9 @@ const drawLandscapeExtendedFrame = (
   }
   scratchCtx.restore();
 
-  // 全屏归一化锚点（真实跟踪播控栏顶缘 controlsTopRel，适配任意分辨率与 Windows 100% 缩放）
-  const leftRel = Math.min(0.12, Math.max(0, coverX / cw));
-  const rightRel = Math.min(0.56, Math.max(0.32, rightX / cw));
+  // 全屏归一化锚点（真实跟踪播控栏顶缘与封面边界，兼容 4:3 / 16:9 / 21:9 及任意 DPI 缩放）
+  const leftRel = Math.min(0.14, Math.max(0, coverX / cw));
+  const rightRel = Math.min(0.56, Math.max(0.22, rightX / cw));
   const titleY = Math.min(0.74, Math.max(0.5, controlsTopRel));
 
   // 第一级：宽幅大气散景溶解底层（240px 画布下 blur ~14.4px ≈ 80px CSS），
@@ -665,22 +665,23 @@ const drawLandscapeExtendedFrame = (
   const l2 = Math.max(l1 + 0.01, leftRel * 1.05);
   const l3 = Math.max(l2 + 0.016, leftRel + 0.024);
   const l4 = Math.min(0.16, Math.max(l3 + 0.018, leftRel + 0.048));
-  const r0 = Math.max(l4 + 0.06, rightRel - 0.145);
-  const r1 = Math.min(0.54, Math.max(r0 + 0.04, rightRel - 0.07));
-  const r2 = Math.min(0.575, Math.max(r1 + 0.03, rightRel - 0.012));
-  const r3 = Math.min(0.61, Math.max(r2 + 0.03, rightRel + 0.042));
-  const r4 = Math.min(0.65, Math.max(r3 + 0.03, rightRel + 0.092));
-  const r5 = Math.min(0.695, Math.max(r4 + 0.03, rightRel + 0.14));
-  deepH.addColorStop(0, "rgba(255, 255, 255, 0)");
-  deepH.addColorStop(l1, "rgba(255, 255, 255, 0.18)");
-  deepH.addColorStop(l2, "rgba(255, 255, 255, 0.56)");
-  deepH.addColorStop(l3, "rgba(255, 255, 255, 0.90)");
+  const r0 = Math.max(l4 + 0.06, rightRel - 0.14);
+  const r1 = Math.min(0.51, Math.max(r0 + 0.03, rightRel - 0.065));
+  const r2 = Math.min(0.555, Math.max(r1 + 0.03, rightRel - 0.01));
+  const r3 = Math.min(0.59, Math.max(r2 + 0.03, rightRel + 0.035));
+  const r4 = Math.min(0.62, Math.max(r3 + 0.025, rightRel + 0.058));
+  const r5 = Math.min(0.64, Math.max(r4 + 0.018, rightRel + 0.075));
+  // 固件逆向 MediaCoreUI DoubleOverlayEffect.firstBlurLayer (0x1cf1c57d4)：左缘保留原画模糊亮度，右缘柔和散景溶入背景至 rightRel+0.075
+  deepH.addColorStop(0, "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(l1, "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(l2, "rgba(255, 255, 255, 1)");
+  deepH.addColorStop(l3, "rgba(255, 255, 255, 1)");
   deepH.addColorStop(l4, "rgba(255, 255, 255, 1)");
   deepH.addColorStop(r0, "rgba(255, 255, 255, 1)");
-  deepH.addColorStop(r1, "rgba(255, 255, 255, 0.78)");
-  deepH.addColorStop(r2, "rgba(255, 255, 255, 0.44)");
-  deepH.addColorStop(r3, "rgba(255, 255, 255, 0.18)");
-  deepH.addColorStop(r4, "rgba(255, 255, 255, 0.05)");
+  deepH.addColorStop(r1, "rgba(255, 255, 255, 0.72)");
+  deepH.addColorStop(r2, "rgba(255, 255, 255, 0.36)");
+  deepH.addColorStop(r3, "rgba(255, 255, 255, 0.12)");
+  deepH.addColorStop(r4, "rgba(255, 255, 255, 0.03)");
   deepH.addColorStop(r5, "rgba(255, 255, 255, 0)");
   deepH.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = deepH;
@@ -736,17 +737,17 @@ const drawLandscapeExtendedFrame = (
   const ml3 = Math.max(ml2 + 0.014, leftRel + 0.028);
   const ml4 = Math.min(0.18, Math.max(ml3 + 0.016, leftRel + 0.05));
   const mr0 = Math.max(ml4 + 0.06, rightRel - 0.14);
-  const mr1 = Math.min(0.51, Math.max(mr0 + 0.04, rightRel - 0.072));
-  const mr2 = Math.min(0.54, Math.max(mr1 + 0.03, rightRel - 0.02));
-  const mr3 = Math.min(0.575, Math.max(mr2 + 0.028, rightRel + 0.026));
-  midH.addColorStop(0, "rgba(255, 255, 255, 0)");
-  midH.addColorStop(ml1, "rgba(255, 255, 255, 0)");
-  midH.addColorStop(ml2, "rgba(255, 255, 255, 0.45)");
-  midH.addColorStop(ml3, "rgba(255, 255, 255, 0.90)");
+  const mr1 = Math.min(0.5, Math.max(mr0 + 0.03, rightRel - 0.075));
+  const mr2 = Math.min(0.535, Math.max(mr1 + 0.03, rightRel - 0.025));
+  const mr3 = Math.min(0.57, Math.max(mr2 + 0.028, rightRel + 0.02));
+  midH.addColorStop(0, "rgba(255, 255, 255, 1)");
+  midH.addColorStop(ml1, "rgba(255, 255, 255, 1)");
+  midH.addColorStop(ml2, "rgba(255, 255, 255, 1)");
+  midH.addColorStop(ml3, "rgba(255, 255, 255, 1)");
   midH.addColorStop(ml4, "rgba(255, 255, 255, 1)");
   midH.addColorStop(mr0, "rgba(255, 255, 255, 1)");
-  midH.addColorStop(mr1, "rgba(255, 255, 255, 0.68)");
-  midH.addColorStop(mr2, "rgba(255, 255, 255, 0.28)");
+  midH.addColorStop(mr1, "rgba(255, 255, 255, 0.60)");
+  midH.addColorStop(mr2, "rgba(255, 255, 255, 0.22)");
   midH.addColorStop(mr3, "rgba(255, 255, 255, 0)");
   midH.addColorStop(1, "rgba(255, 255, 255, 0)");
   deepCtx.fillStyle = midH;

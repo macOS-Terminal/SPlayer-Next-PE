@@ -29,6 +29,8 @@ const props = withDefaults(
   defineProps<{
     /** 竖屏布局：采用 Apple Music iPhone 三键播控与紧致间距 */
     portrait?: boolean;
+    /** 横屏沉浸式封面布局 */
+    immersive?: boolean;
     /** 仅渲染曲目头部信息与收藏/菜单按钮（用于竖屏封面头部与歌词顶部栏） */
     headerOnly?: boolean;
     /** 紧凑迷你头部模式（用于竖屏歌词与播放队列顶部迷你信息栏） */
@@ -42,6 +44,7 @@ const props = withDefaults(
   }>(),
   {
     portrait: false,
+    immersive: false,
     headerOnly: false,
     mini: false,
     controlsOnly: false,
@@ -287,7 +290,9 @@ const {
               ? 'apple-title-weight py-0 leading-[1.2] text-[clamp(15.5px,min(4.0vw,1.85vh),19.5px)] text-white/[0.96]'
               : props.portrait
                 ? 'apple-title-weight pt-0.5 pb-0 leading-[1.2] text-[clamp(19.5px,min(5.0vw,2.28vh),24px)] text-white/[0.96]'
-                : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(12px,calc(var(--apple-u,1vh)*2.55),44px)] text-white/[0.96]'
+                : props.immersive
+                  ? 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(14px,calc(var(--apple-u,1vh)*2.98),44px)] text-white/[0.96]'
+                  : 'apple-title-weight pt-0.5 pb-0 leading-[1.22] text-[clamp(12px,calc(var(--apple-u,1vh)*2.55),44px)] text-white/[0.96]'
           "
         >
           {{ displayTrack?.title }}
@@ -310,7 +315,9 @@ const {
               ? 'apple-artist-label--mini mt-[1.5px] font-normal leading-[1.2] text-[clamp(13.5px,min(3.5vw,1.6vh),17px)]'
               : props.portrait
                 ? 'apple-artist-label--portrait mt-[2px] font-normal leading-[1.22] text-[clamp(16.5px,min(4.3vw,1.95vh),21px)]'
-                : 'mt-[2px] font-normal leading-[1.24] text-[clamp(10.5px,calc(var(--apple-u,1vh)*2.22),36px)]'
+                : props.immersive
+                  ? 'apple-artist-label--landscape-imm mt-[1px] font-medium leading-[1.22] text-[clamp(13px,calc(var(--apple-u,1vh)*2.92),42px)]'
+                  : 'mt-[2px] font-normal leading-[1.24] text-[clamp(10.5px,calc(var(--apple-u,1vh)*2.22),36px)]'
           "
         >
           <template v-if="artists.length">
@@ -474,7 +481,9 @@ const {
           :class="
             props.portrait
               ? 'apple-time-label--portrait text-[clamp(11.5px,min(2.9vw,1.32vh),14px)]'
-              : 'text-[clamp(9px,calc(var(--apple-u,1vh)*1.48),24px)]'
+              : props.immersive
+                ? 'apple-time-label--landscape-imm text-[clamp(10px,calc(var(--apple-u,1vh)*1.78),26px)]'
+                : 'text-[clamp(9px,calc(var(--apple-u,1vh)*1.48),24px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -554,7 +563,9 @@ const {
           :class="
             props.portrait
               ? 'apple-time-label--portrait text-[clamp(11.5px,min(2.9vw,1.32vh),14px)]'
-              : 'text-[clamp(9px,calc(var(--apple-u,1vh)*1.48),24px)]'
+              : props.immersive
+                ? 'apple-time-label--landscape-imm text-[clamp(10px,calc(var(--apple-u,1vh)*1.78),26px)]'
+                : 'text-[clamp(9px,calc(var(--apple-u,1vh)*1.48),24px)]'
           "
           @click="toggleTimeFormat"
         >
@@ -618,7 +629,12 @@ const {
     <!-- 横屏播放控制（按 --apple-u 等比缩放，纵向间距按 vh 锁定对齐 iPadOS） -->
     <div
       v-else-if="!props.headerOnly"
-      class="mt-[clamp(4px,1.18vh,20px)] px-[clamp(3px,0.45vw,12px)] flex items-center justify-between text-white"
+      :class="[
+        'flex items-center justify-between text-white',
+        props.immersive
+          ? 'mt-[clamp(4px,0.95vh,12px)] px-[2px]'
+          : 'mt-[clamp(4px,1.18vh,20px)] px-[clamp(3px,0.45vw,12px)]',
+      ]"
     >
       <SButton
         type="cover"
@@ -626,10 +642,14 @@ const {
         circle
         size="auto"
         :class="[
-          'size-[clamp(18px,calc(var(--apple-u,1vh)*3.9),60px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          props.immersive
+            ? 'size-[clamp(20px,calc(var(--apple-u,1vh)*4.2),60px)] shrink-0 amll-media-btn transition-opacity duration-150'
+            : 'size-[clamp(18px,calc(var(--apple-u,1vh)*3.9),60px)] shrink-0 amll-media-btn transition-opacity duration-150',
           shuffleMode === 'on' || heartMode || fmMode
-            ? 'text-white opacity-100 hover:opacity-100'
-            : 'apple-vibrant-icon opacity-40 hover:opacity-75',
+            ? 'apple-mode-btn apple-mode-btn--active text-white opacity-100 hover:opacity-100'
+            : props.immersive
+              ? 'apple-vibrant-icon opacity-[0.15] hover:opacity-75'
+              : 'apple-vibrant-icon opacity-40 hover:opacity-75',
           shufflePressed ? 'amll-pressed' : '',
         ]"
         @click="onShuffleClick"
@@ -643,7 +663,14 @@ const {
           v-else-if="heartMode"
           class="size-[clamp(11px,calc(var(--apple-u,1vh)*2.1),32px)]"
         />
-        <IconSpAmShuffle v-else class="size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]" />
+        <IconSpAmShuffle
+          v-else
+          :class="
+            props.immersive
+              ? 'size-[clamp(16px,calc(var(--apple-u,1vh)*3.55),50px)]'
+              : 'size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]'
+          "
+        />
       </SButton>
       <SButton
         type="cover"
@@ -694,10 +721,14 @@ const {
         circle
         size="auto"
         :class="[
-          'size-[clamp(18px,calc(var(--apple-u,1vh)*3.9),60px)] shrink-0 amll-media-btn transition-opacity duration-150',
+          props.immersive
+            ? 'size-[clamp(20px,calc(var(--apple-u,1vh)*4.2),60px)] shrink-0 amll-media-btn transition-opacity duration-150'
+            : 'size-[clamp(18px,calc(var(--apple-u,1vh)*3.9),60px)] shrink-0 amll-media-btn transition-opacity duration-150',
           repeatMode === 'one' || repeatMode === 'list' || fmMode
-            ? 'text-white opacity-100 hover:opacity-100'
-            : 'apple-vibrant-icon opacity-40 hover:opacity-75',
+            ? 'apple-mode-btn apple-mode-btn--active text-white opacity-100 hover:opacity-100'
+            : props.immersive
+              ? 'apple-vibrant-icon opacity-[0.15] hover:opacity-75'
+              : 'apple-vibrant-icon opacity-40 hover:opacity-75',
           repeatPressed ? 'amll-pressed' : '',
         ]"
         :disabled="fmMode"
@@ -710,9 +741,20 @@ const {
         />
         <IconSpAmRepeatOneGlyph
           v-else-if="repeatMode === 'one'"
-          class="size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]"
+          :class="
+            props.immersive
+              ? 'size-[clamp(16px,calc(var(--apple-u,1vh)*3.55),50px)]'
+              : 'size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]'
+          "
         />
-        <IconSpAmRepeat v-else class="size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]" />
+        <IconSpAmRepeat
+          v-else
+          :class="
+            props.immersive
+              ? 'size-[clamp(16px,calc(var(--apple-u,1vh)*3.55),50px)]'
+              : 'size-[clamp(15px,calc(var(--apple-u,1vh)*3.4),52px)]'
+          "
+        />
       </SButton>
     </div>
 
@@ -908,6 +950,24 @@ const {
   color: rgba(255, 255, 255, 0.42);
 }
 
+.apple-artist-label--landscape-imm {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.44);
+}
+
+.apple-time-label--landscape-imm {
+  font-weight: 600;
+  color: rgba(255, 255, 255, var(--apple-time-imm-alpha, 0.24));
+}
+
+.apple-mode-btn--active {
+  border-radius: 7px !important;
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  mix-blend-mode: normal !important;
+}
+
 /* 杜比全景声 SVG 锁定 191.2:26.2（7.2977:1）原生比例并补偿 y 降部垂直偏移，对齐正版 Apple Music 字高与字重 */
 .apple-atmos-svg--landscape {
   --atmos-h: clamp(11.5px, calc(var(--apple-u, 1vh) * 1.78), 30px);
@@ -981,16 +1041,17 @@ const {
   font-family:
     "SF Pro Text",
     "SF Pro Display",
+    "Inter",
     "Segoe UI Variable",
     "Segoe UI",
     -apple-system,
     BlinkMacSystemFont,
     sans-serif;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
   color: rgba(255, 255, 255, var(--apple-slider-aux-alpha, 0.44));
   mix-blend-mode: plus-lighter;
   transition: color 380ms ease;

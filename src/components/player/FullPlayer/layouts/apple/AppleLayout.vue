@@ -185,11 +185,12 @@ const portraitCoverVars = computed(() => ({
  * 无论 Windows 100%/125%/150% 缩放、16:9 或 4:3 比例，所有 1:1 封面均 100% 无放大、无下移、无裁切且切歌零跳动）
  */
 const landscapeVars = computed(() => {
-  const baseImmSize =
-    "min(calc(var(--apple-col-w) + 6.4vh), max(56vh, calc(var(--apple-controls-top) + 5.8vh)))";
+  const baseImmSize = landscapeImmersive.value
+    ? "min(50.9vw, 72.3vh)"
+    : "min(calc(var(--apple-col-w) + 6.4vh), max(56vh, calc(var(--apple-controls-top) + 5.8vh)))";
   return {
     "--apple-left-inset": landscapeImmersive.value
-      ? "clamp(20px, 4.6vw, 140px)"
+      ? "clamp(20px, 5.45vw, 140px)"
       : "clamp(20px, 4.8vw, 128px)",
     "--apple-right-inset": "clamp(16px, 2.8vw, 72px)",
     "--apple-col-w": landscapeImmersive.value
@@ -513,6 +514,21 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         </div>
       </div>
 
+      <!-- 固件逆向 MediaCoreUI DoubleOverlayEffect.firstBlurLayer (0x1cf1c57d4) + FullBleedArtworkEffect.BlurLayer (0x1cf49b718)：仅横屏沉浸模式挂载 -->
+      <div
+        v-if="landscapeImmersive"
+        class="immersive-left-blur-landscape pointer-events-none"
+        aria-hidden="true"
+      />
+      <div
+        v-if="landscapeImmersive"
+        class="immersive-title-blur-landscape pointer-events-none"
+        aria-hidden="true"
+      >
+        <div class="itb-tier itb-t1" />
+        <div class="itb-tier itb-t2" />
+      </div>
+
       <!-- 全屏（inset: 0）下半区同源色柔化收敛层：仅在无歌词沉浸态启用；横屏歌词态统一由 AppleMusicNextBackground v14 唯一二维 scrim 承担，避免双层叠暗 -->
       <div
         v-if="landscapeImmersive && !lyricVisible"
@@ -529,7 +545,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
         :data-solo="!landscapeImmersive && soloInfo ? 'true' : 'false'"
         :data-reduced-motion="settings.reducedMotion ? 'true' : 'false'"
       >
-        <AppleControls />
+        <AppleControls :immersive="landscapeImmersive" />
       </div>
 
       <!-- 右侧工具、歌词与队列（顶底安全区按 vh 缩放，杜绝 Windows 高 DPI 下空间挤压与重叠） -->
@@ -538,7 +554,7 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
       >
         <!-- 右上竖排工具：与底栏待播列表按钮共享 --apple-right-inset 实现右缘严格对齐 -->
         <div
-          class="pointer-events-auto absolute top-[clamp(2px,1.2vh,14px)] right-[var(--apple-right-inset)] z-20"
+          class="pointer-events-auto absolute top-[clamp(22px,4.5vh,48px)] right-[var(--apple-right-inset)] z-20"
         >
           <AppleLyricTools />
         </div>
@@ -727,6 +743,9 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   );
   --apple-solo-shift: calc(50vw - var(--apple-col-w) / 2 - var(--apple-left-inset));
   --apple-col-cx: calc(var(--apple-left-inset) + var(--apple-col-w) / 2);
+  /* 跨分辨率、DPI 与窗口比例统一锚定沉浸封面舞台坐标，使封面始终居中于左栏播控中轴 */
+  --apple-imm-top: clamp(4px, 1.2vh, 16px);
+  --apple-imm-left: max(0px, calc(var(--apple-col-cx) - var(--apple-imm-w) / 2));
 }
 
 .landscape-cover-stage {
@@ -765,10 +784,10 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
 /* 横屏沉浸封面严格锁定为 1:1 等宽等高方幅舞台并水平居中锚定在左侧播控栏中轴（--apple-col-cx），
    确保全部 1:1 封面在任意缩放与屏幕比例下均 100% 零放大、零下移、零裁切，且换封面尺寸与位置完全一致 */
 .landscape-cover-stage[data-immersive="true"] {
-  top: 0;
-  left: calc(var(--apple-col-cx) - var(--apple-cover-w, var(--apple-imm-w)) / 2);
-  width: var(--apple-cover-w, var(--apple-imm-w));
-  height: var(--apple-cover-w, var(--apple-imm-w));
+  top: var(--apple-imm-top);
+  left: var(--apple-imm-left);
+  width: var(--apple-imm-w);
+  height: var(--apple-imm-w);
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
@@ -798,54 +817,173 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.16) 2%,
-      rgba(0, 0, 0, 0.48) 4.2%,
-      rgba(0, 0, 0, 0.8) 6.6%,
-      rgba(0, 0, 0, 0.95) 8.4%,
-      rgba(0, 0, 0, 1) 10%,
-      rgba(0, 0, 0, 1) 73%,
-      rgba(0, 0, 0, 0.86) 78%,
-      rgba(0, 0, 0, 0.58) 83%,
-      rgba(0, 0, 0, 0.28) 88%,
-      rgba(0, 0, 0, 0.08) 92.5%,
-      rgba(0, 0, 0, 0) 96%
+      rgba(0, 0, 0, 0) 3.5%,
+      rgba(0, 0, 0, 0.36) 6.5%,
+      rgba(0, 0, 0, 0.84) 9.2%,
+      rgba(0, 0, 0, 1) 11.5%,
+      rgba(0, 0, 0, 1) 75%,
+      rgba(0, 0, 0, 0.82) 82%,
+      rgba(0, 0, 0, 0.44) 88.5%,
+      rgba(0, 0, 0, 0.14) 93.5%,
+      rgba(0, 0, 0, 0) 97.5%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 76%,
-      rgba(0, 0, 0, 0.78) 82%,
-      rgba(0, 0, 0, 0.4) 86.5%,
-      rgba(0, 0, 0, 0.12) 90%,
-      rgba(0, 0, 0, 0) 93.5%
+      rgba(0, 0, 0, 1) 74%,
+      rgba(0, 0, 0, 0.76) 80%,
+      rgba(0, 0, 0, 0.38) 86%,
+      rgba(0, 0, 0, 0.1) 92%,
+      rgba(0, 0, 0, 0) 97%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.16) 2%,
-      rgba(0, 0, 0, 0.48) 4.2%,
-      rgba(0, 0, 0, 0.8) 6.6%,
-      rgba(0, 0, 0, 0.95) 8.4%,
-      rgba(0, 0, 0, 1) 10%,
-      rgba(0, 0, 0, 1) 73%,
-      rgba(0, 0, 0, 0.86) 78%,
-      rgba(0, 0, 0, 0.58) 83%,
-      rgba(0, 0, 0, 0.28) 88%,
-      rgba(0, 0, 0, 0.08) 92.5%,
-      rgba(0, 0, 0, 0) 96%
+      rgba(0, 0, 0, 0) 3.5%,
+      rgba(0, 0, 0, 0.36) 6.5%,
+      rgba(0, 0, 0, 0.84) 9.2%,
+      rgba(0, 0, 0, 1) 11.5%,
+      rgba(0, 0, 0, 1) 75%,
+      rgba(0, 0, 0, 0.82) 82%,
+      rgba(0, 0, 0, 0.44) 88.5%,
+      rgba(0, 0, 0, 0.14) 93.5%,
+      rgba(0, 0, 0, 0) 97.5%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 76%,
-      rgba(0, 0, 0, 0.78) 82%,
-      rgba(0, 0, 0, 0.4) 86.5%,
-      rgba(0, 0, 0, 0.12) 90%,
-      rgba(0, 0, 0, 0) 93.5%
+      rgba(0, 0, 0, 1) 74%,
+      rgba(0, 0, 0, 0.76) 80%,
+      rgba(0, 0, 0, 0.38) 86%,
+      rgba(0, 0, 0, 0.1) 92%,
+      rgba(0, 0, 0, 0) 97%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
+}
+
+/* 左侧边缘模糊严格锚定封面舞台左缘与尺寸，跨 4:3 / 16:9 / 21:9 及不同 DPI 保持完全一致的比例 */
+.immersive-left-blur-landscape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--apple-imm-left) + var(--apple-imm-w) * 0.088);
+  height: calc(var(--apple-imm-top) + var(--apple-imm-w) * 1.04);
+  backdrop-filter: blur(clamp(10px, calc(var(--apple-imm-w) * 0.027), 26px));
+  -webkit-backdrop-filter: blur(clamp(10px, calc(var(--apple-imm-w) * 0.027), 26px));
+  -webkit-mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.96) 52%,
+      rgba(0, 0, 0, 0.45) 76%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 72%, rgba(0, 0, 0, 0) 100%);
+  mask-image:
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.96) 52%,
+      rgba(0, 0, 0, 0.45) 76%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 72%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* 歌名区渐进可变模糊锚定于封面底缘，宽屏不溢入歌词区、高 DPI 与窄横屏不错位 */
+.immersive-title-blur-landscape {
+  position: absolute;
+  top: calc(var(--apple-imm-top) + var(--apple-imm-w) * 0.634);
+  left: 0;
+  width: calc(var(--apple-imm-left) + var(--apple-imm-w) * 1.06);
+  height: calc(var(--apple-imm-w) * 0.4);
+}
+
+.immersive-title-blur-landscape .itb-tier {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+
+/* 渐进可变模糊（progressive variable blur）：自封面 63.4% 处渐次加重，半径随封面尺寸等比缩放 */
+.immersive-title-blur-landscape .itb-t1 {
+  backdrop-filter: blur(clamp(2.5px, calc(var(--apple-imm-w) * 0.0052), 6px));
+  -webkit-backdrop-filter: blur(clamp(2.5px, calc(var(--apple-imm-w) * 0.0052), 6px));
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.55) 18%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 0.65) 76%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 68%,
+      rgba(0, 0, 0, 0.42) 86%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.55) 18%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 0.65) 76%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 68%,
+      rgba(0, 0, 0, 0.42) 86%,
+      rgba(0, 0, 0, 0) 100%
+    );
+}
+
+.immersive-title-blur-landscape .itb-t2 {
+  backdrop-filter: blur(clamp(7px, calc(var(--apple-imm-w) * 0.0165), 18px));
+  -webkit-backdrop-filter: blur(clamp(7px, calc(var(--apple-imm-w) * 0.0165), 18px));
+  -webkit-mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 20%,
+      rgba(0, 0, 0, 0.52) 42%,
+      rgba(0, 0, 0, 1) 66%,
+      rgba(0, 0, 0, 0.35) 88%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 64%,
+      rgba(0, 0, 0, 0.32) 84%,
+      rgba(0, 0, 0, 0) 98%
+    );
+  mask-image:
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 20%,
+      rgba(0, 0, 0, 0.52) 42%,
+      rgba(0, 0, 0, 1) 66%,
+      rgba(0, 0, 0, 0.35) 88%,
+      rgba(0, 0, 0, 0) 100%
+    ),
+    linear-gradient(
+      to right,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 1) 64%,
+      rgba(0, 0, 0, 0.32) 84%,
+      rgba(0, 0, 0, 0) 98%
+    );
 }
 
 /* 不使用 isolation/transform/z-index，让内部滑条、歌手名与音质铭牌的 mix-blend-mode: plus-lighter 直接叠加到底层动态背景上；统一以 bottom 定位避免冷启动高度未就绪时压到底栏隔空投送 */
