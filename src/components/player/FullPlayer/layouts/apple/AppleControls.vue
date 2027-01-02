@@ -465,8 +465,8 @@ const {
         class="grid grid-cols-[1fr_auto_1fr] items-center"
         :class="
           props.portrait
-            ? 'min-h-[20px] mt-[clamp(4px,0.68vh,7px)]'
-            : 'min-h-[clamp(15px,calc(var(--apple-u,1vh)*2.70),44px)] mt-[clamp(5px,1.02vh,18px)]'
+            ? 'min-h-[17px] mt-[clamp(4px,0.68vh,7px)]'
+            : 'min-h-[clamp(14px,calc(var(--apple-u,1vh)*2.06),32px)] mt-[clamp(5px,1.02vh,18px)]'
         "
       >
         <span
@@ -523,8 +523,8 @@ const {
                 class="apple-vibrant-badge block w-auto shrink-0 select-none pointer-events-none"
                 :class="
                   props.portrait
-                    ? 'h-[clamp(17.5px,min(4.85vw,2.18vh),23px)]'
-                    : 'h-[clamp(15px,calc(var(--apple-u,1vh)*2.70),44px)]'
+                    ? 'h-[clamp(14.5px,min(4.0vw,1.8vh),18.5px)]'
+                    : 'h-[clamp(14px,calc(var(--apple-u,1vh)*2.02),31px)]'
                 "
               />
             </template>

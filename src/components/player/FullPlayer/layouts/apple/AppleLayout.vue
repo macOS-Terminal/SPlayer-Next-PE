@@ -129,7 +129,7 @@ const portraitBrightScrimStyle = computed(() => {
   const rgb = darkTintRgb.value;
   return {
     opacity: brightCoverFactor.value,
-    background: `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 46%, rgba(${rgb}, 0.16) 64%, rgba(${rgb}, 0.34) 84%, rgba(${rgb}, 0.44) 100%)`,
+    background: `linear-gradient(to bottom, rgba(${rgb}, 0) 0%, rgba(${rgb}, 0) 48%, rgba(${rgb}, 0.14) 64%, rgba(${rgb}, 0.28) 82%, rgba(${rgb}, 0.38) 100%)`,
   };
 });
 
@@ -144,8 +144,8 @@ const landscapeIsTallMedia = computed(
   () => landscapeMediaAspect.value > 0 && landscapeMediaAspect.value < 0.88,
 );
 
-/** 横屏沉浸封面垂直取景锚点：方形封面轻微上提（0.36）保住视觉重心且不裁顶，竖版封面顶对齐（0）保住顶部构图与人物完整度 */
-const landscapeObjectPosY = computed(() => (landscapeIsTallMedia.value ? 0 : 0.36));
+/** 横屏沉浸封面垂直取景锚点：1:1 方幅舞台下方形封面居中零裁切零偏移，竖版封面顶对齐保住顶部构图与人物完整度 */
+const landscapeObjectPosY = computed(() => (landscapeIsTallMedia.value ? 0 : 0.5));
 
 /** 竖屏是否为竖版封面（3:4 / 9:16） */
 const portraitIsTallMedia = computed(
@@ -181,22 +181,23 @@ const portraitCoverVars = computed(() => ({
 }));
 
 /**
- * 横屏响应式尺寸变量（对全部封面统一舞台宽高与左缘定位，确保切歌不发生缩放或位移跳动；
- * 放宽像素上限使 Windows 100% 1080p / 2K / 4K 与 iPadOS 同样保持 ~60vh 播控顶缘、~1.8vw 左出血与 1:1 居中方幅，杜绝放大下移裁切）
+ * 横屏响应式尺寸变量（横屏沉浸封面严格锁定为 1:1 等宽等高方幅舞台并居中对齐播控中轴，
+ * 无论 Windows 100%/125%/150% 缩放、16:9 或 4:3 比例，所有 1:1 封面均 100% 无放大、无下移、无裁切且切歌零跳动）
  */
 const landscapeVars = computed(() => {
-  const baseImmW = "calc(var(--apple-col-w) + clamp(36px, 5.6vw, 152px))";
+  const baseImmSize =
+    "min(calc(var(--apple-col-w) + 6.4vh), max(56vh, calc(var(--apple-controls-top) + 5.8vh)))";
   return {
     "--apple-left-inset": landscapeImmersive.value
       ? "clamp(20px, 4.6vw, 140px)"
       : "clamp(20px, 4.8vw, 128px)",
     "--apple-right-inset": "clamp(16px, 2.8vw, 72px)",
     "--apple-col-w": landscapeImmersive.value
-      ? "min(43vw, 60vh)"
+      ? "min(44vw, 59.5vh)"
       : "min(46vh, 36vw, max(150px, calc(100vh - var(--apple-controls-h) - clamp(90px, 14vh, 180px))))",
-    "--apple-imm-w": baseImmW,
-    "--apple-cover-w": baseImmW,
-    "--landscape-obj-pos-y": landscapeIsTallMedia.value ? "0%" : "36%",
+    "--apple-imm-w": baseImmSize,
+    "--apple-cover-w": baseImmSize,
+    "--landscape-obj-pos-y": landscapeIsTallMedia.value ? "0%" : "50%",
     "--apple-controls-h": `${landscapeControlsHeight.value > 0 ? Math.round(landscapeControlsHeight.value) : Math.round(viewportHeight.value * 0.264)}px`,
   };
 });
@@ -643,25 +644,25 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   object-position: 50% var(--portrait-obj-pos-y, 0%) !important;
 }
 
-/* 竖屏 iOS 26 AM：上/左/右满屏出血，0%→47.5% 视口高清晰，47.5%→62% 穿过歌名平滑移交给底层双段渐进高斯迷雾画布 */
+/* 竖屏 iOS 26 AM：上/左/右满屏出血，0%→43% 视口高清晰，43%→59% 在歌名上方起平滑移交给底层三级渐进高斯迷雾，歌名与歌手背后零锐利边界 */
 .portrait-cover-mask--active {
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 74%,
-    rgba(0, 0, 0, 0.86) 80%,
-    rgba(0, 0, 0, 0.48) 86.5%,
-    rgba(0, 0, 0, 0.16) 92.5%,
-    rgba(0, 0, 0, 0) 97%
+    rgba(0, 0, 0, 1) 67%,
+    rgba(0, 0, 0, 0.78) 74%,
+    rgba(0, 0, 0, 0.42) 81%,
+    rgba(0, 0, 0, 0.14) 87.5%,
+    rgba(0, 0, 0, 0) 92.5%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 74%,
-    rgba(0, 0, 0, 0.86) 80%,
-    rgba(0, 0, 0, 0.48) 86.5%,
-    rgba(0, 0, 0, 0.16) 92.5%,
-    rgba(0, 0, 0, 0) 97%
+    rgba(0, 0, 0, 1) 67%,
+    rgba(0, 0, 0, 0.78) 74%,
+    rgba(0, 0, 0, 0.42) 81%,
+    rgba(0, 0, 0, 0.14) 87.5%,
+    rgba(0, 0, 0, 0) 92.5%
   );
 }
 
@@ -680,11 +681,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.86) 80%,
-      rgba(0, 0, 0, 0.48) 86.5%,
-      rgba(0, 0, 0, 0.16) 92.5%,
-      rgba(0, 0, 0, 0) 97%
+      rgba(0, 0, 0, 1) 67%,
+      rgba(0, 0, 0, 0.78) 74%,
+      rgba(0, 0, 0, 0.42) 81%,
+      rgba(0, 0, 0, 0.14) 87.5%,
+      rgba(0, 0, 0, 0) 92.5%
     );
   mask-image:
     linear-gradient(
@@ -699,11 +700,11 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 74%,
-      rgba(0, 0, 0, 0.86) 80%,
-      rgba(0, 0, 0, 0.48) 86.5%,
-      rgba(0, 0, 0, 0.16) 92.5%,
-      rgba(0, 0, 0, 0) 97%
+      rgba(0, 0, 0, 1) 67%,
+      rgba(0, 0, 0, 0.78) 74%,
+      rgba(0, 0, 0, 0.42) 81%,
+      rgba(0, 0, 0, 0.14) 87.5%,
+      rgba(0, 0, 0, 0) 92.5%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
@@ -761,25 +762,23 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateX(var(--apple-solo-shift)) scale(0.91);
 }
 
-/* 横屏沉浸封面水平居中锚定在左侧播控栏中轴（--apple-col-cx），全部封面共享一致的 ~1:1 稳定舞台尺寸，杜绝换封面跳动、窄横屏截断与 Windows 100% 下拉高放大裁切 */
+/* 横屏沉浸封面严格锁定为 1:1 等宽等高方幅舞台并水平居中锚定在左侧播控栏中轴（--apple-col-cx），
+   确保全部 1:1 封面在任意缩放与屏幕比例下均 100% 零放大、零下移、零裁切，且换封面尺寸与位置完全一致 */
 .landscape-cover-stage[data-immersive="true"] {
   top: 0;
   left: calc(var(--apple-col-cx) - var(--apple-cover-w, var(--apple-imm-w)) / 2);
   width: var(--apple-cover-w, var(--apple-imm-w));
-  height: min(
-    calc(var(--apple-cover-w, var(--apple-imm-w)) * 1.06),
-    max(56vh, calc(var(--apple-controls-top) + clamp(36px, 6.2vh, 96px)))
-  );
+  height: var(--apple-cover-w, var(--apple-imm-w));
   border-radius: 0px;
   box-shadow: 0 0 0 rgba(0, 0, 0, 0);
   contain: none;
   transform: translateX(0) scale(1);
 }
 
-/* 方形封面轻微上提（50% 36%）保住主视觉构图并防上移裁顶，竖版封面顶对齐（50% 0%）完整保留顶部建筑与标题 */
+/* 1:1 舞台下方形封面居中零裁切（50% 50%），竖版封面顶对齐（50% 0%）完整保留顶部建筑与标题 */
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-still img),
 .landscape-cover-stage[data-immersive="true"] :deep(.player-cover-motion) {
-  object-position: 50% var(--landscape-obj-pos-y, 36%) !important;
+  object-position: 50% var(--landscape-obj-pos-y, 50%) !important;
   transform: scale(1);
   transform-origin: 50% 0%;
   transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -790,58 +789,60 @@ useEventListener(window, "keydown", (event: KeyboardEvent) => {
   transform: translateZ(0);
 }
 
-/* 对标正版 iPadOS Apple Music 左/下/右三边柔和渐进融合：
-   - 左 0%→6.8% 平滑羽化与底层渐进柔焦衔接，清晰左缘恰好对齐歌名与进度条左基准线（4.6vw）；
-   - 右 82.5%→98.5% 紧凑柔出，清晰右缘保住右彩窗/瀑布并对齐星标与更多按钮，不渗入右侧歌词；
-   - 底 78.5%→96.5%（约 52vh→64vh）保住歌名上方木椅/红苹果清晰层次，穿过歌名后彻底移交给底层深厚毛玻璃模糊（歌手行背后零锐利残影） */
+/* 对标正版 iPadOS Apple Music（Oasis / 太阳之子）左/下/右三边柔和有机渐进融合：
+   - 左 0%→10% 平缓 S 曲线羽化衔接底层柔焦，浅色封面无生硬左直边，清晰左缘自然落在歌名基准线附近；
+   - 右 73%→96% 宽缓提前柔出交接底层宽幅大气散景，彻底消除浅色封面右侧发光竖墙感；
+   - 底 72%→92%（约 47.4vh→60.5vh）在歌名上方提前平滑转交底层渐进模糊，保证歌名、歌手与星标背后零锐利木椅/衣边透底 */
 .landscape-cover-mask--active {
   -webkit-mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.24) 1.6%,
-      rgba(0, 0, 0, 0.62) 3.4%,
-      rgba(0, 0, 0, 0.9) 5.2%,
-      rgba(0, 0, 0, 1) 6.8%,
-      rgba(0, 0, 0, 1) 82.5%,
-      rgba(0, 0, 0, 0.9) 86.2%,
-      rgba(0, 0, 0, 0.66) 90%,
-      rgba(0, 0, 0, 0.34) 93.8%,
-      rgba(0, 0, 0, 0.1) 96.6%,
-      rgba(0, 0, 0, 0) 98.6%
+      rgba(0, 0, 0, 0.16) 2%,
+      rgba(0, 0, 0, 0.48) 4.2%,
+      rgba(0, 0, 0, 0.8) 6.6%,
+      rgba(0, 0, 0, 0.95) 8.4%,
+      rgba(0, 0, 0, 1) 10%,
+      rgba(0, 0, 0, 1) 73%,
+      rgba(0, 0, 0, 0.86) 78%,
+      rgba(0, 0, 0, 0.58) 83%,
+      rgba(0, 0, 0, 0.28) 88%,
+      rgba(0, 0, 0, 0.08) 92.5%,
+      rgba(0, 0, 0, 0) 96%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 78.5%,
-      rgba(0, 0, 0, 0.82) 84%,
-      rgba(0, 0, 0, 0.44) 89%,
-      rgba(0, 0, 0, 0.12) 93.5%,
-      rgba(0, 0, 0, 0) 96.5%
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.78) 82%,
+      rgba(0, 0, 0, 0.4) 86.5%,
+      rgba(0, 0, 0, 0.12) 90%,
+      rgba(0, 0, 0, 0) 93.5%
     );
   mask-image:
     linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.24) 1.6%,
-      rgba(0, 0, 0, 0.62) 3.4%,
-      rgba(0, 0, 0, 0.9) 5.2%,
-      rgba(0, 0, 0, 1) 6.8%,
-      rgba(0, 0, 0, 1) 82.5%,
-      rgba(0, 0, 0, 0.9) 86.2%,
-      rgba(0, 0, 0, 0.66) 90%,
-      rgba(0, 0, 0, 0.34) 93.8%,
-      rgba(0, 0, 0, 0.1) 96.6%,
-      rgba(0, 0, 0, 0) 98.6%
+      rgba(0, 0, 0, 0.16) 2%,
+      rgba(0, 0, 0, 0.48) 4.2%,
+      rgba(0, 0, 0, 0.8) 6.6%,
+      rgba(0, 0, 0, 0.95) 8.4%,
+      rgba(0, 0, 0, 1) 10%,
+      rgba(0, 0, 0, 1) 73%,
+      rgba(0, 0, 0, 0.86) 78%,
+      rgba(0, 0, 0, 0.58) 83%,
+      rgba(0, 0, 0, 0.28) 88%,
+      rgba(0, 0, 0, 0.08) 92.5%,
+      rgba(0, 0, 0, 0) 96%
     ),
     linear-gradient(
       to bottom,
       rgba(0, 0, 0, 1) 0%,
-      rgba(0, 0, 0, 1) 78.5%,
-      rgba(0, 0, 0, 0.82) 84%,
-      rgba(0, 0, 0, 0.44) 89%,
-      rgba(0, 0, 0, 0.12) 93.5%,
-      rgba(0, 0, 0, 0) 96.5%
+      rgba(0, 0, 0, 1) 76%,
+      rgba(0, 0, 0, 0.78) 82%,
+      rgba(0, 0, 0, 0.4) 86.5%,
+      rgba(0, 0, 0, 0.12) 90%,
+      rgba(0, 0, 0, 0) 93.5%
     );
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
