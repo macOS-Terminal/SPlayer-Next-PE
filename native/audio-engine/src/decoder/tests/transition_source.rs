@@ -785,6 +785,7 @@ fn pro_tail_plan(fade_samples: u64, tail_ratio: f32) -> TransitionPlan {
             outgoing_delay_wet: 0.12,
             outgoing_delay_ms: 250.0,
             enhanced: false,
+            incoming_entry_gain: 1.0,
         }),
         ..Default::default()
     }
@@ -828,6 +829,51 @@ fn pro_tail_commits_track_switch_at_end_time_instead_of_tail_end() {
     assert!(
         delta.abs() <= 4,
         "commit at {} expected endTime {} (tail ends at {})",
+        at,
+        switch_at,
+        fade
+    );
+}
+
+/// iOS 27 Pro：切歌提交不得晚于 outgoing 声部包络归零的时刻，
+/// 避免上一首干声已经听不见却仍在等待 overlap/tail 结束才切歌
+#[test]
+fn enhanced_handover_commits_no_later_than_outgoing_envelope_end() {
+    let sr = 48_000u32;
+    let fade = u64::from(sr) * 4;
+    let a_end = 0.6_f32;
+    let switch_at = (fade as f64 * f64::from(a_end)) as u64;
+    let spans = [MixEnvelope {
+        start: 0.0,
+        end: a_end,
+    }; 8];
+    let mut plan = pro_tail_plan(fade, 0.25);
+    if let Some(pro) = plan.pro_dsp.as_mut() {
+        pro.enhanced = true;
+    }
+    plan.envelopes = Some(spans);
+    plan.level_ratio = Some(1.0);
+    let mut source = TransitionSource::new(
+        buffered_at(sr, vec![0.5; sr as usize * 6]),
+        Arc::new(FftAnalyzer::new()),
+    );
+    let control = source.control();
+    let signals = control
+        .queue(buffered_at(sr, vec![0.35; sr as usize * 6]), plan)
+        .unwrap();
+    source.begin_callback();
+    let mut committed_at = None;
+    for count in 1..=fade + 8 {
+        let _ = source.next();
+        if signals.completed.load(Ordering::Acquire) && committed_at.is_none() {
+            committed_at = Some(count);
+        }
+    }
+    let at = committed_at.expect("transition never committed");
+    let delta = at as i64 - switch_at as i64;
+    assert!(
+        delta.abs() <= 4,
+        "commit at {} expected outgoing envelope end {} (tail ends at {})",
         at,
         switch_at,
         fade
@@ -1042,21 +1088,25 @@ fn pro_model_handover_blends_b_early_and_monotonically() {
         shared
     };
 
-    // 与 buildProEnvelopes("phrase", 10000, 560, ...) 一致的分层错开包络，平移 lead 后按总跨度归一化
+    // 与 buildProEnvelopes("phrase", 10000, 560, ..., enhanced=true) 一致的成对等功率包络：
+    // 鼓/贝斯/伴奏从 overlap 起点到 endTime 全程换手，人声错开但同样到 endTime 才归零
     let beat_ms = 560.0;
     let bar = beat_ms * 4.0;
     let drum_at = 4000.0_f64;
-    let bass_at = (drum_at + bar * 0.45).min(handover_ms * 0.54);
     let vocal_at = (drum_at + bar * 0.95).min(handover_ms * 0.62);
+    let vocal_out = (vocal_at - bar * 0.5).max(0.0);
+    let vocal_in = (handover_ms - bar * 0.35)
+        .max(0.0)
+        .min((vocal_out + bar * 0.15).max(vocal_at - bar * 0.2));
     let raw_spans = [
-        (drum_at - bar * 0.35, drum_at + bar * 0.6),
-        (drum_at + bar * 0.1, bass_at + bar * 0.55),
-        (vocal_at - bar * 0.55, (vocal_at + bar * 0.55).min(handover_ms * 0.86)),
-        (handover_ms * 0.08, handover_ms * 0.88),
-        (0.0, drum_at + bar * 0.3),
-        (drum_at - bar * 0.3, bass_at + bar * 0.4),
-        (vocal_at - bar * 0.45, vocal_at + bar * 0.65),
-        (0.0, (drum_at + bar * 0.8).min(handover_ms * 0.5)),
+        (0.0, handover_ms),
+        (0.0, handover_ms),
+        (vocal_out, handover_ms),
+        (0.0, handover_ms),
+        (0.0, handover_ms),
+        (0.0, handover_ms),
+        (vocal_in, handover_ms),
+        (0.0, handover_ms),
     ];
     let mut envs = [MixEnvelope { start: 0.0, end: 1.0 }; 8];
     for (i, (s, e)) in raw_spans.iter().enumerate() {
@@ -1093,6 +1143,7 @@ fn pro_model_handover_blends_b_early_and_monotonically() {
             outgoing_delay_wet: 0.0,
             outgoing_delay_ms: 250.0,
             enhanced: true,
+            incoming_entry_gain: 1.0,
         }),
         ..Default::default()
     };
@@ -1135,12 +1186,32 @@ fn pro_model_handover_blends_b_early_and_monotonically() {
     // 前导窗结束前 B 鼓不应提前出现
     let pre_idx = ((lead_ms - 600.0) / 1000.0 / window_sec).floor() as usize;
     assert!(b_drums[pre_idx] < 0.06, "前导窗内 B 鼓过早出现: {}", b_drums[pre_idx]);
-    // 重叠前 25% 处 B 鼓已明显融入（旧包络此处为 0.00）
+    // 重叠前 25% 处 B 鼓已从极低电平渗入（不是中途突然冒出来）
     let early_idx = ((lead_ms + handover_ms * 0.25) / 1000.0 / window_sec).floor() as usize;
     assert!(
-        b_drums[early_idx] > 0.2,
+        b_drums[early_idx] > 0.08,
         "重叠前 25% B 鼓融合度过低: {}",
         b_drums[early_idx]
+    );
+    assert!(
+        a_drums[early_idx] > 0.85,
+        "重叠前 25% A 鼓过早衰减: {}",
+        a_drums[early_idx]
+    );
+    // 重叠中点：A/B 两路都清晰可闻，能量互补（不再出现 B 已满、A 仍满的驼峰）
+    let mid_idx = ((lead_ms + handover_ms * 0.5) / 1000.0 / window_sec).floor() as usize;
+    assert!(
+        (a_drums[mid_idx] - 0.7).abs() < 0.12 && (b_drums[mid_idx] - 0.6).abs() < 0.16,
+        "重叠中点两路失衡: A={} B={}",
+        a_drums[mid_idx],
+        b_drums[mid_idx]
+    );
+    // 重叠 75% 处 A 鼓仍可闻：上一首干声贯穿整个 overlap，不会提前听不见
+    let late_idx = ((lead_ms + handover_ms * 0.75) / 1000.0 / window_sec).floor() as usize;
+    assert!(
+        a_drums[late_idx] > 0.15,
+        "A 鼓在切歌前提前消失: {}",
+        a_drums[late_idx]
     );
     // 从重叠开始到 overlap_end 前 1.5s，B 鼓不允许出现明显中途跌落
     let end_check_idx = ((overlap_end_ms - 1500.0) / 1000.0 / window_sec).floor() as usize;
@@ -1153,8 +1224,8 @@ fn pro_model_handover_blends_b_early_and_monotonically() {
         );
         peak = peak.max(b_drums[w]);
     }
-    // overlap 结束前 0.5s 窗：B 鼓已接近满电平、A 鼓已基本归零（提交切歌零跳变）
+    // overlap 结束前 0.5s 窗：B 鼓已接近满电平、A 鼓已衰减到接近零（提交切歌零跳变）
     let last_overlap_idx = ((overlap_end_ms - 600.0) / 1000.0 / window_sec).floor() as usize;
     assert!(b_drums[last_overlap_idx] > 0.95, "B 鼓未在 endTime 前拉满: {}", b_drums[last_overlap_idx]);
-    assert!(a_drums[last_overlap_idx] < 0.05, "A 鼓未在 endTime 前归零: {}", a_drums[last_overlap_idx]);
+    assert!(a_drums[last_overlap_idx] < 0.18, "A 鼓未在 endTime 前衰减: {}", a_drums[last_overlap_idx]);
 }

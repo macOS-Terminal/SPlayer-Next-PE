@@ -10,7 +10,7 @@ const CORRELATION_SMOOTH_MS: f32 = 20.0;
 
 /// S 型平滑步进曲线，两端斜率为零且严格保持 0 / 0.5 / 1 不动点，消除声部边界突变
 #[inline]
-fn smooth_step(x: f32) -> f32 {
+pub(crate) fn smooth_step(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
@@ -330,7 +330,7 @@ impl StemSplitter {
         Self {
             low_split: BandCrossover::with_cutoff(sample_rate, ch, 180.0),
             high_split: BandCrossover::with_cutoff(sample_rate, ch, 3_000.0),
-            vocal_split: BandCrossover::with_cutoff(sample_rate, ch, 360.0),
+            vocal_split: BandCrossover::with_cutoff(sample_rate, ch, if enhanced { 330.0 } else { 360.0 }),
             low_fast: vec![0.0; if active { ch } else { 0 }],
             low_slow: vec![0.0; if active { ch } else { 0 }],
             high_fast: vec![0.0; if active { ch } else { 0 }],
@@ -364,7 +364,7 @@ impl StemSplitter {
         self.low_slow[ch] += (abs_low - self.low_slow[ch]) * self.alpha_low_slow;
         let kick_ratio = ((self.low_fast[ch] - self.low_slow[ch] * 1.15)
             / (self.low_fast[ch] + 1e-6))
-            .clamp(0.0, if self.enhanced { 0.92 } else { 0.85 });
+            .clamp(0.0, if self.enhanced { 0.90 } else { 0.85 });
         let low_drums = low * kick_ratio;
         let bass = low - low_drums;
 
@@ -373,12 +373,12 @@ impl StemSplitter {
         self.high_slow[ch] += (abs_high - self.high_slow[ch]) * self.alpha_high_slow;
         let hat_ratio = ((self.high_fast[ch] - self.high_slow[ch] * 1.2)
             / (self.high_fast[ch] + 1e-6))
-            .clamp(0.0, if self.enhanced { 0.82 } else { 0.75 });
+            .clamp(0.0, if self.enhanced { 0.80 } else { 0.75 });
         let drums = low_drums + high * hat_ratio;
 
         // 360 Hz–3 kHz 中频核心带抽取人声能量，其余中高频自然落入 other
         let (_low_mid, vocal_core) = self.vocal_split.split(mid, ch);
-        let vocals = vocal_core * if self.enhanced { 0.82 } else { 0.65 };
+        let vocals = vocal_core * if self.enhanced { 0.86 } else { 0.65 };
         [drums, bass, vocals]
     }
 }
@@ -413,6 +413,9 @@ pub struct AutoMixProDspConfig {
     pub outgoing_delay_ms: f32,
     /// iOS 27 Pro 专属增强开关（仅该预设为 true，其余预设行为完全不变）
     pub enhanced: bool,
+    /// iOS 27 Pro 交接段局部响度匹配增益：overlap 起点乘在下一曲总线上的额外增益，
+    /// 随整个 overlap 平滑回到 1.0（非增强预设恒为 1.0 完全透明）
+    pub incoming_entry_gain: f32,
 }
 
 /// AutoMix Pro Section 6.1 前导效果窗处理器（零回调堆分配，严格保护 B 曲前奏零丢帧）：
@@ -1034,6 +1037,49 @@ mod tests {
         let end = stem_gains(&envelopes, 0.92);
         assert!(end[1].iter().all(|g| *g > 0.99));
         assert!(end[0].iter().all(|g| *g < 0.01));
+    }
+
+    #[test]
+    /// iOS 27 Pro 成对等功率包络：鼓/贝斯/伴奏从 overlap 起点到 endTime 全程换手，
+    /// 中点两路同时可闻，endTime 时 A 归零、B 满电平（提交切歌零跳变）
+    fn enhanced_paired_envelopes_keep_outgoing_audible_until_handover_end() {
+        let total_ms = 13_920.0_f32;
+        let lead_ms = 2_240.0_f32;
+        let handover_ms = 10_000.0_f32;
+        let raw = [
+            (0.0, handover_ms),
+            (0.0, handover_ms),
+            (5_008.0, handover_ms),
+            (0.0, handover_ms),
+            (0.0, handover_ms),
+            (0.0, handover_ms),
+            (5_680.0, handover_ms),
+            (0.0, handover_ms),
+        ];
+        let envelopes: [MixEnvelope; 8] = std::array::from_fn(|i| {
+            let (s, e) = raw[i];
+            MixEnvelope {
+                start: (s + lead_ms) / total_ms,
+                end: (e + lead_ms) / total_ms,
+            }
+        });
+        // 重叠中点：A/B 的鼓、贝斯、伴奏均处于可闻电平
+        let half = stem_gains(&envelopes, (lead_ms + handover_ms * 0.5) / total_ms);
+        for stem in [0usize, 1, 3] {
+            assert!(half[0][stem] > 0.65, "A stem {stem} too quiet at half: {}", half[0][stem]);
+            assert!(half[1][stem] > 0.58, "B stem {stem} too quiet at half: {}", half[1][stem]);
+        }
+        // 重叠 75%：A 鼓/贝斯/伴奏仍明显可闻，不会提前消失
+        let late = stem_gains(&envelopes, (lead_ms + handover_ms * 0.75) / total_ms);
+        assert!(
+            late[0][0] > 0.2 && late[0][3] > 0.2,
+            "A vanished before handover end: {:?}",
+            late[0]
+        );
+        // endTime：A 四路全部归零、B 四路全部到位
+        let end = stem_gains(&envelopes, (lead_ms + handover_ms) / total_ms);
+        assert!(end[0].iter().all(|g| *g < 0.01), "A not silent at endTime: {:?}", end[0]);
+        assert!(end[1].iter().all(|g| *g > 0.99), "B not full at endTime: {:?}", end[1]);
     }
 
     #[test]

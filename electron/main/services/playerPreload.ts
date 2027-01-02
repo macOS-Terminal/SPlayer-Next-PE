@@ -329,13 +329,27 @@ export const prepareNextTrack = async (
     if ((options?.mode === "automix" || options?.mode === "automix-pro") && !task.automix)
       playerLog.info("AutoMix 本次不可用，按设置交叉过渡或直接切歌");
     const plan = task.automix;
-    const ready = plan?.stems
-      ? await player.prepareNext(id, source, plan.inStartMs / 1000, {
+    // iOS 27 Pro 对称响度匹配：整曲匹配增益必须在预载开始解码之前固化到下一曲 Shared，
+    // 否则预载线程已按 1.0 解码并缓冲的音频块会与过渡开始后新增益的音频块产生音量断崖
+    // （听感为"下一首出现后突然变大声"）。仅该增强预设传递，其它预设保持默认 1.0 透明。
+    const preloadGain =
+      plan?.proDsp?.enhanced && Number.isFinite(plan.levelRatio)
+        ? Math.min(1.55, Math.max(0.65, plan.levelRatio))
+        : undefined;
+    const startSec = (plan ? plan.inStartMs : startMs) / 1000;
+    const stemWindow = plan?.stems
+      ? {
           path: plan.stems.incoming.path,
           startSeconds: plan.stems.incoming.startMs / 1000,
           frames: plan.stems.incoming.frames,
-        })
-      : await player.prepareNext(id, source, (plan ? plan.inStartMs : startMs) / 1000);
+        }
+      : undefined;
+    const ready =
+      preloadGain !== undefined
+        ? await player.prepareNext(id, source, startSec, stemWindow, preloadGain)
+        : stemWindow
+          ? await player.prepareNext(id, source, startSec, stemWindow)
+          : await player.prepareNext(id, source, startSec);
     if (!ready || task.analysis.signal.aborted) {
       if (prepared === task) cancelPreparedTrack(id);
       return false;

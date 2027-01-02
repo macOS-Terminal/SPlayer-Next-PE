@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, Write},
     path::PathBuf,
     time::Instant,
 };
@@ -18,7 +18,7 @@ mod beats;
 mod demucs;
 mod spectral;
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Beat,
@@ -43,6 +43,29 @@ struct Request {
 struct Window {
     input: PathBuf,
     output: PathBuf,
+}
+
+/// 单行协议请求：既支持 `{"probe":true}` 能力探测，也支持正式分析请求
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Envelope {
+    Probe { probe: bool },
+    Request(Request),
+}
+
+/// 已加载模型会话的缓存键：同一推理进程可在多次切歌之间复用模型与 ORT 工作区
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SessionKey {
+    kind: Kind,
+    model: PathBuf,
+    intra_threads: usize,
+    cpu_only: bool,
+}
+
+/// 常驻分析进程状态：ORT 只初始化一次，模型会话按需创建并复用
+struct Worker {
+    ort_ready: bool,
+    sessions: Vec<(SessionKey, Session, &'static str)>,
 }
 
 /// 读取有限的浮点窗口，拒绝残缺或非有限采样
@@ -194,23 +217,26 @@ fn peak_memory() -> u64 {
     }
 }
 
-/// 运行一批串行窗口，结果写完后结束进程并释放全部模型资源
-/// @returns 发回主进程的紧凑结果
-fn run() -> Result<Value> {
-    lower_process_priority();
-    let began = Instant::now();
-    let mut input = String::new();
-    io::stdin().take(256_001).read_to_string(&mut input)?;
-    ensure!(input.len() <= 256_000, "分析请求过大");
-    let request: Request = serde_json::from_str(&input)?;
+/// 解析请求的线程上限：按物理核估算，2 核以下设备只给 1 线程
+/// @param request - 本次模型请求
+/// @returns 推荐的最大算子线程数
+fn resolve_threads(request: &Request) -> usize {
     let cores = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(2);
     let default_intra = (cores / 2).clamp(1, 4);
-    let intra_threads = request
+    request
         .max_threads
         .map(|count| count.clamp(1, cores.max(1)))
-        .unwrap_or(default_intra);
+        .unwrap_or(default_intra)
+}
+
+/// 初始化 onnxruntime 动态库（每个常驻进程只执行一次）
+/// @param worker - 当前分析进程状态
+fn ensure_ort(worker: &mut Worker) -> Result<()> {
+    if worker.ort_ready {
+        return Ok(());
+    }
     let executable = std::env::current_exe()?;
     let directory = executable.parent().context("分析进程路径无效")?;
     let library = if cfg!(windows) {
@@ -224,8 +250,32 @@ fn run() -> Result<Value> {
         .with_name("AutoMix")
         .with_telemetry(false)
         .commit();
+    worker.ort_ready = true;
+    Ok(())
+}
+
+/// 构建（或复用）模型会话，首次创建时按请求决定是否执行前向校验
+/// @param worker - 当前分析进程状态
+/// @param request - 本次模型请求
+/// @returns 会话在缓存表中的索引与执行后端名
+fn session_index(worker: &mut Worker, request: &Request) -> Result<(usize, &'static str)> {
+    let intra_threads = resolve_threads(request);
+    let key = SessionKey {
+        kind: request.kind,
+        model: request.model.clone(),
+        intra_threads,
+        cpu_only: request.cpu_only,
+    };
+    if let Some(index) = worker
+        .sessions
+        .iter()
+        .position(|(cached, _, _)| *cached == key)
+    {
+        return Ok((index, worker.sessions[index].2));
+    }
+    ensure_ort(worker)?;
     let mut gpu = cfg!(windows) && !request.cpu_only;
-    let (mut session, backend) = loop {
+    let (session, backend) = loop {
         let candidate = (|| -> Result<Session> {
             let parallel = false;
             let mut builder = Session::builder()?
@@ -255,7 +305,7 @@ fn run() -> Result<Value> {
             // 每个主进程会话只对同一模型做一次前向校验；后续切歌跳过额外推理。
             // 主进程固定传 cpuOnly（核显不参与推理）；若其他调用方允许 GPU，失败时仍自动回退 CPU
             if !request.skip_validate {
-                validate(&mut session, &request)?;
+                validate(&mut session, request)?;
             }
             Ok(session)
         })();
@@ -265,32 +315,97 @@ fn run() -> Result<Value> {
             Err(_) => gpu = false,
         }
     };
+    // 最多保留两个模型会话（节拍 + 分离）；第三个模型到来时淘汰最旧的一个，
+    // 避免常驻进程内存无界增长
+    if worker.sessions.len() >= 2 {
+        worker.sessions.remove(0);
+    }
+    worker.sessions.push((key, session, backend));
+    Ok((worker.sessions.len() - 1, backend))
+}
+
+/// 处理单个正式请求：运行全部窗口并返回紧凑结果
+/// @param worker - 常驻进程状态
+/// @param request - 解析后的模型请求
+/// @returns 发回主进程的 JSON 结果
+fn execute(worker: &mut Worker, request: Request) -> Result<Value> {
+    let began = Instant::now();
+    let (index, backend) = session_index(worker, &request)?;
+    let session = &mut worker
+        .sessions
+        .get_mut(index)
+        .context("模型会话已释放")?
+        .1;
     let throttle_cpu = backend == "CPU";
     let mut results = Vec::new();
-    for window in request.windows {
+    for window in &request.windows {
         let samples = read_samples(&window.input)?;
         if request.kind == Kind::Beat {
-            let output = beats::run(&mut session, &samples)?;
+            let output = beats::run(session, &samples)?;
             write_samples(&window.output, &output)?;
             results.push(json!({"frames": samples.len() / 128}));
         } else {
-            let (output, vocals) = demucs::run(&mut session, &samples, throttle_cpu)?;
+            let (output, vocals) = demucs::run(session, &samples, throttle_cpu)?;
             write_samples(&window.output, &output)?;
             results.push(json!({"frames": samples.len() / 2, "structure": {"vocals": vocals}}));
         }
     }
-    Ok(
-        json!({"windows": results, "backend": backend, "memoryMb": (peak_memory() as f64 / 1_048_576.0).round(), "seconds": began.elapsed().as_secs_f64()}),
-    )
+    Ok(json!({
+        "windows": results,
+        "backend": backend,
+        "memoryMb": (peak_memory() as f64 / 1_048_576.0).round(),
+        "seconds": began.elapsed().as_secs_f64(),
+        "persistent": true
+    }))
+}
+
+/// 常驻服务循环：按行读取 JSON 请求并逐行回写结果，读到 stdin 关闭（EOF）后正常退出。
+/// 兼容旧的一次性调用方式（主进程 end(stdin) 后等待进程退出读取单行结果）。
+fn serve() -> Result<()> {
+    lower_process_priority();
+    let mut worker = Worker {
+        ort_ready: false,
+        sessions: Vec::new(),
+    };
+    let stdin = io::stdin();
+    let mut reader = io::BufReader::new(stdin.lock());
+    let stdout = io::stdout();
+    let mut output = io::BufWriter::new(stdout.lock());
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            break;
+        }
+        if line.len() > 256_000 {
+            writeln!(output, "{}", json!({"error": "分析请求过大"}))?;
+            output.flush()?;
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Envelope>(trimmed) {
+            Ok(Envelope::Probe { probe }) if probe => Ok(json!({"persistent": true})),
+            Ok(Envelope::Probe { .. }) => Err(anyhow::anyhow!("请求解析失败: 无效探测请求")),
+            Ok(Envelope::Request(request)) => execute(&mut worker, request),
+            Err(error) => Err(anyhow::anyhow!("请求解析失败: {error}")),
+        };
+        match response {
+            Ok(value) => writeln!(output, "{value}")?,
+            Err(error) => writeln!(output, "{}", json!({"error": format!("{error:#}")}))?,
+        }
+        output.flush()?;
+    }
+    Ok(())
 }
 
 /// 只向标准输出写协议结果，失败原因由主进程统一记录
 fn main() {
-    match run() {
-        Ok(result) => println!("{result}"),
-        Err(error) => {
-            eprintln!("{error:#}");
-            std::process::exit(1);
-        }
+    if let Err(error) = serve() {
+        eprintln!("{error:#}");
+        std::process::exit(1);
     }
 }

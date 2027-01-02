@@ -14,6 +14,22 @@ vi.mock("@main/utils/paths", () => ({
 
 const windows = [{ input: "a.mel", output: "a.beats" }];
 
+/** 创建行协议子进程桩：stdin 可写，stdout/stderr 可推送事件 */
+const createLineChild = () =>
+  Object.assign(new EventEmitter(), {
+    pid: 999998,
+    kill: vi.fn(),
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    stdin: Object.assign(new EventEmitter(), {
+      write: vi.fn((_line: string, done?: (error?: Error | null) => void) => done?.()),
+      end: vi.fn(),
+    }),
+  });
+
+/** 读取 vi.fn 的调用记录 */
+const callsOf = (fn: unknown): unknown[][] => (fn as { mock: { calls: unknown[][] } }).mock.calls;
+
 describe("独立模型进程与串行任务", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -122,5 +138,94 @@ describe("独立模型进程与串行任务", () => {
     );
     secondChild.emit("close", 0);
     await second;
+  });
+
+  it("常驻分析进程探测成功后复用同一进程，后续请求不再重启", async () => {
+    const probe = createLineChild();
+    const resident = createLineChild();
+    mocks.spawn.mockReturnValueOnce(probe).mockReturnValueOnce(resident);
+    const { runAutoMixModel } = await import("./inference");
+
+    const first = runAutoMixModel("beat", windows, new AbortController().signal);
+    await flushPromises();
+    expect(probe.stdin.end).toHaveBeenCalledWith('{"probe":true}\n');
+    probe.stdout.emit("data", Buffer.from('{"persistent":true}\n'));
+    await flushPromises();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    expect(probe.kill).toHaveBeenCalledOnce();
+
+    const firstLine = String(callsOf(resident.stdin.write)[0]?.[0]);
+    const firstRequest = JSON.parse(firstLine) as {
+      persistent: boolean;
+      skipValidate: boolean;
+      cpuOnly: boolean;
+    };
+    expect(firstRequest.persistent).toBe(true);
+    expect(firstRequest.skipValidate).toBe(false);
+    expect(firstRequest.cpuOnly).toBe(true);
+    resident.stdout.emit(
+      "data",
+      Buffer.from(
+        JSON.stringify({
+          windows: [{ frames: 10 }],
+          memoryMb: 32,
+          seconds: 0.2,
+          backend: "CPU",
+          persistent: true,
+        }) + "\n",
+      ),
+    );
+    expect(await first).toEqual([{ frames: 10 }]);
+
+    const second = runAutoMixModel("beat", windows, new AbortController().signal);
+    await flushPromises();
+    // 第二次请求复用同一常驻进程，不重新探测也不重启
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    expect(callsOf(resident.stdin.write)).toHaveLength(2);
+    const secondRequest = JSON.parse(String(callsOf(resident.stdin.write)[1]?.[0])) as {
+      skipValidate: boolean;
+    };
+    expect(secondRequest.skipValidate).toBe(true);
+    resident.stdout.emit(
+      "data",
+      Buffer.from(
+        JSON.stringify({
+          windows: [{ frames: 20 }],
+          memoryMb: 32,
+          seconds: 0.1,
+          backend: "CPU",
+        }) + "\n",
+      ),
+    );
+    expect(await second).toEqual([{ frames: 20 }]);
+  });
+
+  it("旧版 worker 探测失败后回退一次性调用", async () => {
+    const probe = createLineChild();
+    const legacy = Object.assign(new EventEmitter(), {
+      kill: vi.fn(),
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: Object.assign(new EventEmitter(), { end: vi.fn() }),
+    });
+    mocks.spawn.mockReturnValueOnce(probe).mockReturnValueOnce(legacy);
+    const { runAutoMixModel } = await import("./inference");
+
+    const pending = runAutoMixModel("beat", windows, new AbortController().signal);
+    await flushPromises();
+    // 旧版 worker 不识别 probe 行，解析失败退出
+    probe.emit("close", 1);
+    await flushPromises();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    const payload = JSON.parse(String(legacy.stdin.end.mock.calls[0]?.[0])) as {
+      persistent: boolean;
+    };
+    expect(payload.persistent).toBe(true);
+    legacy.stdout.emit(
+      "data",
+      Buffer.from(JSON.stringify({ windows: [{ frames: 30 }], memoryMb: 48, seconds: 0.6 })),
+    );
+    legacy.emit("close", 0);
+    expect(await pending).toEqual([{ frames: 30 }]);
   });
 });

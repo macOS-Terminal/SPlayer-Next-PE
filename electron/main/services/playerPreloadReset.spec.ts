@@ -31,6 +31,7 @@ vi.mock("@main/utils/logger", () => ({
 vi.mock("@main/store", () => ({ store: { get: () => true } }));
 vi.mock("./automix/analysisHost", () => ({ analyzeAutoMixTracks: vi.fn() }));
 vi.mock("./automix/enhancement", () => ({ enhanceAutoMixPlan: vi.fn() }));
+vi.mock("./automix/proPlanner", () => ({ planAutoMixPro: vi.fn() }));
 vi.mock("./vocalBalance/playback", () => ({ getVocalTarget: () => 0 }));
 vi.mock("@main/services/songCache", () => ({
   cancelPreload: mocks.release,

@@ -67,6 +67,9 @@ pub struct Shared {
     normalization_gain: AtomicU32,
     /// 音量归一化开关
     normalization_enabled: AtomicBool,
+    /// 是否强制使用固定归一化增益（跳过动态响度分析，也不允许 ReplayGain 标签覆盖）
+    /// iOS 27 Pro 对称响度匹配在预载开始解码前写入整曲匹配增益并置位，保证预缓冲与提交后完全一致
+    normalization_forced: AtomicBool,
     /// 关联的网络中断句柄（由 decoder 在启动解码前注入）
     /// stop() 触发时中断读取和重试等待，seek 前可重置
     cancel_handle: Mutex<Option<HttpCancelHandle>>,
@@ -157,6 +160,7 @@ impl Shared {
             decode_failure: Mutex::new(None),
             normalization_gain: AtomicU32::new(1.0_f32.to_bits()),
             normalization_enabled: AtomicBool::new(false),
+            normalization_forced: AtomicBool::new(false),
             cancel_handle: Mutex::new(None),
         })
     }
@@ -208,6 +212,16 @@ impl Shared {
     /// 获取原始增益值（不考虑开关）
     pub fn normalization_gain(&self) -> f32 {
         f32::from_bits(self.normalization_gain.load(Ordering::Relaxed))
+    }
+
+    /// 标记使用固定归一化增益（跳过动态响度分析且不被 ReplayGain 覆盖）
+    pub fn set_normalization_forced(&self, forced: bool) {
+        self.normalization_forced.store(forced, Ordering::Release);
+    }
+
+    /// 当前会话是否使用固定归一化增益
+    pub fn is_normalization_forced(&self) -> bool {
+        self.normalization_forced.load(Ordering::Acquire)
     }
 
     /// 获取可复用的播放样本缓冲

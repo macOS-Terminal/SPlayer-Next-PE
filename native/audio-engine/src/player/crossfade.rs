@@ -294,9 +294,12 @@ impl InnerPlayer {
             if enhanced {
                 // 对称响度匹配：把 A/B 的 RMS 比例固化为下一曲解码增益，过渡期与提交后完全一致，
                 // 引擎不再随时间改变 levels，消除提交点 B 曲突然变大声的跳变。
+                // 正常情况下该增益已在预载开始解码前写入（playerPreload 传 normalizationGain），
+                // 这里兜底设置并强制固定，保证即使旧调用路径也不会退回动态归一化。
                 ready
                     .shared
                     .set_normalization_gain(plan.level_ratio.clamp(0.65, 1.55));
+                ready.shared.set_normalization_forced(true);
                 enhanced_level_ratio = Some(1.0);
             }
             fade_secs = if enhanced { effective_duration } else { plan.duration };

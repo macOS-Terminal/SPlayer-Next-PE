@@ -153,9 +153,10 @@ export declare class AudioPlayer {
    * @param source - 本地音频文件或已完成下载的缓存文件路径
    * @param startPosition - 预载起点，单位为秒，默认为 0
    * @param stems - 下一曲首部的有限分离窗口
+   * @param normalizationGain - iOS 27 Pro 预载阶段固化的整曲响度匹配增益（线性值）
    * @returns 当前任务仍有效且音频已准备就绪时返回 true，否则返回 false
    */
-  prepareNext(id: string, source: string, startPosition?: number | undefined | null, stems?: JsAutoMixStemWindow | undefined | null): Promise<boolean>
+  prepareNext(id: string, source: string, startPosition?: number | undefined | null, stems?: JsAutoMixStemWindow | undefined | null, normalizationGain?: number | undefined | null): Promise<boolean>
   /**
    * 仅取消指定预载代次，避免迟到的取消操作清除新的下一曲
    * @param id - 要取消的预载任务标识

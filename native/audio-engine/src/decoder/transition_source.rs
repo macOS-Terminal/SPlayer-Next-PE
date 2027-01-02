@@ -9,8 +9,9 @@ use super::buffer::Shared;
 use super::source::DecoderSampleReader;
 use crate::dsp::fft::FftAnalyzer;
 use crate::dsp::transition_mix::{
-    level_curve, soft_clip, stem_gains, AutoMixProDspConfig, BandCrossover, KickSplit, MixCurve,
-    ProBarLoop, ProSweepFilter, ProTempoDelay, StemSplitter, TransitionPreRoll, TransitionTailFx,
+    level_curve, smooth_step, soft_clip, stem_gains, AutoMixProDspConfig, BandCrossover, KickSplit,
+    MixCurve, ProBarLoop, ProSweepFilter, ProTempoDelay, StemSplitter, TransitionPreRoll,
+    TransitionTailFx,
 };
 
 pub const TRANSITION_DECISION_QUIET: u8 = 1;
@@ -125,6 +126,8 @@ struct ActiveTransition {
     gains: [[f32; 5]; 2],
     smoothed_gains: [[f32; 5]; 2],
     levels: [f32; 2],
+    /// iOS 27 Pro 交接段局部响度匹配：下一曲总线在 overlap 起点的额外增益，随时间平滑回到 1.0
+    b_entry: f32,
     curve: MixCurve,
     last_a: [f32; 8],
     eof_hold: f32,
@@ -467,6 +470,7 @@ impl TransitionSource {
                         gains: [[1.0; 5], [0.0; 5]],
                         smoothed_gains: [[1.0; 5], [0.0; 5]],
                         levels: [1.0; 2],
+                        b_entry: 1.0,
                         curve,
                         last_a: [0.0; 8],
                         eof_hold: 1.0,
@@ -676,7 +680,8 @@ impl TransitionSource {
         // 相关度估计按采样推进，帧末选增益；同母带素材自动靠向线性曲线，避免中点过载。
         // 任一侧静音时相关度无定义，此时不更新估计：否则下一曲断流期间会被拖回等功率曲线，
         // 恢复出声的那一帧增益会突然抬高，听感就是交接中途“被推了一下”。
-        if sample.abs() > 1e-4 && b.abs() > 1e-4 {
+        // 声部包络路径不读取 curve，跳过逐样本估计可节省回调里的乘加
+        if transition.command.envelopes.is_none() && sample.abs() > 1e-4 && b.abs() > 1e-4 {
             transition.curve.observe(sample, b);
         }
         if from_captured.is_none() && !from_intro && transition.command.next.is_underrun() {
@@ -789,6 +794,19 @@ impl TransitionSource {
                 let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
                 let level_p = ((progress_now - lead_ratio) / (overlap_end - lead_ratio)).clamp(0.0, 1.0);
                 transition.levels = level_curve(transition.command.level_ratio, level_p);
+                // iOS 27 Pro 交接段局部响度匹配：在 overlap 起点乘上贴合上一曲尾奏电平的额外增益，
+                // 在整个 overlap 内以 S 曲线平滑回到 1.0（与声部等功率包络同相，避免 B 提前满电平
+                // 把 A 盖住）；提交切歌时恒为 1.0，无跳变
+                let entry_target = transition
+                    .command
+                    .pro_dsp
+                    .map(|cfg| cfg.incoming_entry_gain)
+                    .unwrap_or(1.0);
+                transition.b_entry = if (entry_target - 1.0).abs() > 1e-4 {
+                    1.0 + (entry_target - 1.0) * (1.0 - smooth_step(level_p))
+                } else {
+                    1.0
+                };
             }
         }
         let (tail_ratio, handoff_ratio) = transition
@@ -824,6 +842,8 @@ impl TransitionSource {
             sample
         };
         let g = &transition.smoothed_gains;
+        // 下一曲总线电平 = 原电平匹配曲线 × iOS 27 Pro 局部响度匹配增益（非增强预设 b_entry 恒为 1.0）
+        let b_level = transition.levels[1] * transition.b_entry;
         let use_pro_stems = transition.command.real_audio
             && transition.command.pro_dsp.is_some()
             && transition.command.envelopes.is_some()
@@ -877,8 +897,8 @@ impl TransitionSource {
                     transition.command.pro_stems_b.split(b, channel_idx)
                 };
                 effective_a * g[0][3] * transition.levels[0]
-                    + b * g[1][3] * transition.levels[1]
-                    + handoff_air * transition.levels[1]
+                    + b * g[1][3] * b_level
+                    + handoff_air * b_level
             } else if transition.command.envelopes.is_none() {
                 if let Some(pro) = transition.command.pro_dsp {
                     // AutoMix Pro 无包络兜底：ios27_pro 150Hz Sub-Bass Swap + 微循环，ios26/ios27 低通扫频
@@ -902,12 +922,12 @@ impl TransitionSource {
                         let low_a_gain = g[0][3] * (1.0 - depth) + swap_a * depth;
                         let low_b_gain = g[1][3] * (1.0 - depth) + swap_b * depth;
                         (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
-                            + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
-                            + handoff_air * transition.levels[1]
+                            + (high_b * g[1][3] + low_b * low_b_gain) * b_level
+                            + handoff_air * b_level
                     } else {
                         swept_a * g[0][3] * transition.levels[0]
-                            + b * g[1][3] * transition.levels[1]
-                            + handoff_air * transition.levels[1]
+                            + b * g[1][3] * b_level
+                            + handoff_air * b_level
                     }
                 } else {
                     // 无分轨回退路径（含普通交叉过渡）：执行 170Hz 低频先后切换，防止双轨底鼓低音打架
@@ -918,22 +938,37 @@ impl TransitionSource {
                     let low_a_gain = (low_out_p * FRAC_PI_2).cos();
                     let low_b_gain = (low_in_p * FRAC_PI_2).sin();
                     (high_a * g[0][3] + low_a * low_a_gain) * transition.levels[0]
-                        + (high_b * g[1][3] + low_b * low_b_gain) * transition.levels[1]
+                        + (high_b * g[1][3] + low_b * low_b_gain) * b_level
                 }
             } else {
-                sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+                sample * g[0][3] * transition.levels[0] + b * g[1][3] * b_level
             }
         } else {
-            sample * g[0][3] * transition.levels[0] + b * g[1][3] * transition.levels[1]
+            sample * g[0][3] * transition.levels[0] + b * g[1][3] * b_level
         };
         if transition.command.envelopes.is_some() {
+            // iOS 27 Pro 纯 DSP 模式：零模型分频器的声部边界只是统计近似，修正项略收幅度可避免
+            // 近似误差在不同包络之间"抽动"中频/低频；模型声部分离准确，保持 1.0 不做衰减
+            let enhanced_pro = transition.command.pro_dsp.is_some_and(|cfg| cfg.enhanced);
+            let model_b = captured_stems_b.is_some()
+                || (has_model_stems_b && from_captured.is_none() && !from_intro);
+            let confidence_a = if enhanced_pro && !has_model_stems_a {
+                0.9
+            } else {
+                1.0
+            };
+            let confidence_b = if enhanced_pro && !model_b { 0.9 } else { 1.0 };
             for index in 0..3 {
-                mixed += active_stems_a[index] * (g[0][index] - g[0][3]) * transition.levels[0];
-                mixed += active_stems_b[index] * (g[1][index] - g[1][3]) * transition.levels[1];
+                mixed += active_stems_a[index]
+                    * (g[0][index] - g[0][3])
+                    * transition.levels[0]
+                    * confidence_a;
+                mixed += active_stems_b[index] * (g[1][index] - g[1][3]) * b_level * confidence_b;
             }
             mixed += transition.command.kick.low(active_stems_b[0], channel_idx)
                 * (g[1][4] - g[1][0]).max(0.0)
-                * transition.levels[1];
+                * b_level
+                * confidence_b;
         }
         if transition.command.real_audio && !gapless && !cancel_requested {
             // Section 6.2：重叠段从预淡出 mid 层送入 280Hz 扩散尾音与拍同步回声；进入释放尾段后停止新干声送入并沿 1 小节尾段平滑衰减至零
@@ -1006,11 +1041,29 @@ impl TransitionSource {
                 .pro_dsp
                 .map(|cfg| cfg.outgoing_tail_ratio.clamp(0.0, 0.35))
                 .unwrap_or(0.0);
-            if tail_ratio > 0.005 {
-                let lead_ratio = transition.command.pro_preroll.lead_ratio();
-                let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
-                let switch_at = f64::from(overlap_end) * transition.command.fade_samples as f64;
-                (transition.fade_progress >= switch_at).then_some(overlap_end)
+            let enhanced = transition.command.pro_dsp.is_some_and(|cfg| cfg.enhanced);
+            let lead_ratio = transition.command.pro_preroll.lead_ratio();
+            let overlap_end = (1.0 - tail_ratio).max(lead_ratio + 0.05);
+            // iOS 27 Pro：再以 outgoing 声部包络的实际归零进度为上限，保证"上一首干声消失"
+            // 与"提交切歌"同一时刻发生，绝不出现上一首已经听不见却仍在等 overlap 结束
+            let switch_end = if enhanced {
+                transition
+                    .command
+                    .envelopes
+                    .map(|spans| {
+                        spans[..4]
+                            .iter()
+                            .map(|span| span.end)
+                            .fold(0.0_f32, f32::max)
+                            .clamp(0.0, overlap_end)
+                    })
+                    .unwrap_or(overlap_end)
+            } else {
+                overlap_end
+            };
+            if tail_ratio > 0.005 || switch_end < 0.999 {
+                let switch_at = f64::from(switch_end) * transition.command.fade_samples as f64;
+                (transition.fade_progress >= switch_at).then_some(switch_end)
             } else {
                 None
             }

@@ -34,6 +34,7 @@ vi.mock("./vocalBalance/playback", () => ({ getVocalTarget: () => 0 }));
 vi.mock("@main/utils/logger", () => ({ playerLog: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock("./automix/analysisHost", () => ({ analyzeAutoMixTracks: mocks.automix }));
 vi.mock("./automix/enhancement", () => ({ enhanceAutoMixPlan: mocks.enhance }));
+vi.mock("./automix/proPlanner", () => ({ planAutoMixPro: vi.fn() }));
 
 /**
  * 构造可按四拍小节交接的二十秒档案

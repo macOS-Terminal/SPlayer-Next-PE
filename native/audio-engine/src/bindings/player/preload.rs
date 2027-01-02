@@ -15,6 +15,8 @@ pub struct PrepareNextTask {
     cover_dir: Option<String>,
     cancelled: Arc<AtomicBool>,
     stems: Option<JsAutoMixStemWindow>,
+    /// iOS 27 Pro 对称响度匹配：预载解码前固化的整曲匹配增益
+    normalization_gain: Option<f64>,
 }
 
 impl Task for PrepareNextTask {
@@ -42,6 +44,15 @@ impl Task for PrepareNextTask {
             let shared = Shared::new(config.sample_rate, config.channels);
             shared.set_preloading(true);
             shared.set_normalization_enabled(config.normalization);
+            // 必须在启动解码线程之前固化固定增益：解码循环只在启动时读取一次是否使用固定增益，
+            // 之后再改增益会让已缓冲块与新增益块产生音量断层
+            if let Some(gain) = self.normalization_gain {
+                let gain = gain as f32;
+                if gain.is_finite() {
+                    shared.set_normalization_gain(gain.clamp(0.4, 2.0));
+                    shared.set_normalization_forced(true);
+                }
+            }
             if let Some(stems) = &self.stems {
                 shared.set_stems(Some(crate::decoder::stems::StemWindow::load(
                     &stems.path,
@@ -143,6 +154,7 @@ impl AudioPlayer {
     /// @param source - 本地音频文件或已完成下载的缓存文件路径
     /// @param startPosition - 预载起点，单位为秒，默认为 0
     /// @param stems - 下一曲首部的有限分离窗口
+    /// @param normalizationGain - iOS 27 Pro 预载阶段固化的整曲响度匹配增益（线性值）
     /// @returns 当前任务仍有效且音频已准备就绪时返回 true，否则返回 false
     #[napi(ts_return_type = "Promise<boolean>")]
     pub fn prepare_next(
@@ -151,6 +163,7 @@ impl AudioPlayer {
         source: String,
         start_position: Option<f64>,
         stems: Option<JsAutoMixStemWindow>,
+        normalization_gain: Option<f64>,
     ) -> Result<AsyncTask<PrepareNextTask>> {
         if source.starts_with("http://") || source.starts_with("https://") {
             return Err(Error::from_reason("预载音频必须先完成本地缓存"));
@@ -158,6 +171,11 @@ impl AudioPlayer {
         let start_position = start_position.unwrap_or(0.0);
         if !start_position.is_finite() || start_position < 0.0 {
             return Err(Error::from_reason("预载起点必须是有限的非负秒数"));
+        }
+        if let Some(gain) = normalization_gain {
+            if !gain.is_finite() || gain <= 0.0 {
+                return Err(Error::from_reason("预载增益必须是有限的正数"));
+            }
         }
         // 在 JS 调用栈内登记代次，保证紧接着的 stop/cancel 不会早于任务注册
         let mut player = self.inner.lock();
@@ -174,6 +192,7 @@ impl AudioPlayer {
             cover_dir: player.cover_cache_dir().map(String::from),
             cancelled,
             stems,
+            normalization_gain,
         }))
     }
 

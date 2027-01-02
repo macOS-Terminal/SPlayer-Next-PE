@@ -286,8 +286,9 @@ pub(super) fn build_resamplers(
 /// @param data - 当前解码器和重采样器
 /// @param shared - 音频缓冲与响度参数
 pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
-    // 响度归一化：有 ReplayGain 标签时用固定增益，否则用实时分析
-    let has_replay_gain = (shared.normalization_gain() - 1.0).abs() > f32::EPSILON;
+    // 响度归一化：有 ReplayGain 标签或 iOS 27 Pro 强制固定增益时用固定增益，否则用实时分析
+    let has_replay_gain = shared.is_normalization_forced()
+        || (shared.normalization_gain() - 1.0).abs() > f32::EPSILON;
     let mut loudness = LoudnessAnalyzer::new(shared.sample_rate(), shared.channels());
     loudness.set_has_replay_gain(has_replay_gain);
     if data.joc.is_some() {

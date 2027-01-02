@@ -157,7 +157,10 @@ export const analyzeAutoMixTracks = (
       for (let offset = 0; offset < windows.length; offset++) {
         const win = windows[offset];
         if (!useBeatCache) continue;
-        const hash = createHash("sha256").update(modelStamp).update(win.input).digest("hex");
+        // 缓存键必须由梅尔输入的真实内容生成：win.input 位于每次随机命名的临时目录，
+        // 若把路径拼进哈希，重启后永远无法命中（跨会话缓存形同虚设）
+        const melBytes = await readFile(win.input);
+        const hash = createHash("sha256").update(modelStamp).update(melBytes).digest("hex");
         const file = path.join(cacheDir, `${hash}.beats`);
         cachePaths[offset] = file;
         try {

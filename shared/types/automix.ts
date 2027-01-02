@@ -37,6 +37,11 @@ export interface AutoMixProDspPlan {
   outgoingDelayMs?: number;
   /** iOS 27 Pro 专属增强：对称响度匹配、歌词尾奏提前过渡、有无模型听感一致等，仅该预设开启 */
   enhanced?: boolean;
+  /**
+   * iOS 27 Pro 交接段局部响度匹配增益：以当前曲尾奏窗口与下一曲进入窗口的实际 RMS 差为基础，
+   * 在 overlap 起点乘到下一曲总线上、并在 overlap 内平滑回到 1.0，避免下一曲以整曲电平突然压过上一曲尾奏
+   */
+  incomingEntryGain?: number;
 }
 
 /** 用户分别管理的分析模型和运行时 */

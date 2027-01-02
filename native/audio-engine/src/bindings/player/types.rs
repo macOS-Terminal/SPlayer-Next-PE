@@ -24,6 +24,8 @@ pub struct JsAutoMixProDsp {
     pub outgoing_delay_wet: Option<f64>,
     pub outgoing_delay_ms: Option<f64>,
     pub enhanced: Option<bool>,
+    /// iOS 27 Pro 交接段局部响度匹配增益（线性值，缺省 1.0 透明）
+    pub incoming_entry_gain: Option<f64>,
 }
 
 /// 由主进程根据模型分析结果提交的自动混音计划

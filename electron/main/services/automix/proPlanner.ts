@@ -427,22 +427,33 @@ const analyzeProTracks = async (
     }
     return null;
   });
+  // iOS 27 Pro 曲对分析：两首歌的曲尾/曲首特征互不依赖，并行解码与 FFT 可把低配机器上的
+  // 分析等待接近减半（原生 analyzeAutoMix 在后台阻塞线程池执行，单次调用内部为单线程）
+  const pending: number[] = [];
   for (let i = 0; i < tracks.length; i++) {
-    if (summaries[i]) continue;
-    signal.throwIfAborted();
-    const track = tracks[i];
-    const feature = await getEngine().analyzeAutoMix(
-      track.source,
-      track.startMs / 1000,
-      track.endMs == null ? undefined : track.endMs / 1000,
-      track.tail,
-      options?.windowSeconds,
+    if (!summaries[i]) pending.push(i);
+  }
+  if (pending.length) {
+    const features = await Promise.all(
+      pending.map(async (index) => {
+        signal.throwIfAborted();
+        const track = tracks[index];
+        return getEngine().analyzeAutoMix(
+          track.source,
+          track.startMs / 1000,
+          track.endMs == null ? undefined : track.endMs / 1000,
+          track.tail,
+          options?.windowSeconds,
+        );
+      }),
     );
     signal.throwIfAborted();
-    const summary = summarizeFeatures(feature);
-    proCache.set(keys[i], summary);
-    while (proCache.size > MAX_PRO_CACHE) proCache.delete(proCache.keys().next().value!);
-    summaries[i] = summary;
+    for (const [slot, index] of pending.entries()) {
+      const summary = summarizeFeatures(features[slot]);
+      proCache.set(keys[index], summary);
+      while (proCache.size > MAX_PRO_CACHE) proCache.delete(proCache.keys().next().value!);
+      summaries[index] = summary;
+    }
   }
   return summaries as ProTrackSummary[];
 };
@@ -531,25 +542,12 @@ const buildProEnvelopes = (
   beatPeriodMs: number,
   incoming: ProTrackSummary,
   inStartMs: number,
+  enhanced = false,
 ): AutoMixEnvelope[] => {
   const beat = Math.min(950, Math.max(260, beatPeriodMs));
   const bar = beat * 4;
   const finish = (spans: [number, number][]): AutoMixEnvelope[] =>
     spans.map(([startMs, endMs]) => clampEnvelope(startMs, endMs, durationMs));
-
-  if (strategy === "bridge") {
-    // 特效/不兼容桥接：取代原先 250ms 鼓弹入与 600ms 人声弹入，全部改为秒级平滑曲线
-    return finish([
-      [durationMs * 0.2, durationMs * 0.64],
-      [durationMs * 0.28, durationMs * 0.7],
-      [durationMs * 0.36, durationMs * 0.86],
-      [durationMs * 0.08, durationMs * 0.88],
-      [durationMs * 0.04, durationMs * 0.5],
-      [durationMs * 0.16, durationMs * 0.56],
-      [durationMs * 0.3, durationMs * 0.84],
-      [0, durationMs * 0.44],
-    ]);
-  }
 
   const isPhrase = strategy === "phrase";
   const target = durationMs * (isPhrase ? 0.4 : 0.35);
@@ -567,6 +565,56 @@ const buildProEnvelopes = (
     drumAt + bar * (isPhrase ? 0.95 : 0.85),
   );
   const vocalInStart = isPhrase ? vocalAt - bar * 0.45 : vocalAt - bar * 0.1;
+
+  if (enhanced) {
+    // iOS 27 Pro 听感优先包络：
+    // 1) 每一对声部（A 出 / B 入）共享完全相同的区间，等功率 cos/sin 互补使过渡期总能量恒定，
+    //    不再出现前半段 B 已接近满电平、A 仍满电平造成的响度驼峰；
+    // 2) 鼓、贝斯、伴奏都从 overlap 起点 [0, endTime] 全程匀速换手：B 从几乎听不见的极低电平
+    //    连续渐入（不是中途才"冒出来"），A 从 overlap 起点连续缓慢消失到 endTime 才归零；
+    // 3) 所有声部区间一直延伸到 overlap 结束（endTime）才归零/到满，且原生在 A 干声归零的
+    //    同一时刻提交切歌——绝不出现"上一首已经听不见了但还没切歌"；
+    // 4) 人声仍然错开：上一曲人声较长地缓慢淡出到 endTime，下一曲人声稍后进入，避免歌词相撞。
+    const pairEnd = durationMs;
+    const vocalOutStart = Math.max(0, vocalAt - bar * 0.5);
+    const vocalEnd = pairEnd;
+    const vocalStartIn = Math.min(
+      Math.max(vocalEnd - bar * 0.35, 0),
+      Math.max(vocalOutStart + bar * 0.15, vocalAt - bar * (isPhrase ? 0.2 : 0.05)),
+    );
+    return finish([
+      // 当前曲鼓：与下一曲鼓同区间，重叠全程缓慢换手
+      [0, pairEnd],
+      // 当前曲贝斯
+      [0, pairEnd],
+      // 当前曲人声：长淡出到 overlap 末尾
+      [vocalOutStart, vocalEnd],
+      // 当前曲伴奏
+      [0, pairEnd],
+      // 下一曲鼓
+      [0, pairEnd],
+      // 下一曲贝斯
+      [0, pairEnd],
+      // 下一曲人声：晚于上一曲人声进入，在 overlap 末尾完全到位
+      [vocalStartIn, vocalEnd],
+      // 下一曲伴奏
+      [0, pairEnd],
+    ]);
+  }
+
+  if (strategy === "bridge") {
+    // 特效/不兼容桥接：取代原先 250ms 鼓弹入与 600ms 人声弹入，全部改为秒级平滑曲线
+    return finish([
+      [durationMs * 0.2, durationMs * 0.64],
+      [durationMs * 0.28, durationMs * 0.7],
+      [durationMs * 0.36, durationMs * 0.86],
+      [durationMs * 0.08, durationMs * 0.88],
+      [durationMs * 0.04, durationMs * 0.5],
+      [durationMs * 0.16, durationMs * 0.56],
+      [durationMs * 0.3, durationMs * 0.84],
+      [0, durationMs * 0.44],
+    ]);
+  }
 
   return finish([
     // 当前曲鼓：重叠中段平滑退出（约 1 小节窗）
@@ -876,7 +924,14 @@ export const planAutoMixPro = async (
 
   // 声部包络只依赖策略、时长、拍长与下一曲重拍，提前算出以精确限定 Demucs 分离区间：
   // 覆盖两曲全部非稳态声部增益区间，避免换手途中由模型声部掉回分频器造成音色跳变
-  const rawEnvelopes = buildProEnvelopes(strategy, durationMs, beatPeriodMs, incoming, inStartMs);
+  const rawEnvelopes = buildProEnvelopes(
+    strategy,
+    durationMs,
+    beatPeriodMs,
+    incoming,
+    inStartMs,
+    enhanced,
+  );
   const minStart = (from: number, to: number): number =>
     rawEnvelopes.slice(from, to).reduce((min, env) => Math.min(min, env.startMs), durationMs);
   const maxEnd = (from: number, to: number): number =>
@@ -1019,6 +1074,37 @@ export const planAutoMixPro = async (
     clampEnvelope(env.startMs + effectiveLeadMs, env.endMs + effectiveLeadMs, overlapEndMs),
   );
 
+  // iOS 27 Pro 交接段局部响度匹配：整曲 RMS 只能保证两首歌整体一样响，无法反映
+  // "上一曲尾奏已经变安静、下一曲开头却是高潮"的瞬时落差。这里取 A 的 overlap 段实际电平
+  // 与 B 进入段实际电平（按整曲匹配增益 bodyGain 换算后）的比值作为下一曲进入时的额外增益，
+  // 原生在 overlap 起点先按该增益贴合上一曲尾奏电平，再随 overlap 平滑回到 1.0；
+  // 提交后 B 仍保持整曲匹配增益，因此过渡与切歌后的响度连续、无跳变。
+  const bodyGain = Math.min(1.55, Math.max(0.65, levelRatio));
+  let incomingEntryGain = 1;
+  let entryGainLog: Record<string, number> | undefined;
+  if (enhanced) {
+    const tailLevel = measureWindowLevel(
+      outgoing,
+      outStartMs,
+      Math.min(outgoing.endMs, outStartMs + handoverDurationMs * outgoingRate * 0.6),
+    );
+    const headLevel = measureWindowLevel(
+      incoming,
+      inStartMs,
+      Math.min(incoming.endMs, inStartMs + handoverDurationMs * 0.6),
+    );
+    incomingEntryGain =
+      Math.round(
+        Math.min(1.5, Math.max(0.55, tailLevel / Math.max(1e-4, headLevel * bodyGain))) * 1000,
+      ) / 1000;
+    entryGainLog = {
+      tailLevel: Math.round(tailLevel * 1e4) / 1e4,
+      headLevel: Math.round(headLevel * 1e4) / 1e4,
+      bodyGain: Math.round(bodyGain * 1000) / 1000,
+      incomingEntryGain,
+    };
+  }
+
   // Section 6.2 拍同步回声：延迟 = outgoing 拍长（110–900ms），ios26 关闭
   const outgoingDelayMs =
     preset.outgoingDelayBeats > 0
@@ -1049,6 +1135,7 @@ export const planAutoMixPro = async (
     outgoingDelayWet: preset.outgoingDelayWet,
     outgoingDelayMs,
     enhanced,
+    incomingEntryGain: enhanced ? incomingEntryGain : undefined,
   };
 
   if (enhanced) {
@@ -1061,6 +1148,7 @@ export const planAutoMixPro = async (
       outgoingRate,
       useModels: options.useModels,
       modelStems: stems != null,
+      ...entryGainLog,
     });
   }
   if (options.useModels) {

@@ -233,7 +233,10 @@ pub fn start_prepared_decode(
     metadata.sample_rate = target_rate;
 
     if let Some(db) = replay_gain_db {
-        shared.set_normalization_gain(metadata::db_to_linear(db));
+        // iOS 27 Pro 预载时固化的整曲匹配增益优先于标签增益，避免预缓冲前后增益不一致
+        if !shared.is_normalization_forced() {
+            shared.set_normalization_gain(metadata::db_to_linear(db));
+        }
     }
     if let Some(handle) = &cancel_handle {
         shared.bind_cancel_handle(handle.clone());

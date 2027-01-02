@@ -139,6 +139,11 @@ impl AudioPlayer {
                                         .clamp(0.0, 900.0)
                                         as f32,
                                     enhanced: cfg.enhanced.unwrap_or(false),
+                                    incoming_entry_gain: cfg
+                                        .incoming_entry_gain
+                                        .unwrap_or(1.0)
+                                        .clamp(0.4, 1.6)
+                                        as f32,
                                 }
                             }),
                         }),
