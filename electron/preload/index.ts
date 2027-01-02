@@ -330,6 +330,11 @@ const api = {
     // 将本地或已下载歌曲复制到系统文件剪贴板
     copyTrackFile: (track: Track): Promise<boolean> =>
       ipcRenderer.invoke("system:copyTrackFile", track),
+    // 直接通过主进程写入纯文本剪贴板，不依赖渲染进程焦点
+    writeClipboardText: (text: string): Promise<boolean> =>
+      ipcRenderer.invoke("system:writeClipboardText", text),
+    // 直接通过主进程读取纯文本剪贴板
+    readClipboardText: (): Promise<string> => ipcRenderer.invoke("system:readClipboardText"),
     // 打开日志目录
     openLogsDir: () => ipcRenderer.invoke("system:openLogsDir"),
     // 同步语言到主进程

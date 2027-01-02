@@ -209,6 +209,7 @@ const mountGlassMenu = (): void => {
       align: mappedAlign,
       preferUp: props.side === "top",
       width,
+      immediateSelect: true,
       quickActions: libQuickActions,
       items: libItems,
       onQuick: (idx) => {

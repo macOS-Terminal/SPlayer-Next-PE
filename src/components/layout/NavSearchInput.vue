@@ -80,7 +80,19 @@ const menuItems = computed<DropdownMenuItem[]>(() => [
   },
 ]);
 
+/**
+ * 优先通过主进程读取剪贴板文本，规避无焦点权限限制
+ * @returns 剪贴板中的纯文本
+ */
 const readClipboardText = async (): Promise<string> => {
+  const nativeRead = window.api?.system?.readClipboardText;
+  if (typeof nativeRead === "function") {
+    try {
+      return await nativeRead();
+    } catch {
+      // 回退到浏览器剪贴板接口
+    }
+  }
   try {
     return await navigator.clipboard.readText();
   } catch {

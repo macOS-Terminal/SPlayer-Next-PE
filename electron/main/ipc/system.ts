@@ -1,5 +1,4 @@
-import * as electron from "electron";
-import { app, clipboard, dialog, ipcMain, shell } from "electron";
+import { app, dialog, ipcMain, shell } from "electron";
 import { stat, writeFile } from "node:fs/promises";
 import { join, basename, extname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +7,11 @@ import { getFonts } from "font-list";
 import type { LocaleCode } from "@shared/types/settings";
 import { setLocale } from "@main/utils/i18n";
 import { systemLog } from "@main/utils/logger";
+import {
+  readClipboardText,
+  writeClipboardText,
+  writeClipboardUriList,
+} from "@main/utils/clipboard";
 import { refreshTray } from "@main/services/tray";
 import { getThumbar } from "@main/services/thumbar";
 import { getMainWindow, focusMainWindow } from "@main/window";
@@ -45,6 +49,16 @@ export const registerSystemIpc = (): void => {
     shell.showItemInFolder(filePath);
   });
 
+  // 直接通过主进程写入纯文本剪贴板，绕开渲染进程焦点限制并兼容 Wayland/niri 工作区切换
+  ipcMain.handle("system:writeClipboardText", (_event, text: string): Promise<boolean> => {
+    return writeClipboardText(text);
+  });
+
+  // 直接通过主进程读取纯文本剪贴板
+  ipcMain.handle("system:readClipboardText", (): Promise<string> => {
+    return readClipboardText();
+  });
+
   ipcMain.handle("system:copyTrackFile", async (_event, track: Track): Promise<boolean> => {
     try {
       const filePath =
@@ -57,20 +71,9 @@ export const registerSystemIpc = (): void => {
         if (!file.isFile() || file.size === 0) return false;
       }
 
-      // text/uri-list 会被映射为各平台原生文件引用格式（Windows CF_HDROP / macOS NSFilenamesPboardType）
+      // text/uri-list 会被映射为各平台原生文件引用格式（Windows CF_HDROP / macOS NSFilenamesPboardType / Wayland）
       const url = pathToFileURL(filePath).href;
-      // ClipboardItem 自 Electron 40 起才导出，更早的版本退化为 writeBuffer
-      const ClipboardItemCtor = (electron as unknown as Record<string, any>).ClipboardItem;
-      if (ClipboardItemCtor) {
-        await clipboard.write([new ClipboardItemCtor({ "text/uri-list": `${url}\r\n` })]);
-      } else {
-        // Electron 40 移除了 clipboard.writeBuffer 的类型声明，旧版本仍可调用
-        const writeBuffer = (
-          clipboard as unknown as { writeBuffer?: (format: string, data: Buffer) => void }
-        ).writeBuffer;
-        writeBuffer?.call(clipboard, "text/uri-list", Buffer.from(`${url}\r\n`));
-      }
-      return true;
+      return await writeClipboardUriList(url);
     } catch (error) {
       systemLog.error("复制歌曲文件失败", error);
       return false;

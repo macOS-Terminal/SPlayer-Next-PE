@@ -72,7 +72,7 @@ pub struct PreparedDecoder {
     joc_settings: Arc<Mutex<crate::joc::Settings>>,
     reader: AudioReader,
     metadata: AudioMetadata,
-    replay_gain_db: Option<f32>,
+    replay_gain_tag: Option<metadata::ReplayGainTag>,
     cancel_handle: Option<HttpCancelHandle>,
     input_failure: Arc<Mutex<Option<AudioErrorKind>>>,
 }
@@ -162,7 +162,7 @@ pub fn prepare_decode(
     } else {
         metadata::find_all_external_lyrics(source)
     };
-    let replay_gain_db = metadata::extract_replay_gain(&raw_metadata);
+    let replay_gain_tag = metadata::extract_replay_gain_tag(&raw_metadata);
 
     let metadata = AudioMetadata {
         title: tags.title,
@@ -186,7 +186,7 @@ pub fn prepare_decode(
         joc_settings: Arc::new(Mutex::new(crate::joc::Settings::default())),
         reader,
         metadata,
-        replay_gain_db,
+        replay_gain_tag,
         cancel_handle,
         input_failure,
     })
@@ -207,7 +207,7 @@ pub fn start_prepared_decode(
         mut reader,
         joc_settings,
         mut metadata,
-        replay_gain_db,
+        replay_gain_tag,
         cancel_handle,
         input_failure,
     } = prepared;
@@ -232,10 +232,16 @@ pub fn start_prepared_decode(
         build_resamplers(&reader, target_rate, shared.channels())?;
     metadata.sample_rate = target_rate;
 
-    if let Some(db) = replay_gain_db {
+    if let Some(tag) = replay_gain_tag {
         // iOS 27 Pro 预载时固化的整曲匹配增益优先于标签增益，避免预缓冲前后增益不一致
         if !shared.is_normalization_forced() {
-            shared.set_normalization_gain(metadata::db_to_linear(db));
+            let aligned_db = metadata::aligned_replay_gain_db(
+                tag,
+                crate::dsp::loudness::TARGET_LUFS as f32,
+            );
+            let gain = metadata::db_to_linear(aligned_db)
+                .clamp(crate::dsp::loudness::MIN_GAIN, crate::dsp::loudness::MAX_GAIN);
+            shared.set_normalization_gain(gain);
         }
     }
     if let Some(handle) = &cancel_handle {

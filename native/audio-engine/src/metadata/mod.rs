@@ -109,16 +109,37 @@ fn dict_get<'a>(dict: &'a HashMap<String, String>, key: &str) -> Option<&'a str>
         .map(|(_, v)| v.as_str())
 }
 
-/// 从容器 metadata 提取 ReplayGain / R128 增益值（dB）
-///
-/// 按优先级尝试：R128_TRACK_GAIN → replaygain_track_gain → album 版本
-pub fn extract_replay_gain(dict: &HashMap<String, String>) -> Option<f32> {
+/// 响度标签遵循的参考标准（用于将不同基准换算到统一目标 LUFS）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayGainStandard {
+    /// EBU R128 / Opus 规范，参考响度 -23 LUFS
+    EbuR128,
+    /// ReplayGain 1.0/2.0 规范，参考响度 -18 LUFS（89 dB SPL）
+    ReplayGain,
+}
+
+/// 已解析的容器响度标签及来源标准
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReplayGainTag {
+    /// 标签内记录的原始增益（dB）
+    pub gain_db: f32,
+    /// 标签遵循的参考响度标准
+    pub standard: ReplayGainStandard,
+}
+
+/// 从容器 metadata 提取 ReplayGain / R128 增益标签及参考标准
+/// @param dict - 容器元数据键值对
+/// @returns 按优先级命中的响度标签（R128 优先于 ReplayGain，曲目级优先于专辑级）
+pub fn extract_replay_gain_tag(dict: &HashMap<String, String>) -> Option<ReplayGainTag> {
     // EBU R128：值为 1/256 dB 单位的整数
     if let Some(val) =
         dict_get(dict, "R128_TRACK_GAIN").or_else(|| dict_get(dict, "R128_ALBUM_GAIN"))
     {
         if let Ok(raw) = val.trim().parse::<f32>() {
-            return Some(raw / 256.0);
+            return Some(ReplayGainTag {
+                gain_db: raw / 256.0,
+                standard: ReplayGainStandard::EbuR128,
+            });
         }
     }
 
@@ -128,11 +149,34 @@ pub fn extract_replay_gain(dict: &HashMap<String, String>) -> Option<f32> {
     {
         let cleaned = val.trim().trim_end_matches(" dB").trim_end_matches("dB");
         if let Ok(db) = cleaned.parse::<f32>() {
-            return Some(db);
+            return Some(ReplayGainTag {
+                gain_db: db,
+                standard: ReplayGainStandard::ReplayGain,
+            });
         }
     }
 
     None
+}
+
+/// 将不同参考标准的响度标签换算到目标 LUFS 所需增益（dB）
+/// @param tag - 已解析的容器响度标签
+/// @param target_lufs - 统一目标响度（LUFS，如 -14.0）
+/// @returns 对齐到目标响度后的增益值（dB）
+pub fn aligned_replay_gain_db(tag: ReplayGainTag, target_lufs: f32) -> f32 {
+    let reference_lufs = match tag.standard {
+        ReplayGainStandard::EbuR128 => -23.0,
+        ReplayGainStandard::ReplayGain => -18.0,
+    };
+    tag.gain_db + (target_lufs - reference_lufs)
+}
+
+/// 从容器 metadata 提取原始 ReplayGain / R128 增益值（dB）
+/// @param dict - 容器元数据键值对
+/// @returns 原始标签增益（dB）
+#[cfg(test)]
+pub fn extract_replay_gain(dict: &HashMap<String, String>) -> Option<f32> {
+    extract_replay_gain_tag(dict).map(|tag| tag.gain_db)
 }
 
 /// 将 dB 增益转换为线性增益因子

@@ -393,6 +393,23 @@ export const createAndroidWindowApi = (win: Window): Window["api"] => {
       toggleDevTools: async () => {},
       showInExplorer: async () => {},
       copyTrackFile: async () => false,
+      writeClipboardText: async (text: string) =>
+        callBridge(bridge, "system:writeClipboardText", [text], async () => {
+          try {
+            await win.navigator?.clipboard?.writeText?.(text);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      readClipboardText: async () =>
+        callBridge(bridge, "system:readClipboardText", [], async () => {
+          try {
+            return (await win.navigator?.clipboard?.readText?.()) ?? "";
+          } catch {
+            return "";
+          }
+        }),
       openLogsDir: async () => "",
       setLocale: (locale) => {
         bridge?.send?.("system:setLocale", JSON.stringify([locale]));

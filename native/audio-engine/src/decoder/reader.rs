@@ -406,20 +406,18 @@ pub(super) fn run_decoding_loop(data: &mut DecoderData, shared: &Shared) {
                         let gain = shared.normalization_gain();
                         normalization_gain = gain;
                         if (gain - 1.0).abs() > f32::EPSILON {
-                            for s in &mut player_samples {
-                                *s *= gain;
+                            if !shared.is_normalization_forced() && gain > 1.0 {
+                                for s in &mut player_samples {
+                                    *s = crate::dsp::loudness::soft_limit(*s * gain);
+                                }
+                            } else {
+                                for s in &mut player_samples {
+                                    *s *= gain;
+                                }
                             }
                         }
-                    } else if data.joc.is_some() {
-                        normalization_gain = loudness.process_atmos_and_apply(&mut player_samples);
                     } else {
-                        let gain = loudness.process(&player_samples);
-                        normalization_gain = gain;
-                        if (gain - 1.0).abs() > f32::EPSILON {
-                            for s in &mut player_samples {
-                                *s *= gain;
-                            }
-                        }
+                        normalization_gain = loudness.process_and_apply(&mut player_samples);
                     }
                 } else if !player_samples.is_empty() {
                     // iOS 27 Pro 对称响度匹配：关闭动态响度归一化时仍应用规划器固化的固定增益，

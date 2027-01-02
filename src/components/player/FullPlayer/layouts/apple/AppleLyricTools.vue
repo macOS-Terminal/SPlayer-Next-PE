@@ -322,6 +322,7 @@ const mountTranslate = (): void => {
       cornerRadius: 26,
       anchorGap: 0,
       keepTriggerVisible: false,
+      immediateSelect: true,
       menuFilter: {
         r: 26,
         bezel: 22,

@@ -22,6 +22,17 @@ fn r128_track_gain_has_priority_and_uses_fixed_point_units() {
     ]);
 
     assert_eq!(extract_replay_gain(&dict), Some(-6.0));
+    let tag = extract_replay_gain_tag(&dict).expect("expected R128 tag");
+    assert_eq!(tag.standard, ReplayGainStandard::EbuR128);
+    assert!((aligned_replay_gain_db(tag, -14.0) - 3.0).abs() < 1e-5);
+}
+
+#[test]
+fn replaygain_tag_aligns_from_minus_18_lufs_to_target() {
+    let dict = HashMap::from([("replaygain_track_gain".to_string(), "-5.50 dB".to_string())]);
+    let tag = extract_replay_gain_tag(&dict).expect("expected ReplayGain tag");
+    assert_eq!(tag.standard, ReplayGainStandard::ReplayGain);
+    assert!((aligned_replay_gain_db(tag, -14.0) - (-1.5)).abs() < 1e-5);
 }
 
 #[test]

@@ -3322,8 +3322,9 @@
       const elapsed = performance.now() - g.downTime;
       // Jitter-proof opening: a quick tap on trigger ALWAYS leaves the menu open (metaball tap state machine)!
       const allowPick = g.fromMenu || (g.moved && elapsed > 150);
+      let immediateAction = null;
       const dispatchAction = (fn) => {
-        if (opts.immediateSelect) queueMicrotask(fn);
+        if (opts.immediateSelect) immediateAction = fn;
         else pendingAction = fn;
       };
       if (hoveredEl && allowPick) {
@@ -3370,6 +3371,7 @@
       hoveredEl = null;
       platter.querySelectorAll('.hovered, .pressed').forEach((el) => { el.classList.remove('hovered'); el.classList.remove('pressed'); });
       wake();
+      if (immediateAction) immediateAction();
     }, evOpts);
     document.addEventListener('pointerdown', (e) => {
       if (isOpen && !platter.contains(e.target) && !trigger.contains(e.target)) setOpen(false);
@@ -5182,6 +5184,7 @@
       align: opts.align ?? defaultAlign,
       preferUp: opts.preferUp ?? defaultPreferUp,
       width: menuWidth,
+      immediateSelect: opts.immediateSelect ?? true,
       items,
       onSelect: (_idx, item) => {
         const target = flatItems.find((it) => it.value === item.value) || item;

@@ -63,6 +63,8 @@ declare global {
         toggleDevTools: () => Promise<void>;
         showInExplorer: (filePath: string) => Promise<void>;
         copyTrackFile: (track: Track) => Promise<boolean>;
+        writeClipboardText: (text: string) => Promise<boolean>;
+        readClipboardText: () => Promise<string>;
         openLogsDir: () => Promise<string>;
         setLocale: (locale: LocaleCode) => void;
         focusMainWindow: () => Promise<void>;
